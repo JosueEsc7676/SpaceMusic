@@ -37,7 +37,7 @@ final class RadioIA {
     var djTexto = ""
     var perfil: PerfilDJ?
     var vocesDJ: [VozRadio] = []
-    var vozDJ = "es-MX-DaliaNeural"
+    var vozDJ = "supertonic-f3"
     @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
     @ObservationIgnored private var audios: [String: Data] = [:]
     @ObservationIgnored private var sonadasDJ: Set<Int> = []
@@ -53,19 +53,10 @@ final class RadioIA {
     func cargar() async {
         if let e: [EstacionRadio] = try? await API.get("/api/radio/estaciones") { estaciones = e }
         if voces.isEmpty, let d: [String: String] = try? await API.get("/api/radio/voces") {
-            let orden = ["es-MX-JorgeNeural", "es-MX-DaliaNeural", "es-US-AlonsoNeural", "es-US-PalomaNeural",
-                         "es-CO-GonzaloNeural", "es-CO-SalomeNeural", "es-ES-AlvaroNeural", "es-ES-ElviraNeural"]
-            voces = orden.compactMap { k in d[k].map { VozRadio(id: k, nombre: $0) } }
-        }
-    }
-
-    func cargarDJ() async {
-        perfil = try? await API.get("/api/dj/perfil")
-        struct V: Decodable { let voces: [String: String]; let actual: String }
-        if let v: V = try? await API.get("/api/dj/voces") {
-            let orden = ["es-SV-LorenaNeural", "en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural",
-                         "es-MX-DaliaNeural", "es-MX-JorgeNeural", "es-CO-SalomeNeural", "es-ES-XimenaNeural"]
-            vocesDJ = orden.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
+            vocesDJ = v.voces.keys.sorted { a, b in
+                if a == b { return false }; if a == v.actual { return true }; if b == v.actual { return false }
+                return (v.voces[a] ?? a).localizedStandardCompare(v.voces[b] ?? b) == .orderedAscending
+            }.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
             vozDJ = v.actual
         }
     }
@@ -94,6 +85,7 @@ final class RadioIA {
             sonando = nil
             djActivo = true
             let r = Reproductor.compartido
+            r.debePresentar = { [weak self] c in self?.bloques[c.id] != nil }
             r.antesDeSonar = { [weak self] c in await self?.hablarDJ(c) }
             r.reproducir(lista, desde: 0, contexto: "dj")
         } catch { Avisos.compartido.error(error) }
@@ -107,6 +99,28 @@ final class RadioIA {
         } catch { Avisos.compartido.error(error) }
     }
 
+    @ObservationIgnored private var turnoPreparacion = UUID()
+    private func leer(_ datos: Data, texto: String, cancionId: Int?, contexto: String?, turno: UUID) async {
+        guard turnoPreparacion == turno else { return }
+        voz?.stop()
+        guard let p = try? AVAudioPlayer(data: datos) else { return }
+        voz = p; djTexto = texto; alAire = true; p.volume = 1; p.play()
+        let limite = Date().addingTimeInterval(min(p.duration + 0.2, 45))
+        while p.isPlaying && Date() < limite && turnoPreparacion == turno {
+            let r = Reproductor.compartido
+            if let cancionId, r.actual?.id != cancionId || r.contexto != contexto || !r.quiereReproducir { break }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
+        p.stop()
+        if turnoPreparacion == turno { alAire = false }
+    }
+    func probarVozDJ() async {
+        turnoPreparacion = UUID(); let turno = turnoPreparacion
+        Reproductor.compartido.pausar(); voz?.stop()
+        guard let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(vozDJ), espera: 35) else { Avisos.compartido.mostrar("No se pudo preparar la muestra de esta voz"); return }
+        await leer(d, texto: "Muestra de voz de Sci-Fi", cancionId: nil, contexto: nil, turno: turno)
+    }
+
     private func precargar(_ ruta: String) async {
         if audios[ruta] != nil { return }
         if let d = await traerAudio(ruta) { audios[ruta] = d }
@@ -117,18 +131,15 @@ final class RadioIA {
     private func hablarDJ(_ c: Cancion) async {
         let r = Reproductor.compartido
         guard r.contexto == "dj" else { return }
+        turnoPreparacion = UUID(); let turno = turnoPreparacion
+        voz?.stop(); alAire = false
         sonadasDJ.insert(c.id)
         Task { await self.seguirDJ() }
         guard let b = bloques[c.id] else { return }
         var datos = audios[b.voz]
         if datos == nil { datos = await traerAudio(b.voz) }
-        guard let datos, let p = try? AVAudioPlayer(data: datos) else { return }
-        voz = p
-        djTexto = b.texto
-        alAire = true
-        p.play()
-        try? await Task.sleep(for: .seconds(min(p.duration, 45) + 0.2))
-        alAire = false
+        guard let datos else { return }
+        await leer(datos, texto: b.texto, cancionId: c.id, contexto: "dj", turno: turno)
     }
 
     /// Cuando quedan pocas canciones, Sci-Fi prepara otra sesión (sin repetir).
@@ -181,6 +192,7 @@ final class RadioIA {
             anterior = nil
             sonadas = []
             let r = Reproductor.compartido
+            r.debePresentar = { [weak self] _ in self?.sonando?.locutor == true }
             r.antesDeSonar = { [weak self] c in await self?.presentar(c) }
             r.reproducir(lista, desde: 0, contexto: "radio-ia")
             Avisos.compartido.mostrar("\(e.nombre)\(e.locutor ? ": el locutor presenta cada canción" : "")")
@@ -196,16 +208,8 @@ final class RadioIA {
         Task { await self.completarCola(e) }
         guard e.locutor else { return }
         guard let datos = await locucion(e, de: de, a: c) else { return }
-        do {
-            let p = try AVAudioPlayer(data: datos)
-            voz = p
-            djTexto = ""
-            alAire = true
-            p.play()
-            let dur = min(p.duration, 30)
-            try? await Task.sleep(for: .seconds(dur + 0.2))
-            alAire = false
-        } catch { alAire = false }
+        turnoPreparacion = UUID(); let turno = turnoPreparacion
+        await leer(datos, texto: "", cancionId: c.id, contexto: "radio-ia", turno: turno)
         // Prepara la presentación de la siguiente mientras suena esta
         let r = Reproductor.compartido
         if r.cola.indices.contains(r.indice + 1) { let sig = r.cola[r.indice + 1]; Task { _ = await self.locucion(e, de: c, a: sig) } }

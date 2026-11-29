@@ -88,7 +88,6 @@ struct InicioVista: View {
     @ViewBuilder
     private func contenido(_ i: Inicio) -> some View {
         LazyVStack(alignment: .leading, spacing: 30) {
-            BannerRadioIA().padding(.horizontal)
             if let v = actualizaciones.disponible {
                 Button { Navegacion.compartida.verActualizacion = true } label: {
                     HStack(spacing: 12) {
@@ -107,7 +106,7 @@ struct InicioVista: View {
                 .padding(.horizontal)
             }
             if let m = i.mixes.first { Destacado(mix: m) }
-            if !i.recientes.isEmpty { accesosRapidos(Array(i.recientes.prefix(6))) }
+            accesosRapidos(Array(i.recientes.prefix(5)))
             if !i.recientes.isEmpty { BannerResumen() }
             AccesosExperiencias()
             mezclasRapidas
@@ -177,22 +176,35 @@ struct InicioVista: View {
     /// Cuadrícula de 2 columnas con lo último que sonó.
     private func accesosRapidos(_ cs: [Cancion]) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            ForEach(cs) { c in
-                Button { Reproductor.compartido.reproducirSuelta(c, contexto: "inicio") } label: {
-                    HStack(spacing: 10) {
-                        Portada(ruta: c.portadaUrl, tamano: 52, radio: 0)
-                        Text(c.nombre).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                    }
-                    .background(Tema.tarjeta)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .contextMenu { OpcionesCancion(cancion: c) }
+            if let primera = cs.first { accesoCancion(primera) }
+            else {
+                NavigationLink(value: Destino.favoritos) { Label("Me gusta", systemImage: "heart.fill").frame(maxWidth: .infinity, minHeight: 52).background(Tema.tarjeta, in: RoundedRectangle(cornerRadius: 6)) }.buttonStyle(.plain)
             }
-        }
-        .padding(.horizontal)
+            NavigationLink { RadioIAVista() } label: {
+                HStack(spacing: 10) {
+                    Text("dj").font(.system(size: 30, weight: .black, design: .rounded)).tracking(-3).frame(width: 52, height: 52)
+                    Text("DJ Sci-Fi").font(.caption.weight(.bold)).lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))
+                .background(LinearGradient(colors: [.mint.opacity(0.8), .cyan.opacity(0.65)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("inicio.dj")
+            ForEach(Array(cs.dropFirst())) { c in accesoCancion(c) }
+        }.padding(.horizontal)
     }
+
+    private func accesoCancion(_ c: Cancion) -> some View {
+        Button { Reproductor.compartido.reproducirSuelta(c, contexto: "inicio") } label: {
+            HStack(spacing: 10) {
+                Portada(ruta: c.portadaUrl, tamano: 52, radio: 0)
+                Text(c.nombre).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }.background(Tema.tarjeta).clipShape(RoundedRectangle(cornerRadius: 6))
+        }.buttonStyle(.plain).contextMenu { OpcionesCancion(cancion: c) }
+    }
+
 }
 
 /// Tarjeta de "Lo que escuchan tus amigos".

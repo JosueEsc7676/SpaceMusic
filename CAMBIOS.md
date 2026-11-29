@@ -1,3 +1,10 @@
+## 3.44 — DJ a mano y voz clara
+
+- DJ Sci-Fi en la primera fila derecha de accesos, debajo del Mix del día. Navegación nativa directa.
+- Selector de voces dinámico: cinco voces femeninas nuevas de Supertonic 2 y botón para oír una muestra.
+- El reproductor se pausa y queda silenciado durante la locución; al terminar la música entra gradualmente respetando el volumen elegido. Una selección o pausa nueva invalida la locución anterior.
+- El cambio de volumen no se aplica como transición a canciones sin presentación. Pruebas de modelos/compilación en Actions; prueba física pendiente.
+
 ## 3.43 — DJ y fuentes (28/11/2026)
 
 - La tarjeta del inicio abre directamente la pantalla nativa del DJ con NavigationLink y área táctil completa.

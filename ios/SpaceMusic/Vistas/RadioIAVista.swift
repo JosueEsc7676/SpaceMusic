@@ -63,8 +63,10 @@ struct RadioIAVista: View {
                 Menu {
                     ForEach(radio.vocesDJ) { v in Button(v.nombre) { Task { await radio.cambiarVozDJ(v.id) } } }
                 } label: {
-                    Label(radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "Dalia", systemImage: "mic.fill").font(.footnote)
+                    Label(radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "F3", systemImage: "mic.fill").font(.footnote)
                 }
+                Button("Escuchar esta voz") { Task { await radio.probarVozDJ() } }.font(.footnote.weight(.semibold))
+                Text("Supertonic 2 · voz generada en tu servidor").font(.caption2)
             }
         }
         .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))

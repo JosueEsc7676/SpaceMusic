@@ -33,20 +33,31 @@ final class Reproductor {
         didSet { UserDefaults.standard.set(radioAutomatica, forKey: "radioAutomatica") }
     }
     private(set) var contexto = "otro"
+    var quiereReproducir: Bool { intencionSonar }
     private(set) var error: String?
 
     var actual: Cancion? { cola.indices.contains(indice) ? cola[indice] : nil }
 
     /// Radio con IA: el locutor habla antes de cada canción (si tarda o falla, la canción suena igual).
+    @ObservationIgnored var debePresentar: ((Cancion) -> Bool)?
     @ObservationIgnored var antesDeSonar: (@MainActor (Cancion) async -> Void)?
 
     /// Si suena la radio con IA, primero el locutor y luego `sonar`. Devuelve false si no hay locutor.
+    @ObservationIgnored private var turnoLocutor = UUID()
+    @ObservationIgnored private var locutorActivo = false
     private func conLocutor(_ c: Cancion, _ sonar: @escaping @MainActor () -> Void) -> Bool {
-        guard contexto == "radio-ia" || contexto == "dj", let antes = antesDeSonar else { return false }
+        guard contexto == "radio-ia" || contexto == "dj", debePresentar?(c) != false, let antes = antesDeSonar else { return false }
+        let turno = UUID(); turnoLocutor = turno
+        subidaVolumen?.cancel(); locutorActivo = true
+        jugador.pause(); jugador.volume = 0
         Task { @MainActor [weak self] in
             await antes(c)
-            guard let self, self.actual?.id == c.id, self.intencionSonar else { return }
+            guard let self, self.turnoLocutor == turno else { return }
+            self.locutorActivo = false
+            guard self.actual?.id == c.id, self.intencionSonar else { self.jugador.volume = Float(self.volumen); return }
+            self.jugador.volume = 0
             sonar()
+            self.subirVolumenDurante(3)
         }
         return true
     }
@@ -572,17 +583,17 @@ final class Reproductor {
             return
         }
         volumen = min(1, max(0, v))
-        jugador.volume = Float(volumen)
+        jugador.volume = locutorActivo ? 0 : Float(volumen)
     }
 
     func subirVolumenDurante(_ segundos: Int) {
         subidaVolumen?.cancel()
-        jugador.volume = 0.05
+        jugador.volume = 0
         subidaVolumen = Task {
             let inicio = Date()
             while !Task.isCancelled {
                 let fraccion = min(1, Date().timeIntervalSince(inicio) / Double(max(1, segundos)))
-                jugador.volume = Float(0.05 + 0.95 * fraccion)
+                jugador.volume = locutorActivo ? 0 : Float(volumen * fraccion)
                 if fraccion >= 1 { return }
                 try? await Task.sleep(for: .milliseconds(250))
             }
