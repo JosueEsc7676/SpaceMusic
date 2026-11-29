@@ -86,7 +86,7 @@ final class RadioIA {
         do {
             let s: SesionDJ = try await API.get("/api/dj/sesion?excluir=" + sonadasDJ.suffix(180).map(String.init).joined(separator: ","), tiempo: 60)
             var lista: [Cancion] = []
-            sesionDJ = UUID()
+            sesionDJ = UUID(); pidiendoDJ = false
             bloques = [:]
             for b in s.bloques where !b.canciones.isEmpty {
                 bloques[b.canciones[0].id] = b
@@ -169,8 +169,9 @@ final class RadioIA {
     private func seguirDJ() async {
         let r = Reproductor.compartido
         guard r.contexto == "dj", !pidiendoDJ, r.cola.count - r.indice <= 3 else { return }
+        let activa = sesionDJ
         pidiendoDJ = true
-        defer { pidiendoDJ = false }
+        defer { if sesionDJ == activa { pidiendoDJ = false } }
         let fuera = sonadasDJ.map(String.init).suffix(300).joined(separator: ",")
         guard let s: SesionDJ = try? await API.get("/api/dj/sesion?excluir=" + fuera, tiempo: 90), r.contexto == "dj", sesionDJ == activa else { return }
         var nuevas: [Cancion] = []
