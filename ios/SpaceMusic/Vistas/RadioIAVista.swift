@@ -357,19 +357,44 @@ struct OrbeSciFi: View {
     }
 }
 
+/// Una estrella del fondo (posición relativa 0–1 y tamaño).
+private struct Estrella {
+    let x: CGFloat
+    let y: CGFloat
+    let lado: CGFloat
+    let par: Bool
+}
+
+private func estrellasFijas() -> [Estrella] {
+    var l: [Estrella] = []
+    for i in 0..<40 {
+        let x = CGFloat((i * 73) % 100) / 100
+        let y = CGFloat((i * 37 + 11) % 100) / 100
+        let lado = CGFloat(1 + (i % 3))
+        l.append(Estrella(x: x, y: y, lado: lado, par: i % 2 == 0))
+    }
+    return l
+}
+
 /// Fondo de estrellas que titilan.
 struct Estrellas: View {
     @State private var brillo = false
-    private let puntos: [(CGFloat, CGFloat, CGFloat)] = (0..<40).map { i in
-        (CGFloat((i * 73) % 100) / 100, CGFloat((i * 37 + 11) % 100) / 100, CGFloat(1 + (i % 3)))
+    private let puntos: [Estrella] = estrellasFijas()
+
+    private func opacidad(_ e: Estrella) -> Double {
+        if brillo { return e.par ? 0.25 : 0.8 }
+        return e.par ? 0.8 : 0.25
     }
+
     var body: some View {
         GeometryReader { g in
             ForEach(0..<puntos.count, id: \.self) { i in
-                Circle().fill(.white)
-                    .frame(width: puntos[i].2, height: puntos[i].2)
-                    .position(x: g.size.width * puntos[i].0, y: g.size.height * puntos[i].1)
-                    .opacity(brillo ? (i % 2 == 0 ? 0.25 : 0.8) : (i % 2 == 0 ? 0.8 : 0.25))
+                let e = puntos[i]
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: e.lado, height: e.lado)
+                    .position(x: g.size.width * e.x, y: g.size.height * e.y)
+                    .opacity(opacidad(e))
             }
         }
         .onAppear { withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) { brillo = true } }
