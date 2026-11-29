@@ -15,6 +15,8 @@ struct RadioIAVista: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                djHero
+                if let p = radio.perfil { loQueSabe(p) }
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -33,11 +35,87 @@ struct RadioIAVista: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 120)
         }
-        .navigationTitle("Radio con IA")
+        .navigationTitle("Sci-Fi")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await radio.cargar() }
-        .overlay(alignment: .top) { if radio.alAire { AlAire(nombre: radio.sonando?.nombre ?? "") } }
+        .task { await radio.cargar(); await radio.cargarDJ() }
+        .overlay(alignment: .top) { if radio.alAire { AlAire(nombre: radio.sonando?.nombre ?? "Sci-Fi", texto: radio.djTexto) } }
         .animation(.spring(duration: 0.45), value: radio.alAire)
+    }
+
+    /// Sci-Fi: orbe animado, botón grande y su voz.
+    private var djHero: some View {
+        VStack(spacing: 14) {
+            OrbeSciFi(pensando: radio.djPreparando).frame(width: 170, height: 170)
+            Label("Tu DJ con IA", systemImage: "sparkles")
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 11).padding(.vertical, 5)
+                .background(Capsule().fill(.white.opacity(0.14)))
+            Text("Sci-Fi")
+                .font(.system(size: 46, weight: .black))
+                .foregroundStyle(LinearGradient(colors: [Color(red: 0.56, green: 0.85, blue: 1), Color(red: 0.78, green: 0.72, blue: 1), Color(red: 1, green: 0.55, blue: 0.78)],
+                                                startPoint: .leading, endPoint: .trailing))
+            Text("Aprende de todo lo que escuchas, buscas y guardas, y de la hora del día. Arma tu sesión y te cuenta por qué eligió cada parte.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.78)).multilineTextAlignment(.center)
+            Button { Task { await radio.escucharDJ() } } label: {
+                Label(radio.djPreparando ? "Sci-Fi está preparando tu sesión…" : (radio.djActivo ? "Otra sesión" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
+                    .font(.headline.weight(.heavy))
+                    .foregroundStyle(Color(red: 0.04, green: 0.02, blue: 0.1))
+                    .padding(.horizontal, 26).frame(height: 54)
+                    .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.56, green: 0.85, blue: 1), Color(red: 0.78, green: 0.72, blue: 1), Color(red: 1, green: 0.55, blue: 0.78)],
+                                                              startPoint: .leading, endPoint: .trailing)))
+                    .shadow(color: .purple.opacity(0.5), radius: 16, y: 8)
+            }
+            .disabled(radio.djPreparando)
+            if !radio.vocesDJ.isEmpty {
+                Menu {
+                    ForEach(radio.vocesDJ) { v in Button(v.nombre) { Task { await radio.cambiarVozDJ(v.id) } } }
+                } label: {
+                    Label("Voz: " + (radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "Ava"), systemImage: "mic.fill")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26).padding(.horizontal, 18)
+        .background {
+            ZStack {
+                RadialGradient(colors: [Color(red: 0.1, green: 0.04, blue: 0.24), Color(red: 0.03, green: 0.02, blue: 0.06)], center: .top, startRadius: 0, endRadius: 420)
+                Estrellas()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+
+    private func loQueSabe(_ p: PerfilDJ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Lo que Sci-Fi sabe de ti").font(.title2.weight(.heavy))
+            grupo("A esta hora escuchas", p.aEstaHora)
+            grupo("Tus artistas del año", p.artistas)
+            grupo("Tus géneros", p.generos)
+            grupo("Buscaste hace poco", p.busquedas)
+            grupo("Le das saltar a", p.evitar)
+            Text("\(p.reproducciones ?? 0) reproducciones este año. Cuanto más escuchas, mejor te conoce.")
+                .font(.caption).foregroundStyle(Tema.secundario)
+        }
+    }
+
+    @ViewBuilder private func grupo(_ titulo: String, _ l: [String]?) -> some View {
+        if let l, !l.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(titulo.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Tema.secundario)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(l.prefix(8)), id: \.self) { x in
+                            Text(x).font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(Capsule().fill(Color.purple.opacity(0.22)))
+                                .foregroundStyle(Color(red: 0.85, green: 0.82, blue: 1))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var cabecera: some View {
@@ -46,8 +124,8 @@ struct RadioIAVista: View {
                 .font(.caption.weight(.bold))
                 .padding(.horizontal, 11).padding(.vertical, 5)
                 .background(Capsule().fill(.white.opacity(0.16)))
-            Text("Radio con IA").font(.system(size: 34, weight: .heavy))
-            Text("Pide un artista, un género o un ánimo. La IA elige las canciones de tu servidor y un locutor con voz natural presenta cada una.")
+            Text("Estaciones").font(.system(size: 30, weight: .heavy))
+            Text("Una estación de un artista, género o ánimo, con un locutor que presenta cada canción.")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.82))
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.7))
@@ -186,37 +264,40 @@ struct Ondas: View {
     }
 }
 
-/// Aviso flotante «En el aire» mientras habla el locutor.
+/// Aviso flotante «En el aire» mientras habla el DJ, con subtítulos de lo que dice.
 struct AlAire: View {
     let nombre: String
+    var texto = ""
     var body: some View {
-        HStack(spacing: 10) {
-            Ondas().frame(width: 26, height: 16)
-            Text("En el aire").font(.subheadline.weight(.bold))
-            if !nombre.isEmpty { Text(nombre).font(.caption).opacity(0.85).lineLimit(1) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Ondas().frame(width: 26, height: 16)
+                Text(nombre.isEmpty ? "Sci-Fi" : nombre).font(.subheadline.weight(.bold)).lineLimit(1)
+                Text("En el aire").font(.caption).opacity(0.85)
+            }
+            if !texto.isEmpty { Text(texto).font(.footnote.weight(.medium)).fixedSize(horizontal: false, vertical: true) }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.vertical, 9)
-        .background(Capsule().fill(LinearGradient(colors: [.purple.opacity(0.9), .pink.opacity(0.9)], startPoint: .leading, endPoint: .trailing)))
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(LinearGradient(colors: [.purple.opacity(0.92), .pink.opacity(0.9)], startPoint: .leading, endPoint: .trailing)))
+        .padding(.horizontal, 16)
         .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
         .padding(.top, 6)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 
-/// Tarjeta de la radio en el inicio.
+/// Tarjeta de Sci-Fi en el inicio (navega con la misma ruta que el resto de la app).
 struct BannerRadioIA: View {
     @State private var girar = false
     var body: some View {
-        NavigationLink(value: Destino.radioIA) {
+        Button { Navegacion.compartida.ir(.radioIA) } label: {
             HStack(spacing: 14) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 26, weight: .semibold))
-                    .frame(width: 54, height: 54)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                OrbeSciFi(pensando: false).frame(width: 54, height: 54)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Radio con IA").font(.headline.weight(.heavy))
-                    Text("Estaciones de tu artista favorito con un locutor de voz natural").font(.caption).opacity(0.85).lineLimit(2)
+                    Text("DJ Sci-Fi").font(.headline.weight(.heavy))
+                    Text("Tu DJ con IA: aprende de lo que escuchas y te habla entre canciones").font(.caption).opacity(0.85).lineLimit(2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.bold)).opacity(0.7)
@@ -235,5 +316,63 @@ struct BannerRadioIA: View {
         }
         .buttonStyle(.plain)
         .onAppear { withAnimation(.linear(duration: 16).repeatForever(autoreverses: false)) { girar = true } }
+    }
+}
+
+/// Orbe de Sci-Fi: núcleo luminoso que late y anillos que giran (más rápido mientras «piensa»).
+struct OrbeSciFi: View {
+    var pensando: Bool
+    @State private var giro = false
+    @State private var latido = false
+    var body: some View {
+        GeometryReader { g in
+            let d = min(g.size.width, g.size.height)
+            ZStack {
+                Circle().stroke(Color.cyan.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .padding(d * 0.1)
+                    .rotationEffect(.degrees(giro ? 360 : 0))
+                Ellipse().stroke(Color.purple.opacity(0.5), lineWidth: 1.5)
+                    .frame(width: d, height: d * 0.32)
+                    .rotationEffect(.degrees(giro ? -360 : 0))
+                Ellipse().stroke(Color.pink.opacity(0.4), lineWidth: 1.5)
+                    .frame(width: d * 0.32, height: d)
+                    .rotationEffect(.degrees(giro ? 360 : 0))
+                Circle()
+                    .fill(RadialGradient(colors: [.white, Color(red: 0.78, green: 0.72, blue: 1), .purple, .pink, Color(red: 0.17, green: 0.06, blue: 0.36)],
+                                         center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: d * 0.32))
+                    .frame(width: d * 0.56, height: d * 0.56)
+                    .shadow(color: .purple.opacity(0.7), radius: d * 0.12)
+                    .shadow(color: .pink.opacity(0.4), radius: d * 0.25)
+                    .scaleEffect(latido ? 1.07 : 1)
+            }
+            .frame(width: d, height: d)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear {
+            withAnimation(.linear(duration: pensando ? 1.6 : 8).repeatForever(autoreverses: false)) { giro = true }
+            withAnimation(.easeInOut(duration: pensando ? 0.5 : 1.6).repeatForever(autoreverses: true)) { latido = true }
+        }
+        .id(pensando)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Fondo de estrellas que titilan.
+struct Estrellas: View {
+    @State private var brillo = false
+    private let puntos: [(CGFloat, CGFloat, CGFloat)] = (0..<40).map { i in
+        (CGFloat((i * 73) % 100) / 100, CGFloat((i * 37 + 11) % 100) / 100, CGFloat(1 + (i % 3)))
+    }
+    var body: some View {
+        GeometryReader { g in
+            ForEach(0..<puntos.count, id: \.self) { i in
+                Circle().fill(.white)
+                    .frame(width: puntos[i].2, height: puntos[i].2)
+                    .position(x: g.size.width * puntos[i].0, y: g.size.height * puntos[i].1)
+                    .opacity(brillo ? (i % 2 == 0 ? 0.25 : 0.8) : (i % 2 == 0 ? 0.8 : 0.25))
+            }
+        }
+        .onAppear { withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) { brillo = true } }
+        .allowsHitTesting(false)
     }
 }

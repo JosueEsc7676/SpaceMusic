@@ -51,7 +51,7 @@ struct BuscarVista: View {
                 // Después de los resultados del servidor, lo que hay gratis en internet (si está activado)
                 if Sesion.compartida.esAdmin, !Task.isCancelled {
                     buscando = false
-                    let x: BusquedaExterna? = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 15)
+                    let x: BusquedaExterna? = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45)
                     if !Task.isCancelled { externas = x }
                 }
             } catch is CancellationError {
@@ -163,7 +163,24 @@ struct BuscarVista: View {
                 let meta = x.meta.indices.contains(i) ? x.meta[i] : nil
                 HStack(spacing: 4) {
                     FilaCancion(cancion: c, detalle: meta?.fuenteNombre) {
-                        Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo")
+                        // Ya está en la biblioteca: suena la tuya (con letra y portada)
+                        if let id = meta?.enBiblioteca {
+                            Task {
+                                if let tuya: Cancion = try? await API.get("/api/canciones/\(id)") { Reproductor.compartido.reproducir([tuya], contexto: "buscar") }
+                                else { Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo") }
+                            }
+                        } else {
+                            Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo")
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if meta?.enBiblioteca != nil {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.black, .green)
+                                .offset(x: 36, y: 34)
+                                .accessibilityLabel("Ya está en tu biblioteca")
+                        }
                     }
                     if meta?.guardable == true {
                         Button { Task { await guardar(c.id) } } label: {
@@ -448,7 +465,7 @@ struct TarjetaResultado: View {
 
 /// Respuesta de /api/externo/buscar: canciones y radios con el mismo formato que las del servidor (id negativo).
 struct BusquedaExterna: Decodable {
-    struct Meta: Decodable { var fuenteNombre: String?; var guardable: Bool? }
+    struct Meta: Decodable { var fuenteNombre: String?; var guardable: Bool?; var enBiblioteca: Int? }
     var disponible: Bool
     var canciones: [Cancion]
     var radios: [Cancion]

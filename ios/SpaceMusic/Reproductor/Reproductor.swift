@@ -42,7 +42,7 @@ final class Reproductor {
 
     /// Si suena la radio con IA, primero el locutor y luego `sonar`. Devuelve false si no hay locutor.
     private func conLocutor(_ c: Cancion, _ sonar: @escaping @MainActor () -> Void) -> Bool {
-        guard contexto == "radio-ia", let antes = antesDeSonar else { return false }
+        guard contexto == "radio-ia" || contexto == "dj", let antes = antesDeSonar else { return false }
         Task { @MainActor [weak self] in
             await antes(c)
             guard let self, self.actual?.id == c.id, self.intencionSonar else { return }
@@ -1008,7 +1008,7 @@ final class Reproductor {
         tiempo = 0
         duracion = Double(actual?.duracionSegundos ?? 0)
         // Radio con IA: la siguiente espera a que el locutor la presente
-        if !dormir, let c = actual, contexto == "radio-ia", antesDeSonar != nil {
+        if !dormir, let c = actual, contexto == "radio-ia" || contexto == "dj", antesDeSonar != nil {
             jugador.pause()
             nuevo.seek(to: .zero, completionHandler: nil)
             _ = conLocutor(c) { [weak self] in self?.jugador.play() }

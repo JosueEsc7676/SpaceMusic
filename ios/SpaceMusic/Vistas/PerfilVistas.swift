@@ -52,7 +52,7 @@ struct MiPerfilVista: View {
                 NavigationLink(value: Destino.preparar) { Label("Preparar sin internet", systemImage: "airplane") }
             }
             Section("Descubre") {
-                NavigationLink(value: Destino.radioIA) { Label("Radio con IA", systemImage: "dot.radiowaves.left.and.right") }
+                NavigationLink(value: Destino.radioIA) { Label("DJ Sci-Fi", systemImage: "sparkles") }
                 NavigationLink(value: Destino.descubrir) { Label("Descubrir", systemImage: "wand.and.stars") }
                 NavigationLink(value: Destino.rutas) { Label("Rutas musicales", systemImage: "safari") }
                 NavigationLink(value: Destino.coincidimos) { Label("Coincidimos", systemImage: "person.2") }

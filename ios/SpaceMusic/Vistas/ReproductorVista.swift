@@ -217,6 +217,7 @@ struct ReproductorVista: View {
                 .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            botonAcerca
             botonFavorito(c)
             menuMas(c)
         }
@@ -235,10 +236,24 @@ struct ReproductorVista: View {
                 Text(c.artista).font(.subheadline).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            botonAcerca
             botonFavorito(c)
             menuMas(c)
         }
         .padding(.bottom, 6)
+    }
+
+    /// «Acerca de la canción» junto al título (chispa de IA), a la vista sin abrir menús.
+    private var botonAcerca: some View {
+        Button { acerca = true } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color(red: 0.88, green: 0.82, blue: 1))
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(LinearGradient(colors: [Color.purple.opacity(0.55), Color.pink.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Acerca de la canción")
     }
 
     private func botonFavorito(_ c: Cancion) -> some View {
@@ -371,10 +386,6 @@ struct ReproductorVista: View {
 
             HStack(spacing: 0) {
                 botonPanel(.letra, icono: "quote.bubble", nombre: "Letra")
-                Button { acerca = true } label: {
-                    Image(systemName: "info.circle").frame(width: 44, height: 44).frame(maxWidth: .infinity)
-                }
-                .accessibilityLabel("Acerca de la canción")
                 Button { dispositivos = true } label: {
                     Image(systemName: r.remoto != nil ? "hifispeaker.fill" : "airplayaudio").frame(width: 44, height: 44).frame(maxWidth: .infinity)
                 }

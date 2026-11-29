@@ -31,6 +31,18 @@ final class RadioIA {
     var alAire = false
     var cargando = false
 
+    // Sci-Fi
+    var djActivo = false
+    var djPreparando = false
+    var djTexto = ""
+    var perfil: PerfilDJ?
+    var vocesDJ: [VozRadio] = []
+    var vozDJ = "en-US-AvaMultilingualNeural"
+    @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
+    @ObservationIgnored private var audios: [String: Data] = [:]
+    @ObservationIgnored private var sonadasDJ: Set<Int> = []
+    @ObservationIgnored private var pidiendoDJ = false
+
     @ObservationIgnored private var anterior: Cancion?
     @ObservationIgnored private var sonadas: Set<Int> = []
     @ObservationIgnored private var voz: AVAudioPlayer?
@@ -45,6 +57,88 @@ final class RadioIA {
                          "es-CO-GonzaloNeural", "es-CO-SalomeNeural", "es-ES-AlvaroNeural", "es-ES-ElviraNeural"]
             voces = orden.compactMap { k in d[k].map { VozRadio(id: k, nombre: $0) } }
         }
+    }
+
+    func cargarDJ() async {
+        perfil = try? await API.get("/api/dj/perfil")
+        struct V: Decodable { let voces: [String: String]; let actual: String }
+        if let v: V = try? await API.get("/api/dj/voces") {
+            let orden = ["en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural",
+                         "es-MX-DaliaNeural", "es-MX-JorgeNeural", "es-CO-SalomeNeural", "es-ES-XimenaNeural"]
+            vocesDJ = orden.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
+            vozDJ = v.actual
+        }
+    }
+
+    func cambiarVozDJ(_ v: String) async {
+        struct R: Decodable { let actual: String }
+        if let r: R = try? await API.enviar("PUT", "/api/dj/voz", ["voz": v]) { vozDJ = r.actual }
+    }
+
+    /// Empieza la sesión de Sci-Fi: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
+    func escucharDJ() async {
+        djPreparando = true
+        defer { djPreparando = false }
+        do {
+            let s: SesionDJ = try await API.get("/api/dj/sesion", tiempo: 90)
+            var lista: [Cancion] = []
+            bloques = [:]
+            for b in s.bloques where !b.canciones.isEmpty {
+                bloques[b.canciones[0].id] = b
+                lista += b.canciones
+            }
+            guard !lista.isEmpty else { Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return }
+            for b in bloques.values { Task { await self.precargar(b.voz) } }
+            sonadasDJ = []
+            sonando = nil
+            djActivo = true
+            let r = Reproductor.compartido
+            r.antesDeSonar = { [weak self] c in await self?.hablarDJ(c) }
+            r.reproducir(lista, desde: 0, contexto: "dj")
+        } catch { Avisos.compartido.error(error) }
+    }
+
+    private func precargar(_ ruta: String) async {
+        if audios[ruta] != nil { return }
+        if let d = await traerAudio(ruta) { audios[ruta] = d }
+        if audios.count > 30 { audios.removeAll() }
+    }
+
+    /// Si la canción empieza un bloque, Sci-Fi habla antes (con subtítulos en pantalla).
+    private func hablarDJ(_ c: Cancion) async {
+        let r = Reproductor.compartido
+        guard r.contexto == "dj" else { return }
+        sonadasDJ.insert(c.id)
+        Task { await self.seguirDJ() }
+        guard let b = bloques[c.id] else { return }
+        var datos = audios[b.voz]
+        if datos == nil { datos = await traerAudio(b.voz) }
+        guard let datos, let p = try? AVAudioPlayer(data: datos) else { return }
+        voz = p
+        djTexto = b.texto
+        alAire = true
+        p.play()
+        try? await Task.sleep(for: .seconds(min(p.duration, 45) + 0.2))
+        alAire = false
+    }
+
+    /// Cuando quedan pocas canciones, Sci-Fi prepara otra sesión (sin repetir).
+    private func seguirDJ() async {
+        let r = Reproductor.compartido
+        guard r.contexto == "dj", !pidiendoDJ, r.cola.count - r.indice <= 3 else { return }
+        pidiendoDJ = true
+        defer { pidiendoDJ = false }
+        let fuera = sonadasDJ.map(String.init).suffix(300).joined(separator: ",")
+        guard let s: SesionDJ = try? await API.get("/api/dj/sesion?excluir=" + fuera, tiempo: 90), r.contexto == "dj" else { return }
+        var nuevas: [Cancion] = []
+        for b in s.bloques {
+            let cs = b.canciones.filter { !sonadasDJ.contains($0.id) }
+            guard let primera = cs.first else { continue }
+            bloques[primera.id] = b
+            Task { await self.precargar(b.voz) }
+            nuevas += cs
+        }
+        if !nuevas.isEmpty { r.agregarAlFinal(nuevas) }
     }
 
     func crear(_ semilla: String, voz: String) async throws -> EstacionRadio {
@@ -74,6 +168,7 @@ final class RadioIA {
             let lista: [Cancion] = try await API.get("/api/radio/estaciones/\(e.id)/canciones")
             guard !lista.isEmpty else { Avisos.compartido.mostrar("No encontré canciones para esta estación"); return }
             sonando = e
+            djActivo = false
             anterior = nil
             sonadas = []
             let r = Reproductor.compartido
@@ -95,6 +190,7 @@ final class RadioIA {
         do {
             let p = try AVAudioPlayer(data: datos)
             voz = p
+            djTexto = ""
             alAire = true
             p.play()
             let dur = min(p.duration, 30)
@@ -112,7 +208,8 @@ final class RadioIA {
         var ruta = "/api/radio/locucion?estacion=\(e.id)&a=\(a.id)"
         if let de, de.id > 0 { ruta += "&de=\(de.id)" }
         guard var r = try? API.peticion(ruta) else { return nil }
-        r.timeoutInterval = 7
+        r.timeoutInterval = 12
+        r.setValue("audio/mpeg, */*", forHTTPHeaderField: "Accept")
         guard let (d, resp) = try? await API.sesionURL.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 500 else { return nil }
         precargadas[clave] = d
         if precargadas.count > 20 { precargadas.removeAll() }
@@ -127,6 +224,31 @@ final class RadioIA {
         if let mas: [Cancion] = try? await API.get("/api/radio/estaciones/\(e.id)/canciones?excluir=\(fuera)"), r.contexto == "radio-ia" {
             r.agregarAlFinal(mas.filter { !sonadas.contains($0.id) })
         }
+    }
+}
+
+// MARK: - Sci-Fi, el DJ con IA
+
+struct BloqueDJ: Decodable { let tema: String; let texto: String; let voz: String; let canciones: [Cancion] }
+struct SesionDJ: Decodable { let dj: String; let voz: String; let bloques: [BloqueDJ] }
+struct PerfilDJ: Decodable {
+    let nombre: String?
+    let aEstaHora: [String]?
+    let artistas: [String]?
+    let generos: [String]?
+    let busquedas: [String]?
+    let evitar: [String]?
+    let reproducciones: Int?
+}
+
+extension RadioIA {
+    /// Audio de una voz del servidor (MP3), pidiendo «audio» (si se pide JSON el servidor responde 406).
+    func traerAudio(_ ruta: String, espera: TimeInterval = 25) async -> Data? {
+        guard var r = try? API.peticion(ruta) else { return nil }
+        r.timeoutInterval = espera
+        r.setValue("audio/mpeg, */*", forHTTPHeaderField: "Accept")
+        guard let (d, resp) = try? await API.sesionURL.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 500 else { return nil }
+        return d
     }
 }
 
