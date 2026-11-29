@@ -34,6 +34,9 @@ final class RadioIA {
     // Sci-Fi
     var djActivo = false
     var djPreparando = false
+    var estadoPreparacionDJ = "Preparando tu sesión…"
+    @ObservationIgnored private var tareaInicioDJ: Task<Void, Never>?
+    @ObservationIgnored private var inicioDJ = UUID()
     var djTexto = ""
     var perfil: PerfilDJ?
     var vocesDJ: [VozRadio] = []
@@ -81,27 +84,49 @@ final class RadioIA {
     /// Empieza la sesión de Sci-Fi: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
     func escucharDJ() async {
         guard !djPreparando else { return }
-        djPreparando = true
-        defer { djPreparando = false }
+        djPreparando = true; estadoPreparacionDJ = "Preparando tu sesión…"
+        inicioDJ = UUID(); let inicio = inicioDJ
+        let tarea = Task { await self.prepararYEscucharDJ(inicio) }
+        tareaInicioDJ = tarea
+        await tarea.value
+    }
+
+    func cancelarPreparacionDJ() {
+        guard djPreparando else { return }
+        inicioDJ = UUID(); tareaInicioDJ?.cancel(); tareaInicioDJ = nil; djPreparando = false
+    }
+
+    private func prepararYEscucharDJ(_ inicio: UUID) async {
+        defer { if inicioDJ == inicio { djPreparando = false; tareaInicioDJ = nil } }
+        let r = Reproductor.compartido
+        let cancionAnterior = r.actual?.id
         do {
             let s: SesionDJ = try await API.get("/api/dj/sesion?excluir=" + sonadasDJ.suffix(180).map(String.init).joined(separator: ","), tiempo: 60)
-            var lista: [Cancion] = []
-            sesionDJ = UUID(); pidiendoDJ = false
-            bloques = [:]
+            guard !Task.isCancelled, inicioDJ == inicio else { return }
+            let lista = s.bloques.flatMap(\.canciones)
+            guard let primera = s.bloques.first(where: { !$0.canciones.isEmpty }) else {
+                Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return
+            }
+            estadoPreparacionDJ = "Preparando la voz de Sci-Fi…"
+            guard let datos = await traerAudio(primera.voz, espera: 120, esperarPreparacion: true) else {
+                if !Task.isCancelled, inicioDJ == inicio { Avisos.compartido.mostrar("No se pudo preparar la voz. Reintenta en unos momentos.") }
+                return
+            }
+            guard !Task.isCancelled, inicioDJ == inicio, r.actual?.id == cancionAnterior else { return }
+            audios[primera.voz] = datos
+            sesionDJ = UUID(); pidiendoDJ = false; bloques = [:]
             for b in s.bloques where !b.canciones.isEmpty {
                 bloques[b.canciones[0].id] = b
-                lista += b.canciones
+                if b.voz != primera.voz { Task { await self.precargar(b.voz) } }
             }
-            guard !lista.isEmpty else { Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return }
-            for b in bloques.values { Task { await self.precargar(b.voz) } }
-            sonadasDJ = []
-            sonando = nil
-            djActivo = true
-            let r = Reproductor.compartido
+            sonadasDJ = []; sonando = nil; djActivo = true
             r.debePresentar = { [weak self] c in self?.bloques[c.id] != nil }
             r.antesDeSonar = { [weak self] c in await self?.hablarDJ(c) }
+            djPreparando = false; tareaInicioDJ = nil
             r.reproducir(lista, desde: 0, contexto: "dj")
-        } catch { Avisos.compartido.error(error) }
+        } catch {
+            if !Task.isCancelled, inicioDJ == inicio { Avisos.compartido.error(error) }
+        }
     }
 
     func responderDJ(_ id: Int, valor: Int) async {
@@ -135,6 +160,7 @@ final class RadioIA {
     }
 
     func probarVozDJ() async {
+        cancelarPreparacionDJ()
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         Reproductor.compartido.pausar(); voz?.stop()
         guard let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(vozDJ), espera: 35) else { Avisos.compartido.mostrar("No se pudo preparar la muestra de esta voz"); return }
@@ -143,10 +169,7 @@ final class RadioIA {
 
     private func precargar(_ ruta: String) async {
         if audios[ruta] != nil { return }
-        for intento in 0..<12 {
-            if let d = await traerAudio(ruta, espera: 10) { audios[ruta] = d; break }
-            if intento < 11 { do { try await Task.sleep(for: .seconds(5)) } catch { return } }
-        }
+        if let d = await traerAudio(ruta, espera: 210, esperarPreparacion: true) { audios[ruta] = d }
         if audios.count > 30 { audios.removeAll() }
     }
 
@@ -160,7 +183,7 @@ final class RadioIA {
         Task { await self.seguirDJ() }
         guard let b = bloques[c.id] else { return }
         var datos = audios[b.voz]
-        if datos == nil { datos = await traerAudio(b.voz, espera: 1.5) }
+        if datos == nil { datos = await traerAudio(b.voz, espera: 70, esperarPreparacion: true) }
         guard let datos else { return }
         await leer(datos, texto: b.texto, cancionId: c.id, contexto: "dj", turno: turno)
     }
@@ -281,12 +304,19 @@ struct PerfilDJ: Decodable {
 
 extension RadioIA {
     /// Audio de una voz del servidor (MP3), pidiendo «audio» (si se pide JSON el servidor responde 406).
-    func traerAudio(_ ruta: String, espera: TimeInterval = 25) async -> Data? {
-        guard var r = try? API.peticion(ruta) else { return nil }
-        r.timeoutInterval = espera
-        r.setValue("audio/mpeg, */*", forHTTPHeaderField: "Accept")
-        guard let (d, resp) = try? await API.sesionURL.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 500 else { return nil }
-        return d
+    func traerAudio(_ ruta: String, espera: TimeInterval = 25, esperarPreparacion: Bool = false) async -> Data? {
+        let limite = Date().addingTimeInterval(espera)
+        repeat {
+            guard !Task.isCancelled, var r = try? API.peticion(ruta) else { return nil }
+            r.timeoutInterval = min(10, max(0.1, limite.timeIntervalSinceNow))
+            r.setValue("audio/mpeg, */*", forHTTPHeaderField: "Accept")
+            guard let (d, resp) = try? await API.sesionURL.data(for: r), let http = resp as? HTTPURLResponse else { return nil }
+            if http.statusCode == 200 { return d.count > 500 ? d : nil }
+            guard esperarPreparacion, http.statusCode == 503,
+                  http.value(forHTTPHeaderField: "X-DJ-Estado") != "fallida", Date() < limite else { return nil }
+            do { try await Task.sleep(for: .seconds(min(2, max(0.01, limite.timeIntervalSinceNow)))) } catch { return nil }
+        } while Date() < limite
+        return nil
     }
 }
 

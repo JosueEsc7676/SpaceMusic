@@ -672,6 +672,7 @@ final class Reproductor {
     }
 
     func pausar() {
+        RadioIA.compartida.cancelarPreparacionDJ()
         if externo(.pausar) { return }
         subidaVolumen?.cancel()
         intencionSonar = false

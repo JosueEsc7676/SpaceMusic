@@ -55,10 +55,11 @@ struct RadioIAVista: View {
             Text("Tus favoritos. Tu próximo descubrimiento. Una DJ que conecta los dos.")
                 .font(.body).multilineTextAlignment(.center)
             Button { Task { await radio.escucharDJ() } } label: {
-                Label(radio.djPreparando ? "Preparando tu sesión…" : (radio.djActivo ? "Cambiar de ambiente" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
+                Label(radio.djPreparando ? radio.estadoPreparacionDJ : (radio.djActivo ? "Cambiar de ambiente" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
                     .font(.headline).foregroundStyle(.white).padding(.horizontal, 24).frame(minHeight: 52)
                     .background(Color(red: 0.06, green: 0.18, blue: 0.25), in: Capsule())
             }.disabled(radio.djPreparando).accessibilityIdentifier("dj.escuchar")
+            if radio.djPreparando { Button("Cancelar preparación") { radio.cancelarPreparacionDJ() }.font(.footnote.weight(.semibold)) }
             if !radio.vocesDJ.isEmpty {
                 Menu {
                     ForEach(radio.vocesDJ) { v in Button(v.nombre) { Task { await radio.cambiarVozDJ(v.id) } } }
