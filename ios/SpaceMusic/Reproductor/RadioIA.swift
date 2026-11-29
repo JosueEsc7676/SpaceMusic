@@ -179,7 +179,7 @@ final class RadioIA {
             let enCola = Set(r.cola.map(\.id))
             let cs = b.canciones.filter { !sonadasDJ.contains($0.id) && !enCola.contains($0.id) }
             guard let primera = cs.first else { continue }
-            bloques[primera.id] = b
+            if primera.id == b.canciones.first?.id { bloques[primera.id] = b }
             Task { await self.precargar(b.voz) }
             nuevas += cs
         }
