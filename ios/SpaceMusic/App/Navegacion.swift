@@ -32,6 +32,7 @@ enum Destino: Hashable {
     case salaJuntos(Int)
     case rutas
     case descubrir
+    case radioIA
     case coincidimos
     case sesionCoincidimos(Int)
     case dedicatorias
@@ -117,6 +118,7 @@ final class Navegacion {
         case "juntos": if let v = valor, let id = Int(v) { ir(.salaJuntos(id)) } else { ir(.juntos) }
         case "rutas": ir(.rutas)
         case "descubrir": ir(.descubrir)
+        case "radio-ia": ir(.radioIA)
         case "coincidimos": if let v = valor, let id = Int(v) { ir(.sesionCoincidimos(id)) } else { ir(.coincidimos) }
         case "dedicatorias": if let v = valor, let id = Int(v) { ir(.dedicatoria(id)) } else { ir(.dedicatorias) }
         case "preparar": ir(.preparar)
@@ -172,6 +174,7 @@ struct VistaDestino: View {
             case .salaJuntos(let id): JuntosVista(id: id)
             case .rutas: RutasVista()
             case .descubrir: DescubrirVista()
+            case .radioIA: RadioIAVista()
             case .coincidimos: CoincidimosVista()
             case .sesionCoincidimos(let id): SesionCoincidimosVista(id: id)
             case .dedicatorias: DedicatoriasVista()

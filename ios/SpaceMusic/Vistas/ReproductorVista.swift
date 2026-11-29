@@ -22,6 +22,7 @@ struct ReproductorVista: View {
     @State private var letraAmpliada = false
     @State private var ajusteSincronia = false
     @State private var estiloBloqueo = false
+    @State private var acerca = false
 
     var body: some View {
         GeometryReader { espacio in
@@ -57,6 +58,7 @@ struct ReproductorVista: View {
         .sheet(isPresented: $dispositivos) { DispositivosVista() }
         .sheet(isPresented: $ajusteSincronia) { AjustarSincroniaVista() }
         .sheet(isPresented: $estiloBloqueo) { EstiloBloqueoVista() }
+        .fullScreenCover(isPresented: $acerca) { if let c = r.actual { AcercaCancionVista(cancion: c) } }
         .fullScreenCover(isPresented: $letraAmpliada) { if let c = r.actual { LetraAmpliadaVista(cancion: c) } }
         .hojasGlobales()
     }
@@ -260,6 +262,7 @@ struct ReproductorVista: View {
         Menu {
             OpcionesCancion(cancion: c)
             Divider()
+            Button { acerca = true } label: { Label("Acerca de la canción", systemImage: "sparkles") }
             Menu {
                 ForEach([5, 10, 15, 30, 45, 60], id: \.self) { minutos in
                     Button("\(minutos) minutos") { r.programarSueno(minutos: minutos) }
@@ -368,6 +371,10 @@ struct ReproductorVista: View {
 
             HStack(spacing: 0) {
                 botonPanel(.letra, icono: "quote.bubble", nombre: "Letra")
+                Button { acerca = true } label: {
+                    Image(systemName: "info.circle").frame(width: 44, height: 44).frame(maxWidth: .infinity)
+                }
+                .accessibilityLabel("Acerca de la canción")
                 Button { dispositivos = true } label: {
                     Image(systemName: r.remoto != nil ? "hifispeaker.fill" : "airplayaudio").frame(width: 44, height: 44).frame(maxWidth: .infinity)
                 }

@@ -36,6 +36,20 @@ final class Reproductor {
     private(set) var error: String?
 
     var actual: Cancion? { cola.indices.contains(indice) ? cola[indice] : nil }
+
+    /// Radio con IA: el locutor habla antes de cada canción (si tarda o falla, la canción suena igual).
+    @ObservationIgnored var antesDeSonar: (@MainActor (Cancion) async -> Void)?
+
+    /// Si suena la radio con IA, primero el locutor y luego `sonar`. Devuelve false si no hay locutor.
+    private func conLocutor(_ c: Cancion, _ sonar: @escaping @MainActor () -> Void) -> Bool {
+        guard contexto == "radio-ia", let antes = antesDeSonar else { return false }
+        Task { @MainActor [weak self] in
+            await antes(c)
+            guard let self, self.actual?.id == c.id, self.intencionSonar else { return }
+            sonar()
+        }
+        return true
+    }
     /// Tiempo exacto del audio para la letra palabra a palabra. Es una lectura directa: no provoca redibujos.
     var tiempoExacto: Double {
         if remoto != nil { return tiempoRemoto }
@@ -845,7 +859,9 @@ final class Reproductor {
         cargando = true
         if reproducir {
             try? AVAudioSession.sharedInstance().setActive(true)
-            jugador.playImmediately(atRate: 1)
+            if !conLocutor(c, { [weak self] in self?.jugador.playImmediately(atRate: 1) }) {
+                jugador.playImmediately(atRate: 1)
+            }
         }
         vigilar(item, cancion: c)
         // Antes se precargaba la siguiente aquí mismo y su descarga competía con la canción que se pedía.
@@ -991,6 +1007,12 @@ final class Reproductor {
         reiniciarConteo()
         tiempo = 0
         duracion = Double(actual?.duracionSegundos ?? 0)
+        // Radio con IA: la siguiente espera a que el locutor la presente
+        if !dormir, let c = actual, contexto == "radio-ia", antesDeSonar != nil {
+            jugador.pause()
+            nuevo.seek(to: .zero, completionHandler: nil)
+            _ = conLocutor(c) { [weak self] in self?.jugador.play() }
+        }
         prepararSiguiente()
         cambioDeCancion()
     }

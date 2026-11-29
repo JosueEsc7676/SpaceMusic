@@ -88,6 +88,7 @@ struct InicioVista: View {
     @ViewBuilder
     private func contenido(_ i: Inicio) -> some View {
         LazyVStack(alignment: .leading, spacing: 30) {
+            BannerRadioIA().padding(.horizontal)
             if let v = actualizaciones.disponible {
                 Button { Navegacion.compartida.verActualizacion = true } label: {
                     HStack(spacing: 12) {
