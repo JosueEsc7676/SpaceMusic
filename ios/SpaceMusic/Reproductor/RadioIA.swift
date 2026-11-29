@@ -53,10 +53,21 @@ final class RadioIA {
     func cargar() async {
         if let e: [EstacionRadio] = try? await API.get("/api/radio/estaciones") { estaciones = e }
         if voces.isEmpty, let d: [String: String] = try? await API.get("/api/radio/voces") {
-            vocesDJ = v.voces.keys.sorted { a, b in
-                if a == b { return false }; if a == v.actual { return true }; if b == v.actual { return false }
+            voces = d.keys.sorted().compactMap { k in d[k].map { VozRadio(id: k, nombre: $0) } }
+        }
+    }
+
+    func cargarDJ() async {
+        perfil = try? await API.get("/api/dj/perfil")
+        struct V: Decodable { let voces: [String: String]; let actual: String }
+        if let v: V = try? await API.get("/api/dj/voces") {
+            let claves = v.voces.keys.sorted { a, b in
+                if a == b { return false }
+                if a == v.actual { return true }
+                if b == v.actual { return false }
                 return (v.voces[a] ?? a).localizedStandardCompare(v.voces[b] ?? b) == .orderedAscending
-            }.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
+            }
+            vocesDJ = claves.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
             vozDJ = v.actual
         }
     }
@@ -104,10 +115,11 @@ final class RadioIA {
         guard turnoPreparacion == turno else { return }
         voz?.stop()
         guard let p = try? AVAudioPlayer(data: datos) else { return }
-        voz = p; djTexto = texto; alAire = true; p.volume = 1; p.play()
+        voz = p; djTexto = texto; alAire = true; p.volume = Float(Reproductor.compartido.volumen); p.play()
         let limite = Date().addingTimeInterval(min(p.duration + 0.2, 45))
         while p.isPlaying && Date() < limite && turnoPreparacion == turno {
             let r = Reproductor.compartido
+            p.volume = Float(r.volumen)
             if let cancionId, r.actual?.id != cancionId || r.contexto != contexto || !r.quiereReproducir { break }
             do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
         }
