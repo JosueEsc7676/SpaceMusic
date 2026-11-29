@@ -42,6 +42,7 @@ final class RadioIA {
     @ObservationIgnored private var audios: [String: Data] = [:]
     @ObservationIgnored private var sonadasDJ: Set<Int> = []
     @ObservationIgnored private var pidiendoDJ = false
+    @ObservationIgnored private var sesionDJ = UUID()
 
     @ObservationIgnored private var anterior: Cancion?
     @ObservationIgnored private var sonadas: Set<Int> = []
@@ -85,6 +86,7 @@ final class RadioIA {
         do {
             let s: SesionDJ = try await API.get("/api/dj/sesion?excluir=" + sonadasDJ.suffix(180).map(String.init).joined(separator: ","), tiempo: 60)
             var lista: [Cancion] = []
+            sesionDJ = UUID()
             bloques = [:]
             for b in s.bloques where !b.canciones.isEmpty {
                 bloques[b.canciones[0].id] = b
@@ -115,7 +117,9 @@ final class RadioIA {
         guard turnoPreparacion == turno else { return }
         voz?.stop()
         guard let p = try? AVAudioPlayer(data: datos) else { return }
-        voz = p; djTexto = texto; alAire = true; p.volume = Float(Reproductor.compartido.volumen); p.play()
+        voz = p; p.volume = Float(Reproductor.compartido.volumen)
+        guard p.play() else { return }
+        djTexto = texto; alAire = true
         let limite = Date().addingTimeInterval(min(p.duration + 0.2, 45))
         while p.isPlaying && Date() < limite && turnoPreparacion == turno {
             let r = Reproductor.compartido
@@ -126,6 +130,10 @@ final class RadioIA {
         p.stop()
         if turnoPreparacion == turno { alAire = false }
     }
+    func omitirLocucion() {
+        turnoPreparacion = UUID(); voz?.stop(); alAire = false; djTexto = ""
+    }
+
     func probarVozDJ() async {
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         Reproductor.compartido.pausar(); voz?.stop()
@@ -135,7 +143,10 @@ final class RadioIA {
 
     private func precargar(_ ruta: String) async {
         if audios[ruta] != nil { return }
-        if let d = await traerAudio(ruta) { audios[ruta] = d }
+        for intento in 0..<12 {
+            if let d = await traerAudio(ruta, espera: 10) { audios[ruta] = d; break }
+            if intento < 11 { do { try await Task.sleep(for: .seconds(5)) } catch { return } }
+        }
         if audios.count > 30 { audios.removeAll() }
     }
 
@@ -149,7 +160,7 @@ final class RadioIA {
         Task { await self.seguirDJ() }
         guard let b = bloques[c.id] else { return }
         var datos = audios[b.voz]
-        if datos == nil { datos = await traerAudio(b.voz) }
+        if datos == nil { datos = await traerAudio(b.voz, espera: 1.5) }
         guard let datos else { return }
         await leer(datos, texto: b.texto, cancionId: c.id, contexto: "dj", turno: turno)
     }
@@ -161,10 +172,11 @@ final class RadioIA {
         pidiendoDJ = true
         defer { pidiendoDJ = false }
         let fuera = sonadasDJ.map(String.init).suffix(300).joined(separator: ",")
-        guard let s: SesionDJ = try? await API.get("/api/dj/sesion?excluir=" + fuera, tiempo: 90), r.contexto == "dj" else { return }
+        guard let s: SesionDJ = try? await API.get("/api/dj/sesion?excluir=" + fuera, tiempo: 90), r.contexto == "dj", sesionDJ == activa else { return }
         var nuevas: [Cancion] = []
         for b in s.bloques {
-            let cs = b.canciones.filter { !sonadasDJ.contains($0.id) }
+            let enCola = Set(r.cola.map(\.id))
+            let cs = b.canciones.filter { !sonadasDJ.contains($0.id) && !enCola.contains($0.id) }
             guard let primera = cs.first else { continue }
             bloques[primera.id] = b
             Task { await self.precargar(b.voz) }

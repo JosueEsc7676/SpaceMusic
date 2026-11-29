@@ -10,6 +10,7 @@ import SwiftUI
 struct ReproductorVista: View {
     enum Panel { case portada, letra, cola }
 
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     @State private var biblioteca = Biblioteca.compartida
     @State private var letras = Letras.compartido
@@ -42,6 +43,7 @@ struct ReproductorVista: View {
                 }
             }
             .frame(width: espacio.size.width, height: espacio.size.height, alignment: .top)
+            .overlay { if radio.alAire { presentacionDJ } }
             .overlay(alignment: .top) { agarradera }
             .background(alignment: .top) {
                 fondo(ancho: espacio.size.width, alto: altoPantalla, ocupadoAbajo: ocupadoAbajo, horizontal: espacio.size.width > espacio.size.height)
@@ -61,6 +63,30 @@ struct ReproductorVista: View {
         .fullScreenCover(isPresented: $acerca) { if let c = r.actual { AcercaCancionVista(cancion: c) } }
         .fullScreenCover(isPresented: $letraAmpliada) { if let c = r.actual { LetraAmpliadaVista(cancion: c) } }
         .hojasGlobales()
+    }
+
+    private var presentacionDJ: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            Text("DJ")
+                .font(.system(size: 64, weight: .black, design: .rounded))
+                .foregroundStyle(Color(red: 0.03, green: 0.15, blue: 0.2))
+                .frame(width: 160, height: 160)
+                .background(Color.cyan.gradient, in: Circle())
+                .overlay { Circle().stroke(.cyan.opacity(0.2), lineWidth: 20).padding(-12) }
+                .accessibilityHidden(true)
+            Text("SCI-FI · EN EL AIRE").font(.caption.weight(.bold)).tracking(3).foregroundStyle(.cyan)
+            Text("Un momento para descubrir").font(.title2.bold())
+            ScrollView { Text(radio.djTexto).font(.title3).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
+                .frame(maxHeight: 200)
+            Button("Seguir con la música") { radio.omitirLocucion() }
+                .buttonStyle(.borderedProminent).tint(.cyan).foregroundStyle(.black)
+            Spacer()
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [Color(red: 0.07, green: 0.36, blue: 0.46), .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .foregroundStyle(.white)
     }
 
     // MARK: - Cerrar deslizando
@@ -564,6 +590,7 @@ struct SelectorSalida: UIViewRepresentable {
 /// Tocarla abre la letra completa. Si la canción no tiene letra sincronizada no ocupa espacio.
 struct LetraBreve: View {
     var abrir: () -> Void
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     @State private var letras = Letras.compartido
     @State private var actual: Int?
@@ -608,6 +635,7 @@ struct LetraBreve: View {
 struct LetraCompleta: View {
     var ampliada = false
     @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     @State private var letras = Letras.compartido
     @State private var actual: Int?
@@ -907,6 +935,7 @@ struct LineaLetraVista: View {
     var ampliada = false
     /// Traducción de la línea (debajo, más pequeña).
     var traduccion: String? = nil
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     // Un poco más pequeña que antes (31): la pantalla se veía muy llena
     @ScaledMetric(relativeTo: .largeTitle) private var tamano: CGFloat = 27
@@ -960,6 +989,7 @@ struct LineaLetraVista: View {
 struct PuntosInterludio: View {
     let linea: LineaLetra
     let activa: Bool
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
 
     var body: some View {
@@ -993,6 +1023,7 @@ struct PuntosInterludio: View {
 /// Lo que sonará después, ordenado y sin huecos: modos arriba, la canción actual y la lista.
 /// Mantén pulsada una canción para moverla; desliza a la izquierda para quitarla.
 struct ColaVista: View {
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
 
     var body: some View {
@@ -1086,6 +1117,7 @@ private extension View {
 
 /// Volumen del otro dispositivo cuando el reproductor lo controla (se manda al soltar el control).
 struct VolumenRemoto: View {
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     @State private var valor: Double = 1
     @State private var moviendo = false
@@ -1110,6 +1142,7 @@ struct VolumenRemoto: View {
 private struct AjustarSincroniaVista: View {
     @Environment(\.dismiss) private var dismiss
     @State private var letras = Letras.compartido
+    @State private var radio = RadioIA.compartida
     @State private var r = Reproductor.compartido
     @State private var ajuste: Double = 0
     @State private var guardando = false
