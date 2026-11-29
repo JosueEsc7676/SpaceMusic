@@ -16,7 +16,8 @@ struct RadioIAVista: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 djHero
-                if let p = radio.perfil { loQueSabe(p) }
+                respuestasDJ
+                if let p = radio.perfil { DisclosureGroup("Cómo se prepara tu selección") { loQueSabe(p) } }
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -44,47 +45,44 @@ struct RadioIAVista: View {
 
     /// Sci-Fi: orbe animado, botón grande y su voz.
     private var djHero: some View {
-        VStack(spacing: 14) {
-            OrbeSciFi(pensando: radio.djPreparando).frame(width: 170, height: 170)
-            Label("Tu DJ con IA", systemImage: "sparkles")
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .background(Capsule().fill(.white.opacity(0.14)))
-            Text("Sci-Fi")
-                .font(.system(size: 46, weight: .black))
-                .foregroundStyle(LinearGradient(colors: [Color(red: 0.56, green: 0.85, blue: 1), Color(red: 0.78, green: 0.72, blue: 1), Color(red: 1, green: 0.55, blue: 0.78)],
-                                                startPoint: .leading, endPoint: .trailing))
-            Text("Aprende de todo lo que escuchas, buscas y guardas, y de la hora del día. Arma tu sesión y te cuenta por qué eligió cada parte.")
-                .font(.subheadline).foregroundStyle(.white.opacity(0.78)).multilineTextAlignment(.center)
+        VStack(spacing: 18) {
+            Text("TU MÚSICA, CON OTRA MIRADA").font(.system(size: 10, weight: .heavy)).tracking(2)
+            HStack(alignment: .center, spacing: 12) {
+                Text("dj").font(.system(size: 110, weight: .black, design: .rounded)).tracking(-12)
+                Image(systemName: "waveform").font(.system(size: 40, weight: .bold))
+            }.frame(height: 145).accessibilityHidden(true)
+            Text("Sci-Fi").font(.title2.weight(.heavy))
+            Text("Tus favoritos. Tu próximo descubrimiento. Una DJ que conecta los dos.")
+                .font(.body).multilineTextAlignment(.center)
             Button { Task { await radio.escucharDJ() } } label: {
-                Label(radio.djPreparando ? "Sci-Fi está preparando tu sesión…" : (radio.djActivo ? "Otra sesión" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
-                    .font(.headline.weight(.heavy))
-                    .foregroundStyle(Color(red: 0.04, green: 0.02, blue: 0.1))
-                    .padding(.horizontal, 26).frame(height: 54)
-                    .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.56, green: 0.85, blue: 1), Color(red: 0.78, green: 0.72, blue: 1), Color(red: 1, green: 0.55, blue: 0.78)],
-                                                              startPoint: .leading, endPoint: .trailing)))
-                    .shadow(color: .purple.opacity(0.5), radius: 16, y: 8)
-            }
-            .disabled(radio.djPreparando)
+                Label(radio.djPreparando ? "Preparando tu sesión…" : (radio.djActivo ? "Cambiar de ambiente" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
+                    .font(.headline).foregroundStyle(.white).padding(.horizontal, 24).frame(minHeight: 52)
+                    .background(Color(red: 0.06, green: 0.18, blue: 0.25), in: Capsule())
+            }.disabled(radio.djPreparando).accessibilityIdentifier("dj.escuchar")
             if !radio.vocesDJ.isEmpty {
                 Menu {
                     ForEach(radio.vocesDJ) { v in Button(v.nombre) { Task { await radio.cambiarVozDJ(v.id) } } }
                 } label: {
-                    Label("Voz: " + (radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "Ava"), systemImage: "mic.fill")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
+                    Label(radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "Dalia", systemImage: "mic.fill").font(.footnote)
                 }
             }
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 26).padding(.horizontal, 18)
-        .background {
-            ZStack {
-                RadialGradient(colors: [Color(red: 0.1, green: 0.04, blue: 0.24), Color(red: 0.03, green: 0.02, blue: 0.06)], center: .top, startRadius: 0, endRadius: 420)
-                Estrellas()
+        .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))
+        .frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 22)
+        .background(LinearGradient(colors: [Color(red: 0.62, green: 0.88, blue: 0.84), Color(red: 0.38, green: 0.64, blue: 0.82)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var respuestasDJ: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let c = Reproductor.compartido.actual, Reproductor.compartido.contexto == "dj" {
+                Text(c.nombre + " · " + c.artista).font(.headline).lineLimit(2)
+                HStack {
+                    Button { Task { await radio.responderDJ(c.id, valor: 1) } } label: { Label("Más de esto", systemImage: "heart") }
+                    Button { Task { await radio.responderDJ(c.id, valor: -1) } } label: { Label("Menos de esto", systemImage: "forward") }
+                }.buttonStyle(.bordered).font(.subheadline)
+                Text("Se aplica a las próximas sesiones. No cambia tus Me gusta.").font(.caption).foregroundStyle(Tema.secundario)
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func loQueSabe(_ p: PerfilDJ) -> some View {
@@ -292,30 +290,25 @@ struct AlAire: View {
 struct BannerRadioIA: View {
     @State private var girar = false
     var body: some View {
-        Button { Navegacion.compartida.ir(.radioIA) } label: {
+        NavigationLink { RadioIAVista() } label: {
             HStack(spacing: 14) {
-                OrbeSciFi(pensando: false).frame(width: 54, height: 54)
+                Text("dj").font(.system(size: 44, weight: .black, design: .rounded)).tracking(-5).frame(width: 60, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("DJ Sci-Fi").font(.headline.weight(.heavy))
-                    Text("Tu DJ con IA: aprende de lo que escuchas y te habla entre canciones").font(.caption).opacity(0.85).lineLimit(2)
+                    Text("Tus favoritos y algo que aún no conoces. Entra a escuchar.").font(.caption).opacity(0.85).lineLimit(2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.bold)).opacity(0.7)
             }
-            .foregroundStyle(.white)
-            .padding(16)
-            .background {
-                ZStack {
-                    Color(red: 0.04, green: 0.04, blue: 0.08)
-                    AngularGradient(colors: [.purple, .pink, .orange, .cyan, .purple], center: .center)
-                        .blur(radius: 40).scaleEffect(2).rotationEffect(.degrees(girar ? 360 : 0)).opacity(0.85)
-                    Color.black.opacity(0.4)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))
+            .background(LinearGradient(colors: [Color(red: 0.62, green: 0.88, blue: 0.84), Color(red: 0.38, green: 0.64, blue: 0.82)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 22))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onAppear { withAnimation(.linear(duration: 16).repeatForever(autoreverses: false)) { girar = true } }
+        .accessibilityIdentifier("inicio.dj")
+        .accessibilityHint("Abre tu DJ personal y sus controles")
     }
 }
 

@@ -37,7 +37,7 @@ final class RadioIA {
     var djTexto = ""
     var perfil: PerfilDJ?
     var vocesDJ: [VozRadio] = []
-    var vozDJ = "en-US-AvaMultilingualNeural"
+    var vozDJ = "es-MX-DaliaNeural"
     @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
     @ObservationIgnored private var audios: [String: Data] = [:]
     @ObservationIgnored private var sonadasDJ: Set<Int> = []
@@ -63,7 +63,7 @@ final class RadioIA {
         perfil = try? await API.get("/api/dj/perfil")
         struct V: Decodable { let voces: [String: String]; let actual: String }
         if let v: V = try? await API.get("/api/dj/voces") {
-            let orden = ["en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural",
+            let orden = ["es-SV-LorenaNeural", "en-US-AvaMultilingualNeural", "en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural",
                          "es-MX-DaliaNeural", "es-MX-JorgeNeural", "es-CO-SalomeNeural", "es-ES-XimenaNeural"]
             vocesDJ = orden.compactMap { k in v.voces[k].map { VozRadio(id: k, nombre: $0) } }
             vozDJ = v.actual
@@ -77,10 +77,11 @@ final class RadioIA {
 
     /// Empieza la sesión de Sci-Fi: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
     func escucharDJ() async {
+        guard !djPreparando else { return }
         djPreparando = true
         defer { djPreparando = false }
         do {
-            let s: SesionDJ = try await API.get("/api/dj/sesion", tiempo: 90)
+            let s: SesionDJ = try await API.get("/api/dj/sesion?excluir=" + sonadasDJ.suffix(180).map(String.init).joined(separator: ","), tiempo: 60)
             var lista: [Cancion] = []
             bloques = [:]
             for b in s.bloques where !b.canciones.isEmpty {
@@ -95,6 +96,14 @@ final class RadioIA {
             let r = Reproductor.compartido
             r.antesDeSonar = { [weak self] c in await self?.hablarDJ(c) }
             r.reproducir(lista, desde: 0, contexto: "dj")
+        } catch { Avisos.compartido.error(error) }
+    }
+
+    func responderDJ(_ id: Int, valor: Int) async {
+        struct R: Decodable { let guardada: Bool }
+        do {
+            let _: R = try await API.enviar("POST", "/api/dj/respuesta", ["cancionId": id, "valor": valor])
+            Avisos.compartido.mostrar("Guardado: el DJ lo tendrá en cuenta")
         } catch { Avisos.compartido.error(error) }
     }
 
@@ -257,4 +266,9 @@ struct AcercaCancion: Decodable {
     let texto: String
     let ia: Bool?
     let error: String?
+    let interpretacion: String?
+    let contexto: String?
+    let verificado: Bool?
+    let fuentes: [FuenteCancion]?
 }
+struct FuenteCancion: Decodable { let titulo: String; let url: String; let metodo: String; let consultado: String }

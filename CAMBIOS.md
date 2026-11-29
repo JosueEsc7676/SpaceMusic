@@ -1,3 +1,11 @@
+## 3.43 — DJ y fuentes (28/11/2026)
+
+- La tarjeta del inicio abre directamente la pantalla nativa del DJ con NavigationLink y área táctil completa.
+- Diseño limpio en tonos agua y azul, controles de escucha y respuestas más/menos de esto persistidas en la API.
+- Acerca de separa la lectura de la letra del contexto comprobado y muestra enlaces de fuentes verificadas.
+- La voz femenina predeterminada la decide la API; se conserva el selector de voces.
+- Validación de compilación y modelos: workflow App iPhone; pendiente prueba física de la tarjeta y voz.
+
 ## iPhone 3.31: conexión elegida por el administrador
 - Administración → Servidor → «Conexión»: Tailscale o Cloudflare. La app obedece lo elegido (lo lee del servidor o de ntfy) y, si la dirección en uso no responde, prueba la otra.
 

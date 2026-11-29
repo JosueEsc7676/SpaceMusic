@@ -8,6 +8,7 @@ struct AcercaCancionVista: View {
     let cancion: Cancion
     @Environment(\.dismiss) private var cerrar
     @State private var texto: String?
+    @State private var datos: AcercaCancion?
     @State private var error: String?
     @State private var voz: AVAudioPlayer?
     @State private var leyendo = false
@@ -36,18 +37,23 @@ struct AcercaCancionVista: View {
                     }
                     botonOir
                     if texto != nil {
-                        if let primero = parrafos.first { tarjeta("De qué trata", icono: "text.quote", texto: primero) }
-                        if parrafos.count > 1 { tarjeta("Contexto", icono: "clock.arrow.circlepath", texto: parrafos.dropFirst().joined(separator: "\n\n")) }
+                        if let d = datos, let contexto = d.contexto {
+                            if let lectura = d.interpretacion, !lectura.isEmpty { tarjeta("Una lectura de la letra", icono: "text.quote", texto: lectura) }
+                            tarjeta(d.verificado == true ? "Contexto comprobado" : "Contexto pendiente", icono: "checkmark.seal", texto: contexto)
+                            fuentesVista(d.fuentes ?? [])
+                        } else {
+                            if let primero = parrafos.first { tarjeta("Una lectura de la letra", icono: "text.quote", texto: primero) }
+                        }
                     } else if let error {
                         Text(error).font(.body).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                     } else {
                         VStack(spacing: 10) {
                             OrbeSciFi(pensando: true).frame(width: 70, height: 70)
-                            Text("La IA está escuchando la canción…").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                            Text("Consultando la letra y las fuentes…").font(.footnote).foregroundStyle(.white.opacity(0.7))
                         }
                         .padding(.top, 10)
                     }
-                    Label("Escrito por IA a partir de la letra y de lo que se sabe de la canción. Puede tener errores.", systemImage: "info.circle")
+                    Label("La interpretación es una lectura posible de la letra, no una afirmación del artista. El contexto comprobado incluye sus fuentes.", systemImage: "info.circle")
                         .font(.caption2).foregroundStyle(.white.opacity(0.5))
                         .multilineTextAlignment(.center)
                         .padding(.top, 4)
@@ -88,10 +94,10 @@ struct AcercaCancionVista: View {
                     .clipped()
                     .blur(radius: 70)
                     .saturation(1.6)
-                    .opacity(0.55)
+                    .opacity(0.12)
                 RadialGradient(colors: [Color.purple.opacity(0.35), .clear], center: .top, startRadius: 0, endRadius: g.size.height * 0.6)
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                Estrellas()
+
             }
             .frame(width: g.size.width, height: g.size.height)
             .clipped()
@@ -99,13 +105,18 @@ struct AcercaCancionVista: View {
     }
 
     private var portada: some View {
-        Portada(ruta: cancion.portadaUrl, tamano: 230, radio: 26)
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(LinearGradient(colors: [.cyan, .purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2)
-                .opacity(0.8))
-            .shadow(color: .purple.opacity(brillo ? 0.75 : 0.4), radius: brillo ? 34 : 22)
-            .shadow(color: .cyan.opacity(0.25), radius: 50)
-            .rotation3DEffect(.degrees(brillo ? 4 : -4), axis: (x: 0.4, y: 1, z: 0))
+        Portada(ruta: cancion.portadaUrl, tamano: 156, radio: 16)
+    }
+
+    private func fuentesVista(_ fuentes: [FuenteCancion]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(fuentes, id: \.url) { f in
+                if let u = URL(string: f.url), u.scheme == "https", u.host == "musicbrainz.org" {
+                    Link(destination: u) { Label(f.titulo, systemImage: "arrow.up.right") }.font(.subheadline.weight(.semibold))
+                    Text(f.metodo).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var botonOir: some View {
@@ -137,7 +148,7 @@ struct AcercaCancionVista: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
             .stroke(LinearGradient(colors: [.white.opacity(0.35), .purple.opacity(0.25), .clear], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
     }
@@ -145,6 +156,7 @@ struct AcercaCancionVista: View {
     private func cargar() async {
         do {
             let r: AcercaCancion = try await API.get("/api/canciones/\(cancion.id)/acerca", tiempo: 60)
+            datos = r
             if r.texto.isEmpty { error = r.error ?? "Sin información por ahora." } else { texto = r.texto }
         } catch { self.error = error.localizedDescription }
     }
