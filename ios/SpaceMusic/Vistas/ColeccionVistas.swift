@@ -102,24 +102,35 @@ struct AlbumVista: View {
 struct ArtistaVista: View {
     let nombre: String
     @State private var todas = false
+    @State private var info: ArtistaInfo?
+    @State private var bioCompleta = false
+    @State private var disco = 0
 
     var body: some View {
         Cargador(cargar: { () async throws -> ArtistaDetalle in try await API.get("/api/artistas/\(API.segmento(nombre))") }) { a, recargar in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    // Como Spotify / Apple Music: foto real del artista de borde a borde y su nombre enorme encima
                     ZStack(alignment: .bottomLeading) {
-                        ImagenRemota(ruta: a.portadaUrl, icono: "music.mic")
-                            .frame(height: 300)
+                        ImagenRemota(ruta: info?.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 900)
+                            .frame(height: 400)
                             .frame(maxWidth: .infinity)
-                        LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(a.nombre).font(.system(size: 36, weight: .heavy, design: .rounded)).lineLimit(2)
-                            Text("\(Formato.canciones(a.totalCanciones)) · \(a.totalReproducciones) reproducciones")
-                                .font(.subheadline).foregroundStyle(Tema.secundario)
+                        LinearGradient(colors: [.clear, .black.opacity(0.35), .black], startPoint: .center, endPoint: .bottom)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Artista", systemImage: "music.mic")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(.ultraThinMaterial, in: Capsule())
+                            Text(a.nombre)
+                                .font(.system(size: 46, weight: .black))
+                                .lineLimit(2).minimumScaleFactor(0.6)
+                                .shadow(color: .black.opacity(0.4), radius: 14)
+                            Text(subtituloArtista(a))
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
                         }
                         .padding()
                     }
-                    .frame(height: 300)
+                    .frame(height: 400)
                     .clipped()
 
                     HStack(spacing: 14) {
@@ -176,17 +187,41 @@ struct ArtistaVista: View {
                             }
                         }
                     }
-                    if !a.albumes.isEmpty {
-                        Carrusel(titulo: "Álbumes") { ForEach(a.albumes) { TarjetaAlbum(album: $0) } }
-                    }
-                    if !a.sencillos.isEmpty {
+                    if !a.albumes.isEmpty || !a.sencillos.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Sencillos").titulo().padding(.horizontal)
-                            ListaCanciones(canciones: a.sencillos, contexto: "artista")
+                            Text("Discografía").titulo().padding(.horizontal)
+                            if !a.albumes.isEmpty && !a.sencillos.isEmpty {
+                                Picker("Discografía", selection: $disco) {
+                                    Text("Álbumes").tag(0)
+                                    Text("Sencillos").tag(1)
+                                }
+                                .pickerStyle(.segmented)
+                                .padding(.horizontal)
+                            }
+                            if disco == 0 && !a.albumes.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 14) { ForEach(a.albumes) { TarjetaAlbum(album: $0) } }.padding(.horizontal)
+                                }
+                            } else {
+                                ListaCanciones(canciones: a.sencillos, contexto: "artista")
+                            }
                         }
                     }
-                    if !a.relacionados.isEmpty {
-                        Carrusel(titulo: "Te puede gustar") { ForEach(a.relacionados) { TarjetaArtista(artista: $0) } }
+                    if !a.apareceEn.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Aparece en").titulo().padding(.horizontal)
+                            ListaCanciones(canciones: Array(a.apareceEn.prefix(10)), contexto: "artista")
+                        }
+                    }
+                    if let i = info, i.bio != nil || i.fans != nil {
+                        acercaDe(a, i)
+                    }
+                    if !a.colaboradores.isEmpty {
+                        Carrusel(titulo: "Colabora con") { ForEach(a.colaboradores) { TarjetaArtista(artista: $0) } }
+                    }
+                    let parecidos = a.relacionados.filter { r in !a.colaboradores.contains { $0.nombre == r.nombre } }
+                    if !parecidos.isEmpty {
+                        Carrusel(titulo: "A sus fans también les gusta") { ForEach(parecidos) { TarjetaArtista(artista: $0) } }
                     }
                 }
                 .padding(.bottom, 20)
@@ -195,6 +230,42 @@ struct ArtistaVista: View {
             .refreshable { await recargar() }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 30) }
+    }
+
+    private func subtituloArtista(_ a: ArtistaDetalle) -> String {
+        var partes = [a.totalReproducciones > 0 ? "\(a.totalReproducciones) reproducciones en SpaceMusic" : Formato.canciones(a.totalCanciones)]
+        if let f = info?.fans, f > 0 { partes.append("\(f.formatted()) fans") }
+        return partes.joined(separator: " · ")
+    }
+
+    /// «Acerca de»: tarjeta con la foto, los fans y la biografía (Wikipedia), como en Spotify.
+    private func acercaDe(_ a: ArtistaDetalle, _ i: ArtistaInfo) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Acerca de").titulo().padding(.horizontal)
+            ZStack(alignment: .bottomLeading) {
+                ImagenRemota(ruta: i.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 900)
+                    .frame(height: 260)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let f = i.fans, f > 0 { Text("\(f.formatted()) fans").font(.headline.weight(.heavy)) }
+                    if let bio = i.bio {
+                        Text(bio).font(.subheadline).lineLimit(bioCompleta ? nil : 4)
+                        Button(bioCompleta ? "Leer menos" : "Leer más") { withAnimation { bioCompleta.toggle() } }
+                            .font(.footnote.weight(.semibold))
+                        if let u = i.bioUrl, let url = URL(string: u) {
+                            Link("Fuente: \(i.bioFuente ?? "Wikipedia")", destination: url).font(.caption).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal)
+        }
     }
 }
 

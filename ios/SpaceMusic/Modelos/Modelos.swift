@@ -149,6 +149,9 @@ struct ArtistaDetalle: Decodable {
     var sencillos: [Cancion]
     var canciones: [Cancion]
     var relacionados: [Artista]
+    /** Colaboraciones en canciones de otros artistas. */
+    var apareceEn: [Cancion]
+    var colaboradores: [Artista]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -162,7 +165,18 @@ struct ArtistaDetalle: Decodable {
         sencillos = c.lista("sencillos")
         canciones = c.lista("canciones")
         relacionados = c.lista("relacionados")
+        apareceEn = c.lista("apareceEn")
+        colaboradores = c.lista("colaboradores")
     }
+}
+
+/// Foto real (Deezer), biografía (Wikipedia) y fans del artista.
+struct ArtistaInfo: Decodable {
+    var imagen: String?
+    var bio: String?
+    var bioFuente: String?
+    var bioUrl: String?
+    var fans: Int?
 }
 
 struct Genero: Decodable, Identifiable, Hashable {

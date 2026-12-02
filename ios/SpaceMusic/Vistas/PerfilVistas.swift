@@ -40,7 +40,6 @@ struct MiPerfilVista: View {
                 }
                 NavigationLink(value: Destino.estadisticas) { Label("Tus estadísticas", systemImage: "chart.bar") }
                 NavigationLink(value: Destino.resumen) { Label("Tu resumen", systemImage: "gift") }
-                NavigationLink(value: Destino.novedades) { Label("Novedades", systemImage: "sparkles") }
             }
             Section("Tu música") {
                 NavigationLink(value: Destino.descargas) { Label("Descargas", systemImage: "arrow.down.circle") }
@@ -58,16 +57,13 @@ struct MiPerfilVista: View {
                 NavigationLink(value: Destino.coincidimos) { Label("Coincidimos", systemImage: "person.2") }
                 NavigationLink(value: Destino.dedicatorias) { Label("Dedicatorias", systemImage: "heart.text.square") }
             }
+            // Cada ajuste en un solo lugar (antes «seguir con canciones parecidas» estaba aquí y en Reproducción)
             Section("Ajustes") {
-                Toggle(isOn: $reproductor.radioAutomatica) {
-                    Label("Al terminar, seguir con canciones parecidas", systemImage: "dot.radiowaves.left.and.right")
-                }
-                .tint(Tema.celeste)
-                NavigationLink { AjustesAppVista() } label: { Label("Reproducción, audio y diseño", systemImage: "slider.horizontal.3") }
+                NavigationLink(value: Destino.cuenta) { Label("Cuenta y privacidad", systemImage: "person.badge.key") }
+                NavigationLink { AjustesAppVista() } label: { Label("Reproducción, audio y apariencia", systemImage: "slider.horizontal.3") }
                 NavigationLink { EstiloBloqueoVista() } label: { Label("Pantalla bloqueada", systemImage: "lock.iphone") }
                 Button { dispositivos = true } label: { Label("Dispositivos y SyncPlay", systemImage: "airplayaudio") }
                     .foregroundStyle(Tema.texto)
-                NavigationLink(value: Destino.cuenta) { Label("Cuenta y privacidad", systemImage: "person.badge.key") }
             }
             if sesion.puedeEditar || sesion.esAdmin {
                 Section("Administración") {
@@ -80,7 +76,8 @@ struct MiPerfilVista: View {
                     }
                 }
             }
-            Section {
+            Section("Ayuda") {
+                NavigationLink(value: Destino.novedades) { Label("Novedades", systemImage: "sparkles") }
                 Button { Navegacion.compartida.verActualizacion = true } label: {
                     LabeledContent { Text(Actualizaciones.compartida.versionActual) } label: { Label("Versión de la app", systemImage: "info.circle") }
                 }
