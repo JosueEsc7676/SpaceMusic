@@ -26,8 +26,9 @@ struct Principal: View {
     @ViewBuilder
     private func conCristal<V: View>(_ v: V) -> some View {
         if #available(iOS 26, *), Cristal.activo {
-            // Como Apple Music: al bajar la barra se encoge (el mini reproductor queda junto a ella) y al subir vuelve
-            v.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
+            // Como Apple Music: al bajar la barra se encoge (el mini reproductor queda junto a ella) y al subir vuelve.
+            // Buscar es la pestaña con rol de búsqueda: queda aparte, a la derecha, también con la barra minimizada.
+            pestanasConLupa.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
                 .tabBarMinimizeBehavior(.onScrollDown)
         } else {
             v
@@ -53,6 +54,20 @@ struct Principal: View {
                 .tabItem { Label("Tú", systemImage: "person.crop.circle.fill") }
                 .tag(Pestana.perfil)
                 .badge(eventos.notificacionesSinLeer)
+        }
+    }
+
+    /// iOS 26: la lupa es una pestaña aparte (rol de búsqueda), a la derecha del mini reproductor al minimizar la barra.
+    @available(iOS 26, *)
+    private var pestanasConLupa: some View {
+        TabView(selection: $nav.pestana) {
+            Tab("Inicio", systemImage: "house.fill", value: Pestana.inicio) { pila(.inicio) { InicioVista() } }
+            Tab("Biblioteca", systemImage: "square.stack.fill", value: Pestana.biblioteca) { pila(.biblioteca) { BibliotecaVista() } }
+            Tab("Mensajes", systemImage: "bubble.left.and.bubble.right.fill", value: Pestana.mensajes) { pila(.mensajes) { MensajesVista() } }
+                .badge(eventos.mensajesSinLeer)
+            Tab("Tú", systemImage: "person.crop.circle.fill", value: Pestana.perfil) { pila(.perfil) { MiPerfilVista() } }
+                .badge(eventos.notificacionesSinLeer)
+            Tab("Buscar", systemImage: "magnifyingglass", value: Pestana.buscar, role: .search) { pila(.buscar) { BuscarVista() } }
         }
     }
 

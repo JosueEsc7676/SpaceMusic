@@ -65,7 +65,9 @@ enum API {
         var r = URLRequest(url: u)
         r.httpMethod = metodo
         if let t = tiempo { r.timeoutInterval = t }
-        if let token = Sesion.compartida.token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        // El token solo viaja a tu servidor (nunca a Deezer u otras webs de imágenes)
+        let propio = URL(string: Sesion.compartida.servidor)?.host
+        if let token = Sesion.compartida.token, u.host == nil || u.host == propio { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         return r
     }

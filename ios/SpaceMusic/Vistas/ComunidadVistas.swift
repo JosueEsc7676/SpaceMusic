@@ -1,3 +1,4 @@
+import WebKit
 import SwiftUI
 
 // comunidad.js de la web 3.1: reportar un problema, elegir gustos y «Tu año / tu mes en SpaceMusic».
@@ -215,6 +216,7 @@ struct ResumenVista: View {
     @State private var r: ResumenEscucha?
     @State private var error: String?
     @State private var tarjeta: UIImage?
+    @State private var verHistoria = false
     private let meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
     private var mesesValidos: [Int] {
         let hoy = Date(), cal = Calendar.current
@@ -254,8 +256,50 @@ struct ResumenVista: View {
         .task { if let p: PeriodosResumen = try? await API.get("/api/resumen/periodos"), !p.anios.isEmpty { anios = p.anios } }
     }
 
+    /// La historia del año se abre el 20 de diciembre; meses y semanas, siempre (admin: vista previa).
+    private func historiaLista(_ r: ResumenEscucha) -> Bool { mes != nil || r.historiaAnualLista || Sesion.compartida.esAdmin }
+
+    private var rutaHistoria: String {
+        let q = mes == 0 ? "semana=1" : "anio=\(anio)" + (mes.map { "&mes=\($0)" } ?? "")
+        return "/#/resumen?" + q + "&wrapped=1"
+    }
+
+    /// Tarjeta grande: foto de tu artista n.º 1, minutos, aura y botón para ver la historia animada.
+    private func entrada(_ r: ResumenEscucha) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: [Color(hexCadena: r.auraColores.first ?? "#7c3aed"), Color(hexCadena: r.auraColores.last ?? "#ec4899"), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let a = r.topArtistas.first {
+                ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", pixeles: 700)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+                    .padding(.leading, 120)
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(mes == nil ? "TU AÑO EN MÚSICA" : mes == 0 ? "TU SEMANA EN MÚSICA" : "TU MES EN MÚSICA").font(.caption.weight(.heavy)).tracking(1.4).opacity(0.85)
+                Text("\(Formato.numero(r.minutos))").font(.system(size: 58, weight: .black)) + Text(" minutos").font(.title3.weight(.bold))
+                if let a = r.topArtistas.first { Text("Tu artista: **\(a.nombre)**" + (r.auraNombre.map { " · Aura \($0.components(separatedBy: " con ").first ?? $0)" } ?? "")).font(.subheadline) }
+                if historiaLista(r) {
+                    Button { verHistoria = true } label: {
+                        Label(mes == nil ? "Ver tu historia del año" : "Ver tu historia", systemImage: "play.fill")
+                            .font(.headline).foregroundStyle(.black).padding(.horizontal, 20).frame(height: 46).background(.white, in: Capsule())
+                    }.padding(.top, 6)
+                } else {
+                    Label("Tu historia del año se abre el 20 de diciembre", systemImage: "gift.fill")
+                        .font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8).background(.white.opacity(0.16), in: Capsule())
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(20)
+        }
+        .frame(height: 300)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .fullScreenCover(isPresented: $verHistoria) { HistoriaWebVista(ruta: rutaHistoria) }
+    }
+
     @ViewBuilder
     private func contenido(_ r: ResumenEscucha) -> some View {
+        entrada(r)
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             dato("Minutos escuchados", Formato.numero(r.minutos), "\(r.reproducciones) reproducciones · \(r.diasActivos) días con música")
             dato("Canciones distintas", Formato.numero(r.cancionesDistintas), nil)
@@ -413,4 +457,45 @@ enum TarjetaResumen {
         render.scale = 3
         return render.uiImage
     }
+}
+
+// MARK: - Historia animada del año (tipo Wrapped)
+
+/// La historia se dibuja con la misma página de la web (animaciones, música y tarjeta final), con tu sesión.
+struct HistoriaWebVista: View {
+    let ruta: String
+    @Environment(\.dismiss) private var cerrar
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            WebHistoria(ruta: ruta).ignoresSafeArea()
+            Button { Reproductor.compartido.pausar(); cerrar() } label: {
+                Image(systemName: "chevron.down").font(.headline).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(.ultraThinMaterial, in: Circle())
+            }
+            .padding(.leading, 14).padding(.top, 6)
+            .accessibilityLabel("Cerrar")
+        }
+        .onAppear { Reproductor.compartido.pausar() }
+    }
+}
+
+private struct WebHistoria: UIViewRepresentable {
+    let ruta: String
+    func makeUIView(context: Context) -> WKWebView {
+        let conf = WKWebViewConfiguration()
+        conf.allowsInlineMediaPlayback = true
+        conf.mediaTypesRequiringUserActionForPlayback = []
+        let token = Sesion.compartida.token ?? ""
+        let datos = (try? JSONSerialization.data(withJSONObject: [token])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let js = "try{var t=\(datos)[0];if(t){localStorage.setItem('sm_token',t);}sessionStorage.setItem('sm_splash','1');sessionStorage.setItem('sm_historia_app','1');}catch(e){}"
+        conf.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let w = WKWebView(frame: .zero, configuration: conf)
+        w.isOpaque = false
+        w.backgroundColor = .black
+        w.scrollView.backgroundColor = .black
+        if let u = URL(string: Sesion.compartida.servidor.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + ruta) { w.load(URLRequest(url: u)) }
+        return w
+    }
+    func updateUIView(_ v: WKWebView, context: Context) {}
 }

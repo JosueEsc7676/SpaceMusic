@@ -107,6 +107,7 @@ struct InicioVista: View {
             }
             if let m = i.mixes.first { Destacado(mix: m) }
             accesosRapidos(Array(i.recientes.prefix(5)))
+            TarjetaDJInicio()
             if !i.recientes.isEmpty { BannerResumen() }
             AccesosExperiencias()
             mezclasRapidas
@@ -350,22 +351,79 @@ struct BannerResumen: View {
         let nombre = anterior.formatted(.dateTime.month(.wide).locale(Locale(identifier: "es")))
         return "Tu \(nombre) en SpaceMusic"
     }
+    @State private var r: ResumenEscucha?
+    private var ruta: String {
+        let cal = Calendar.current, hoy = Date()
+        let mes = cal.component(.month, from: hoy)
+        if mes == 12 { return "/api/resumen?anio=\(cal.component(.year, from: hoy))" }
+        if mes == 1 { return "/api/resumen?anio=\(cal.component(.year, from: hoy) - 1)" }
+        let a = cal.date(byAdding: .month, value: -1, to: hoy) ?? hoy
+        return "/api/resumen?anio=\(cal.component(.year, from: a))&mes=\(cal.component(.month, from: a))"
+    }
     var body: some View {
         NavigationLink(value: Destino.resumen) {
-            HStack(spacing: 12) {
-                Image(systemName: "gift.fill").font(.title2).foregroundStyle(.black)
-                    .frame(width: 44, height: 44).background(Circle().fill(Tema.aurora))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(titulo).font(.subheadline.weight(.bold))
-                    Text("Minutos, artistas, canciones y una tarjeta para compartir").font(.caption).foregroundStyle(Tema.secundario)
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: [Color(hexCadena: r?.auraColores.first ?? "#7c3aed"), Color(hexCadena: r?.auraColores.last ?? "#ec4899"), Color(red: 0.04, green: 0.04, blue: 0.07)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let a = r?.topArtistas.first {
+                    ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", pixeles: 500)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+                        .padding(.leading, 150)
                 }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Tema.secundario)
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("RESUMEN", systemImage: "gift.fill").font(.caption.weight(.heavy)).opacity(0.85)
+                    Text(r?.historiaAnualLista == true ? "\(titulo) ya está listo" : titulo).font(.title2.weight(.black)).lineLimit(2)
+                    if let r, r.suficiente {
+                        Text("\(Formato.numero(r.minutos)) minutos" + (r.topArtistas.first.map { " · tu artista: \($0.nombre)" } ?? "")).font(.subheadline).lineLimit(1)
+                    } else {
+                        Text("Tus artistas, canciones y minutos escuchados").font(.subheadline)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(18)
             }
-            .padding(14)
-            .fondoCristal(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
+        .task { r = try? await API.get(ruta) }
         .buttonStyle(.plain)
         .padding(.horizontal)
+    }
+}
+
+/// DJ Sci-Fi en el inicio (como el DJ de Spotify en «Hecho para ti»): un toque y empieza a sonar.
+struct TarjetaDJInicio: View {
+    @State private var radio = RadioIA.compartida
+    var body: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                AngularGradient(colors: [Color(red: 0.13, green: 0.83, blue: 0.93), Color(red: 0.39, green: 0.4, blue: 0.95), Color(red: 0.66, green: 0.33, blue: 0.97), Color(red: 0.93, green: 0.28, blue: 0.6), Color(red: 0.13, green: 0.83, blue: 0.93)], center: .center)
+                Text("DJ").font(.system(size: 38, weight: .black)).foregroundStyle(.white).shadow(radius: 8)
+            }
+            .frame(width: 104, height: 104)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("HECHO PARA TI").font(.caption2.weight(.heavy)).tracking(1).opacity(0.75)
+                Text("DJ Sci-Fi").font(.title2.weight(.black))
+                Text("Tu música y algo nuevo, presentado por una DJ con IA.").font(.footnote).opacity(0.85).lineLimit(2)
+                HStack(spacing: 10) {
+                    Button { Task { await radio.escucharDJ() } } label: {
+                        Image(systemName: radio.djPreparando ? "hourglass" : "play.fill").font(.headline).foregroundStyle(.black)
+                            .frame(width: 44, height: 44).background(.white, in: Circle())
+                    }.accessibilityLabel("Escuchar a Sci-Fi")
+                    NavigationLink(value: Destino.radioIA) {
+                        Label("Pídele algo", systemImage: "mic.fill").font(.footnote.weight(.bold))
+                            .padding(.horizontal, 12).frame(height: 34).background(.white.opacity(0.18), in: Capsule())
+                    }
+                }.padding(.top, 4)
+            }
+            .foregroundStyle(.white)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(FondoDJ(rapido: radio.djActivo))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal)
+        .buttonStyle(.plain)
     }
 }

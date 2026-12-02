@@ -1,4 +1,5 @@
 import Charts
+import CoreImage
 import PhotosUI
 import SwiftUI
 
@@ -113,6 +114,8 @@ struct PerfilVista: View {
     @State private var editandoNombre = false
     @State private var nombre = ""
 
+    @State private var verQR = false
+    @State private var personalizar = false
     var body: some View {
         Group {
             if let p = perfil {
@@ -178,6 +181,88 @@ struct PerfilVista: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 cabecera(p)
+                HStack(spacing: 10) {
+                    if p.esYo { Button { personalizar = true } label: { Label("Personalizar", systemImage: "sparkles") }.buttonStyle(.bordered) }
+                    ShareLink(item: URL(string: Sesion.compartida.servidor + "/#/u/" + p.mini.username) ?? URL(string: "https://spacemusic.app")!) {
+                        Label("Compartir", systemImage: "square.and.arrow.up")
+                    }.buttonStyle(.bordered)
+                    Button { verQR = true } label: { Image(systemName: "qrcode") }.buttonStyle(.bordered)
+                }
+                .padding(.horizontal)
+                .sheet(isPresented: $verQR) { QRPerfilHoja(perfil: p) }
+                .sheet(isPresented: $personalizar, onDismiss: { Task { await cargar() } }) { PersonalizarPerfilHoja(perfil: p) }
+                if let c = p.cancionMomento {
+                    Button { Reproductor.compartido.reproducirSuelta(c, contexto: "perfil") } label: {
+                        HStack(spacing: 12) {
+                            ImagenRemota(ruta: c.portadaUrl, icono: "music.note").frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Canción del momento", systemImage: "heart.fill").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.75))
+                                Text(c.nombre).font(.headline).lineLimit(1)
+                                Text(c.artista).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "play.circle.fill").font(.title)
+                        }
+                        .padding(12)
+                        .background {
+                            ImagenRemota(ruta: c.portadaUrl).blur(radius: 30).saturation(1.6).brightness(-0.25)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal)
+                }
+                if let a = p.aura {
+                    HStack(spacing: 14) {
+                        Circle().fill(RadialGradient(colors: [.white, Color(hexCadena: a.colores.first) , Color(hexCadena: a.colores.last)], center: UnitPoint(x: 0.35, y: 0.3), startRadius: 2, endRadius: 30))
+                            .frame(width: 50, height: 50).shadow(color: Color(hexCadena: a.colores.first), radius: 14)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AURA MUSICAL").font(.caption2.weight(.heavy)).tracking(1).opacity(0.75)
+                            Text(a.nombre).font(.headline)
+                            Text(a.frase).font(.caption).opacity(0.8)
+                        }
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(LinearGradient(colors: [Color(hexCadena: a.colores.first).opacity(0.55), Color(hexCadena: a.colores.last).opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18))
+                    .padding(.horizontal)
+                }
+                if !p.artistasFijados.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Sus artistas").titulo()
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                ForEach(p.artistasFijados, id: \.nombre) { a in
+                                    NavigationLink(value: Destino.artista(a.nombre)) {
+                                        VStack(spacing: 6) {
+                                            ImagenRemota(ruta: a.imagen, icono: "music.mic", redonda: true).frame(width: 110, height: 110).clipShape(Circle())
+                                            Text(a.nombre).font(.footnote.weight(.semibold)).lineLimit(1).frame(width: 110)
+                                        }
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                if !p.insignias.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Insignias").titulo()
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(p.insignias, id: \.id) { i in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Image(systemName: Insignias.simbolo(i.icono)).font(.headline).foregroundStyle(.black)
+                                        .frame(width: 38, height: 38).background(Circle().fill(Color(hexCadena: i.color)))
+                                    Text(i.nombre).font(.subheadline.weight(.bold))
+                                    Text(i.descripcion).font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(Color(hexCadena: i.color).opacity(0.14)))
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
                 if let a = p.actividad, let c = a.cancion {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(a.ahora ? "Escuchando ahora" : "Escuchó hace poco").titulo()
@@ -304,6 +389,12 @@ struct PerfilVista: View {
                 }
                 Text("@\(p.mini.username)" + (p.mini.meSigue && !p.esYo ? " · Te sigue" : ""))
                     .font(.subheadline).foregroundStyle(Tema.secundario)
+                if let e = p.estado {
+                    Text([e.emoji, e.texto].compactMap { $0 }.joined(separator: " "))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.white.opacity(0.1)))
+                }
                 if let b = p.biografia, !b.isEmpty { Text(b).font(.subheadline) }
                 HStack(spacing: 18) {
                     NavigationLink(value: Destino.personas(username: p.mini.username, seguidores: true)) {
@@ -515,5 +606,157 @@ struct GraficaGeneros: View {
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Tema.tarjeta))
+    }
+}
+
+// MARK: - Extras del perfil (3.48)
+
+enum Insignias {
+    static func simbolo(_ web: String) -> String {
+        switch web {
+        case "fire": return "flame.fill"
+        case "clock": return "clock.fill"
+        case "headphones": return "headphones"
+        case "compass": return "safari.fill"
+        case "sparkles": return "sparkles"
+        case "heart": return "heart.fill"
+        case "list": return "list.bullet"
+        case "users": return "person.2.fill"
+        case "star": return "star.fill"
+        case "moon": return "moon.fill"
+        case "sun": return "sun.max.fill"
+        default: return "rosette"
+        }
+    }
+}
+
+extension Color {
+    /// Color desde «#rrggbb» (gris si no se puede leer).
+    init(hexCadena: String?) {
+        let h = (hexCadena ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { self = .gray; return }
+        self = Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    }
+}
+
+/// Tarjeta para compartir el perfil con su código QR.
+struct QRPerfilHoja: View {
+    let perfil: Perfil
+    private var url: String { Sesion.compartida.servidor + "/#/u/" + perfil.mini.username }
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(perfil.mini.nombre).font(.title.weight(.heavy))
+            Text("@" + perfil.mini.username).foregroundStyle(.white.opacity(0.7))
+            if let a = perfil.aura { Text(a.nombre).font(.subheadline.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 5).background(Capsule().fill(.white.opacity(0.16))) }
+            if let img = CodigoQR.imagen(url) {
+                Image(uiImage: img).interpolation(.none).resizable().frame(width: 200, height: 200)
+                    .padding(12).background(RoundedRectangle(cornerRadius: 18).fill(.white))
+            }
+            Text("Escanea para ver el perfil en SpaceMusic").font(.footnote).foregroundStyle(.white.opacity(0.7))
+            ShareLink(item: URL(string: url) ?? URL(string: "https://spacemusic.app")!) { Label("Compartir enlace", systemImage: "square.and.arrow.up") }
+                .buttonStyle(.borderedProminent)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [Color(hexCadena: perfil.aura?.colores.first ?? "#7c3aed"), Color(hexCadena: perfil.aura?.colores.last ?? "#ec4899"), .black], startPoint: .topLeading, endPoint: .bottom).ignoresSafeArea())
+        .presentationDetents([.large])
+    }
+}
+
+enum CodigoQR {
+    static func imagen(_ texto: String) -> UIImage? {
+        guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        f.setValue(Data(texto.utf8), forKey: "inputMessage")
+        f.setValue("M", forKey: "inputCorrectionLevel")
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// Editor de los extras: estado, canción del momento, artistas fijados y aura visible.
+struct PersonalizarPerfilHoja: View {
+    let perfil: Perfil
+    @Environment(\.dismiss) private var cerrar
+    @State private var estado = ""
+    @State private var emoji = ""
+    @State private var horas = 0
+    @State private var cancion: Cancion?
+    @State private var artistas: [String] = []
+    @State private var mostrarAura = true
+    @State private var buscar = ""
+    @State private var resultados: [Cancion] = []
+    private let emojis = ["", "🎧", "🔥", "💜", "😴", "🎉", "🚗", "📚", "🏋️", "☕", "🌙"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Estado") {
+                    Picker("Emoji", selection: $emoji) { ForEach(emojis, id: \.self) { Text($0.isEmpty ? "Sin emoji" : $0).tag($0) } }
+                    TextField("¿Qué andas escuchando o haciendo?", text: $estado)
+                    Picker("Dura", selection: $horas) {
+                        Text("Sin fecha").tag(0); Text("4 horas").tag(4); Text("Hoy").tag(24); Text("Esta semana").tag(168)
+                    }
+                }
+                Section("Canción del momento") {
+                    if let c = cancion {
+                        HStack { Text(c.nombre + " · " + c.artista).lineLimit(1); Spacer(); Button("Quitar") { cancion = nil } }
+                    }
+                    if let actual = Reproductor.compartido.actual, actual.id > 0 {
+                        Button("Usar la que suena: " + actual.nombre) { cancion = actual }
+                    }
+                    TextField("Buscar canción…", text: $buscar)
+                        .onChange(of: buscar) { _, q in Task { await buscarCanciones(q) } }
+                    ForEach(resultados.prefix(6)) { c in
+                        Button { cancion = c; buscar = ""; resultados = [] } label: { Text(c.nombre + " · " + c.artista).lineLimit(1) }
+                    }
+                }
+                Section {
+                    ForEach(sugeridos, id: \.self) { a in
+                        Button {
+                            if let i = artistas.firstIndex(of: a) { artistas.remove(at: i) } else if artistas.count < 3 { artistas.append(a) }
+                        } label: {
+                            HStack { Text(a).foregroundStyle(Tema.texto); Spacer(); if artistas.contains(a) { Image(systemName: "checkmark") } }
+                        }
+                    }
+                } header: { Text("Artistas fijados (hasta 3)") }
+                Section { Toggle("Mostrar mi aura musical a los demás", isOn: $mostrarAura) }
+            }
+            .navigationTitle("Personaliza tu perfil")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Guardar") { Task { await guardar() } } }
+            }
+            .onAppear {
+                estado = perfil.estado?.texto ?? ""
+                emoji = perfil.estado?.emoji ?? ""
+                cancion = perfil.cancionMomento
+                artistas = perfil.artistasFijados.map(\.nombre)
+            }
+        }
+    }
+
+    private var sugeridos: [String] {
+        var vistos = Set<String>()
+        return (artistas + perfil.topArtistas.map(\.artista)).filter { !$0.isEmpty && vistos.insert($0).inserted }.prefix(12).map { $0 }
+    }
+
+    private func buscarCanciones(_ q: String) async {
+        guard q.count >= 2 else { resultados = []; return }
+        struct R: Decodable { let canciones: [Cancion] }
+        if let r: R = try? await API.get("/api/buscar?q=" + (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)), buscar == q { resultados = r.canciones }
+    }
+
+    private func guardar() async {
+        var cuerpo: [String: Any] = ["artistasFijados": artistas, "mostrarAura": mostrarAura]
+        let t = estado.trimmingCharacters(in: .whitespaces)
+        cuerpo["estado"] = t.isEmpty ? NSNull() : ["texto": t, "emoji": emoji.isEmpty ? NSNull() : emoji, "horas": horas] as [String: Any]
+        cuerpo["cancionMomento"] = cancion.map { $0.id as Any } ?? NSNull()
+        do {
+            try await API.hacer("PUT", "/api/perfiles/yo/extras", cuerpo)
+            Avisos.compartido.mostrar("Perfil actualizado")
+            cerrar()
+        } catch { Avisos.compartido.error(error) }
     }
 }

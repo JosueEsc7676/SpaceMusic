@@ -17,7 +17,6 @@ struct RadioIAVista: View {
             VStack(alignment: .leading, spacing: 22) {
                 djHero
                 respuestasDJ
-                if let p = radio.perfil { DisclosureGroup("Cómo se prepara tu selección") { loQueSabe(p) } }
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -43,47 +42,89 @@ struct RadioIAVista: View {
         .animation(.spring(duration: 0.45), value: radio.alAire)
     }
 
-    /// Sci-Fi: orbe animado, botón grande y su voz.
+    /// Sci-Fi como el DJ de Spotify: fondo vivo, «DJ», un botón grande para escuchar, «Cambiar de onda» y «Pídele algo».
     private var djHero: some View {
         VStack(spacing: 18) {
-            Text("TU MÚSICA, CON OTRA MIRADA").font(.system(size: 10, weight: .heavy)).tracking(2)
-            HStack(alignment: .center, spacing: 12) {
-                Text("dj").font(.system(size: 110, weight: .black, design: .rounded)).tracking(-12)
-                Image(systemName: "waveform").font(.system(size: 40, weight: .bold))
-            }.frame(height: 145).accessibilityHidden(true)
-            Text("Sci-Fi").font(.title2.weight(.heavy))
-            Text("Tus favoritos. Tu próximo descubrimiento. Una DJ que conecta los dos.")
-                .font(.body).multilineTextAlignment(.center)
-            Button { Task { await radio.escucharDJ() } } label: {
-                Label(radio.djPreparando ? radio.estadoPreparacionDJ : (radio.djActivo ? "Cambiar de ambiente" : "Escuchar a Sci-Fi"), systemImage: "play.fill")
-                    .font(.headline).foregroundStyle(.white).padding(.horizontal, 24).frame(minHeight: 52)
-                    .background(Color(red: 0.06, green: 0.18, blue: 0.25), in: Capsule())
-            }.disabled(radio.djPreparando).accessibilityIdentifier("dj.escuchar")
-            if radio.djPreparando { Button("Cancelar preparación") { radio.cancelarPreparacionDJ() }.font(.footnote.weight(.semibold)) }
-            if !radio.vocesDJ.isEmpty {
-                Menu {
-                    ForEach(radio.vocesDJ) { v in Button(v.nombre) { Task { await radio.cambiarVozDJ(v.id) } } }
-                } label: {
-                    Label(radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre ?? "F3", systemImage: "mic.fill").font(.footnote)
-                }
-                Button("Escuchar esta voz") { Task { await radio.probarVozDJ() } }.font(.footnote.weight(.semibold))
-                Text("Supertonic 2 · voz generada en tu servidor").font(.caption2)
+            HStack {
+                Text("DJ").font(.system(size: 20, weight: .black)).padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+                Spacer()
+                Button { verAjustes = true } label: {
+                    Image(systemName: "slider.horizontal.3").font(.headline).frame(width: 42, height: 42).background(.white.opacity(0.16), in: Circle())
+                }.accessibilityLabel("Ajustes del DJ")
             }
+            Spacer(minLength: 20)
+            OndasDJ(activa: radio.djActivo || radio.djPreparando).frame(height: 70)
+            Text("Sci-Fi").font(.system(size: 76, weight: .black)).tracking(-3).minimumScaleFactor(0.6)
+            Text("Tu DJ personal con IA. Pone tus favoritas y lo que todavía no conoces, y te cuenta por qué.")
+                .font(.body).multilineTextAlignment(.center).opacity(0.88)
+            Spacer(minLength: 10)
+            HStack(spacing: 12) {
+                Button {
+                    if radio.djPreparando { radio.cancelarPreparacionDJ() }
+                    else if radio.djActivo && Reproductor.compartido.contexto == "dj" { Reproductor.compartido.alternar() }
+                    else { Task { await radio.escucharDJ() } }
+                } label: {
+                    Image(systemName: radio.djPreparando ? "xmark" : (radio.djActivo && Reproductor.compartido.contexto == "dj" && Reproductor.compartido.quiereReproducir ? "pause.fill" : "play.fill"))
+                        .font(.system(size: 28, weight: .bold)).foregroundStyle(.black)
+                        .frame(width: 72, height: 72).background(.white, in: Circle()).shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+                }.accessibilityIdentifier("dj.escuchar").accessibilityLabel(radio.djPreparando ? "Cancelar" : "Escuchar a Sci-Fi")
+                if radio.djActivo && Reproductor.compartido.contexto == "dj" {
+                    Button { Task { await radio.cambiarOnda() } } label: { Label("Cambiar de onda", systemImage: "shuffle") }
+                        .buttonStyle(BotonVidrio())
+                }
+            }
+            Button { verPedido = true } label: { Label("Pídele algo", systemImage: "mic.fill") }.buttonStyle(BotonVidrio())
+            if radio.djPreparando { Text(radio.estadoPreparacionDJ).font(.footnote).opacity(0.85) }
         }
-        .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))
-        .frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 22)
-        .background(LinearGradient(colors: [Color(red: 0.62, green: 0.88, blue: 0.84), Color(red: 0.38, green: 0.64, blue: 0.82)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, minHeight: 560).padding(.vertical, 18).padding(.horizontal, 20)
+        .background { FondoDJ(rapido: radio.djActivo || radio.djPreparando) }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .sheet(isPresented: $verPedido) { PedidoDJHoja() }
+        .sheet(isPresented: $verAjustes) { AjustesDJHoja() }
     }
 
     private var respuestasDJ: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if let c = Reproductor.compartido.actual, Reproductor.compartido.contexto == "dj" {
-                Text(c.nombre + " · " + c.artista).font(.headline).lineLimit(2)
+                HStack(spacing: 12) {
+                    ImagenRemota(ruta: c.portadaUrl, icono: "music.note").frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(radio.alAire ? "Sci-Fi está hablando" : "Sonando con Sci-Fi").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario)
+                        Text(c.nombre).font(.headline).lineLimit(1)
+                        Text(c.artista).font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(1)
+                    }
+                }
                 HStack {
                     Button { Task { await radio.responderDJ(c.id, valor: 1) } } label: { Label("Más de esto", systemImage: "heart") }
                     Button { Task { await radio.responderDJ(c.id, valor: -1) } } label: { Label("Menos de esto", systemImage: "forward") }
                 }.buttonStyle(.bordered).font(.subheadline)
-                Text("Se aplica a las próximas sesiones. No cambia tus Me gusta.").font(.caption).foregroundStyle(Tema.secundario)
+                if !radio.sesionBloques.isEmpty {
+                    Text("Tu sesión").font(.title2.weight(.heavy)).padding(.top, 6)
+                    ForEach(Array(radio.sesionBloques.enumerated()), id: \.offset) { _, b in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(b.tema).font(.headline)
+                            Text(b.texto).font(.subheadline).foregroundStyle(Tema.secundario)
+                            ForEach(b.canciones) { x in
+                                HStack(spacing: 10) {
+                                    ImagenRemota(ruta: x.portadaUrl, icono: "music.note").frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading) {
+                                        Text(x.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                            .foregroundStyle(Reproductor.compartido.actual?.id == x.id ? Color.accentColor : Tema.texto)
+                                        Text(x.artista).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
+                                    }
+                                }
+                            }
+                        }.padding(.bottom, 8)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Toca y escucha: una sesión con lo que escuchas, a qué hora y lo que buscas.", systemImage: "play.fill")
+                    Label("Cambia de onda con el botón DJ del reproductor.", systemImage: "shuffle")
+                    Label("Pídele algo: «algo para entrenar», «corridos tristes».", systemImage: "mic.fill")
+                }.font(.subheadline).foregroundStyle(Tema.secundario)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -395,5 +436,149 @@ struct Estrellas: View {
         }
         .onAppear { withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) { brillo = true } }
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - DJ como Spotify
+
+/// Fondo vivo del DJ: manchas de color que flotan (más rápido mientras suena).
+struct FondoDJ: View {
+    var rapido = false
+    var body: some View {
+        TimelineView(.animation) { t in
+            let x = t.date.timeIntervalSinceReferenceDate / (rapido ? 3 : 7)
+            ZStack {
+                Color(red: 0.02, green: 0.03, blue: 0.09)
+                Circle().fill(Color(red: 0.13, green: 0.83, blue: 0.93)).frame(width: 320).blur(radius: 70)
+                    .offset(x: -110 + sin(x) * 50, y: -200 + cos(x * 0.8) * 40)
+                Circle().fill(Color(red: 0.55, green: 0.36, blue: 0.96)).frame(width: 340).blur(radius: 70)
+                    .offset(x: 120 + cos(x * 0.9) * 50, y: 20 + sin(x * 1.1) * 50)
+                Circle().fill(Color(red: 0.93, green: 0.28, blue: 0.6)).frame(width: 300).blur(radius: 70)
+                    .offset(x: -60 + sin(x * 1.2) * 40, y: 240 + cos(x) * 40)
+            }
+        }
+    }
+}
+
+/// Barras de sonido del DJ.
+struct OndasDJ: View {
+    var activa = false
+    var body: some View {
+        TimelineView(.animation) { t in
+            let x = t.date.timeIntervalSinceReferenceDate * (activa ? 5 : 2)
+            HStack(spacing: 6) {
+                ForEach(0..<9, id: \.self) { i in
+                    Capsule().fill(.white).frame(width: 8, height: 18 + 50 * abs(sin(x + Double(i) * 0.7)))
+                }
+            }.frame(maxHeight: .infinity)
+        }.accessibilityHidden(true)
+    }
+}
+
+struct BotonVidrio: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).foregroundStyle(.white)
+            .padding(.horizontal, 18).frame(minHeight: 46)
+            .background(.ultraThinMaterial, in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+    }
+}
+
+/// «Pídele algo a Sci-Fi»: texto (o dictado del teclado) e ideas de un toque.
+struct PedidoDJHoja: View {
+    @Environment(\.dismiss) private var cerrar
+    @State private var texto = ""
+    @FocusState private var foco: Bool
+    private let ideas = ["Algo para entrenar", "Reguetón viejo", "Para concentrarme", "Sorpréndeme", "Mis favoritas de siempre", "Algo tranquilo para dormir", "Corridos", "Música para manejar de noche"]
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    TextField("Algo para entrenar, reguetón viejo…", text: $texto)
+                        .textFieldStyle(.roundedBorder).focused($foco).submitLabel(.send)
+                        .onSubmit { enviar(texto) }
+                    Button { enviar(texto) } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
+                        .disabled(texto.trimmingCharacters(in: .whitespaces).count < 2)
+                }
+                Text("Toca el micrófono del teclado para dictar.").font(.caption).foregroundStyle(Tema.secundario)
+                FlowLayoutIdeas(ideas: ideas) { enviar($0) }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Pídele algo a Sci-Fi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { cerrar() } } }
+            .onAppear { foco = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+    private func enviar(_ t: String) {
+        cerrar()
+        Task { await RadioIA.compartida.pedir(t) }
+    }
+}
+
+private struct FlowLayoutIdeas: View {
+    let ideas: [String]
+    let alTocar: (String) -> Void
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 8) {
+            ForEach(ideas, id: \.self) { i in
+                Button(i) { alTocar(i) }.buttonStyle(.bordered).font(.subheadline).lineLimit(1)
+            }
+        }
+    }
+}
+
+/// Ajustes del DJ: voz (Gemini, local o del iPhone) y lo que sabe de ti.
+struct AjustesDJHoja: View {
+    @Environment(\.dismiss) private var cerrar
+    @State private var radio = RadioIA.compartida
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(radio.vocesDJ) { v in
+                        HStack {
+                            Button { Task { await radio.cambiarVozDJ(v.id) } } label: {
+                                HStack {
+                                    Image(systemName: radio.vozDJ == v.id ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.accentColor)
+                                    VStack(alignment: .leading) {
+                                        Text(v.nombre.components(separatedBy: " · ").first ?? v.nombre).foregroundStyle(Tema.texto)
+                                        Text(v.nombre.components(separatedBy: " · ").dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(Tema.secundario)
+                                    }
+                                }
+                            }.buttonStyle(.borderless)
+                            Spacer()
+                            Button { Task { if v.id == "telefono" { await radio.probarVozTelefono() } else { await radio.cambiarVozDJ(v.id); await radio.probarVozDJ() } } } label: {
+                                Image(systemName: "play.circle")
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                } header: { Text("Voz de la DJ") } footer: {
+                    Text("«Voz de tu teléfono» no usa el servidor: el texto llega y tu iPhone lo lee. Para más naturalidad, descarga una voz mejorada en Ajustes › Accesibilidad › Contenido leído › Voces › Español.")
+                }
+                if let p = radio.perfil {
+                    Section("Cómo elige tu música") {
+                        fila("A esta hora escuchas", p.aEstaHora)
+                        fila("Tus artistas del año", p.artistas)
+                        fila("Tus géneros", p.generos)
+                        fila("Buscaste hace poco", p.busquedas)
+                    }
+                }
+            }
+            .navigationTitle("Ajustes de Sci-Fi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } }
+            .task { await radio.cargarDJ() }
+        }
+    }
+    @ViewBuilder private func fila(_ t: String, _ l: [String]?) -> some View {
+        if let l, !l.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t).font(.caption).foregroundStyle(Tema.secundario)
+                Text(l.prefix(6).joined(separator: " · ")).font(.subheadline)
+            }
+        }
     }
 }

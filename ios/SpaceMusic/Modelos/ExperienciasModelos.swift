@@ -258,10 +258,19 @@ struct ResumenEscucha: Decodable {
     var primeraCancion: Cancion?
     var cambioPorcentaje: Double?
     var descubrimiento: ArtistaTop?
+    /// Colores del aura musical y si la historia del año ya se abrió (desde el 20 de diciembre)
+    var auraColores: [String] = []
+    var auraNombre: String?
+    var historiaAnualLista = false
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
         titulo = c.texto("titulo") ?? "Tu resumen"
+        if let a = try? c.nestedContainer(keyedBy: ClaveJSON.self, forKey: ClaveJSON("aura")) {
+            auraColores = a.lista("colores")
+            auraNombre = a.texto("nombre")
+        }
+        if let w = try? c.nestedContainer(keyedBy: ClaveJSON.self, forKey: ClaveJSON("wrapped")) { historiaAnualLista = w.bool("disponible") ?? false }
         suficiente = c.bool("suficiente") ?? false
         nota = c.texto("nota")
         enCurso = c.bool("enCurso") ?? false

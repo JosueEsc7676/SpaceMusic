@@ -187,6 +187,11 @@ struct ArtistaVista: View {
                             }
                         }
                     }
+                    // Como Spotify: los artistas parecidos de una vez, debajo de lo más popular
+                    let parecidos = a.relacionados.filter { r in !a.colaboradores.contains { $0.nombre == r.nombre } }
+                    if !parecidos.isEmpty {
+                        Carrusel(titulo: "Artistas parecidos") { ForEach(parecidos) { TarjetaArtista(artista: $0) } }
+                    }
                     if !a.albumes.isEmpty || !a.sencillos.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Discografía").titulo().padding(.horizontal)
@@ -213,15 +218,9 @@ struct ArtistaVista: View {
                             ListaCanciones(canciones: Array(a.apareceEn.prefix(10)), contexto: "artista")
                         }
                     }
-                    if let i = info, i.bio != nil || i.fans != nil {
-                        acercaDe(a, i)
-                    }
+                    acercaDe(a, info ?? ArtistaInfo(imagen: nil, bio: nil, bioFuente: nil, bioUrl: nil, fans: nil))
                     if !a.colaboradores.isEmpty {
                         Carrusel(titulo: "Colabora con") { ForEach(a.colaboradores) { TarjetaArtista(artista: $0) } }
-                    }
-                    let parecidos = a.relacionados.filter { r in !a.colaboradores.contains { $0.nombre == r.nombre } }
-                    if !parecidos.isEmpty {
-                        Carrusel(titulo: "A sus fans también les gusta") { ForEach(parecidos) { TarjetaArtista(artista: $0) } }
                     }
                 }
                 .padding(.bottom, 20)
@@ -258,6 +257,9 @@ struct ArtistaVista: View {
                         if let u = i.bioUrl, let url = URL(string: u) {
                             Link("Fuente: \(i.bioFuente ?? "Wikipedia")", destination: url).font(.caption).foregroundStyle(.white.opacity(0.6))
                         }
+                    } else {
+                        Text(info == nil ? "Buscando la biografía de \(a.nombre)…" : "\(a.nombre) tiene \(Formato.canciones(a.totalCanciones)) en SpaceMusic. Todavía no encontramos su biografía; se vuelve a buscar en unos días.")
+                            .font(.subheadline).opacity(0.85)
                     }
                 }
                 .foregroundStyle(.white)

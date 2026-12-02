@@ -42,6 +42,10 @@ final class RadioIA {
     var vocesDJ: [VozRadio] = []
     var vozDJ = "supertonic-f3"
     @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
+    /// Bloques de la sesión que suena (para «Tu sesión» en la pantalla del DJ)
+    var sesionBloques: [BloqueDJ] = []
+    @ObservationIgnored private var sintetizador = AVSpeechSynthesizer()
+    @ObservationIgnored private var lector = LectorVoz()
     @ObservationIgnored private var audios: [String: Data] = [:]
     @ObservationIgnored private var sonadasDJ: Set<Int> = []
     @ObservationIgnored private var pidiendoDJ = false
@@ -83,10 +87,41 @@ final class RadioIA {
 
     /// Empieza la sesión de Sci-Fi: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
     func escucharDJ() async {
+        let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
+        await iniciarDJ("Preparando tu sesión…") {
+            try await API.get("/api/dj/sesion?excluir=" + fuera, tiempo: 60)
+        }
+    }
+
+    /// Botón DJ (como Spotify): otra onda, sin los artistas que estaban sonando.
+    func cambiarOnda() async {
+        let r = Reproductor.compartido
+        let cerca = r.cola.isEmpty ? [] : r.cola[max(0, r.indice - 2)..<min(r.cola.count, r.indice + 4)].map(\.artista)
+        var vistos = Set<String>()
+        let evitar = cerca.filter { vistos.insert($0).inserted }.prefix(6).joined(separator: "|")
+        Avisos.compartido.mostrar("Sci-Fi está cambiando de onda…")
+        let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
+        let ruta = "/api/dj/sesion?excluir=" + fuera + "&evitar=" + API.segmento(evitar)
+        await iniciarDJ("Sci-Fi está buscando otra onda…") {
+            try await API.get(ruta, tiempo: 60)
+        }
+    }
+
+    /// Pedido por texto o voz: «algo para entrenar», «reguetón viejo»…
+    func pedir(_ texto: String) async {
+        let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count >= 2 else { Avisos.compartido.mostrar("Dime qué quieres escuchar"); return }
+        let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
+        await iniciarDJ("Sci-Fi está preparando tu pedido…") {
+            try await API.enviar("POST", "/api/dj/peticion", ["texto": t, "excluir": fuera])
+        }
+    }
+
+    private func iniciarDJ(_ estado: String, _ pedirSesion: @escaping () async throws -> SesionDJ) async {
         guard !djPreparando else { return }
-        djPreparando = true; estadoPreparacionDJ = "Preparando tu sesión…"
+        djPreparando = true; estadoPreparacionDJ = estado
         inicioDJ = UUID(); let inicio = inicioDJ
-        let tarea = Task { await self.prepararYEscucharDJ(inicio) }
+        let tarea = Task { await self.prepararYEscucharDJ(inicio, pedirSesion) }
         tareaInicioDJ = tarea
         await tarea.value
     }
@@ -96,30 +131,33 @@ final class RadioIA {
         inicioDJ = UUID(); tareaInicioDJ?.cancel(); tareaInicioDJ = nil; djPreparando = false
     }
 
-    private func prepararYEscucharDJ(_ inicio: UUID) async {
+    private func prepararYEscucharDJ(_ inicio: UUID, _ pedirSesion: () async throws -> SesionDJ) async {
         defer { if inicioDJ == inicio { djPreparando = false; tareaInicioDJ = nil } }
         let r = Reproductor.compartido
         let cancionAnterior = r.actual?.id
         do {
-            let s: SesionDJ = try await API.get("/api/dj/sesion?excluir=" + sonadasDJ.suffix(180).map(String.init).joined(separator: ","), tiempo: 60)
+            let s = try await pedirSesion()
             guard !Task.isCancelled, inicioDJ == inicio else { return }
             let lista = s.bloques.flatMap(\.canciones)
             guard let primera = s.bloques.first(where: { !$0.canciones.isEmpty }) else {
                 Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return
             }
-            estadoPreparacionDJ = "Preparando la voz de Sci-Fi…"
-            guard let datos = await traerAudio(primera.voz, espera: 120, esperarPreparacion: true) else {
-                if !Task.isCancelled, inicioDJ == inicio { Avisos.compartido.mostrar("No se pudo preparar la voz. Reintenta en unos momentos.") }
-                return
+            if !primera.telefono, let ruta = primera.voz {
+                estadoPreparacionDJ = "Preparando la voz de Sci-Fi…"
+                guard let datos = await traerAudio(ruta, espera: 120, esperarPreparacion: true) else {
+                    if !Task.isCancelled, inicioDJ == inicio { Avisos.compartido.mostrar("No se pudo preparar la voz. Reintenta en unos momentos.") }
+                    return
+                }
+                guard !Task.isCancelled, inicioDJ == inicio, r.actual?.id == cancionAnterior else { return }
+                audios[ruta] = datos
             }
-            guard !Task.isCancelled, inicioDJ == inicio, r.actual?.id == cancionAnterior else { return }
-            audios[primera.voz] = datos
             sesionDJ = UUID(); pidiendoDJ = false; bloques = [:]
             for b in s.bloques where !b.canciones.isEmpty {
                 bloques[b.canciones[0].id] = b
-                if b.voz != primera.voz { Task { await self.precargar(b.voz) } }
+                if !b.telefono, let v = b.voz, v != primera.voz { Task { await self.precargar(v) } }
             }
-            sonadasDJ = []; sonando = nil; djActivo = true
+            sesionBloques = s.bloques.filter { !$0.canciones.isEmpty }
+            sonadas = []; sonando = nil; djActivo = true
             r.debePresentar = { [weak self] c in self?.bloques[c.id] != nil }
             r.antesDeSonar = { [weak self] c in await self?.hablarDJ(c) }
             djPreparando = false; tareaInicioDJ = nil
@@ -157,6 +195,43 @@ final class RadioIA {
     }
     func omitirLocucion() {
         turnoPreparacion = UUID(); voz?.stop(); alAire = false; djTexto = ""
+        if sintetizador.isSpeaking { sintetizador.stopSpeaking(at: .immediate) }
+    }
+
+    /// Voz del iPhone (Siri / voces mejoradas en español): el servidor solo manda el texto.
+    private func leerConTelefono(_ texto: String, cancionId: Int?, contexto: String?, turno: UUID) async {
+        guard turnoPreparacion == turno else { return }
+        voz?.stop()
+        let u = AVSpeechUtterance(string: texto)
+        u.voice = LectorVoz.mejorVoz()
+        u.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
+        u.pitchMultiplier = 1.04
+        u.volume = Float(max(0.2, Reproductor.compartido.volumen))
+        sintetizador.usesApplicationAudioSession = true
+        sintetizador.delegate = lector
+        djTexto = texto; alAire = true
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            lector.alTerminar = { c.resume() }
+            sintetizador.speak(u)
+            // Si se cambia de canción o se pausa, se calla
+            Task { @MainActor in
+                let limite = Date().addingTimeInterval(min(45, 4 + Double(texto.count) * 0.09))
+                while self.lector.alTerminar != nil {
+                    let r = Reproductor.compartido
+                    if Date() > limite || self.turnoPreparacion != turno { break }
+                    if let cancionId, r.actual?.id != cancionId || r.contexto != contexto || !r.quiereReproducir { break }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                if self.sintetizador.isSpeaking { self.sintetizador.stopSpeaking(at: .immediate) }
+                self.lector.terminar()
+            }
+        }
+        if turnoPreparacion == turno { alAire = false }
+    }
+
+    func probarVozTelefono() async {
+        turnoPreparacion = UUID(); let turno = turnoPreparacion
+        await leerConTelefono("Hola, soy Sci-Fi. Así sueno con la voz de tu iPhone.", cancionId: nil, contexto: nil, turno: turno)
     }
 
     func probarVozDJ() async {
@@ -182,8 +257,13 @@ final class RadioIA {
         sonadasDJ.insert(c.id)
         Task { await self.seguirDJ() }
         guard let b = bloques[c.id] else { return }
-        var datos = audios[b.voz]
-        if datos == nil { datos = await traerAudio(b.voz, espera: 70, esperarPreparacion: true) }
+        if b.telefono || b.voz == nil {
+            await leerConTelefono(b.texto, cancionId: c.id, contexto: "dj", turno: turno)
+            return
+        }
+        guard let ruta = b.voz else { return }
+        var datos = audios[ruta]
+        if datos == nil { datos = await traerAudio(ruta, espera: 70, esperarPreparacion: true) }
         guard let datos else { return }
         await leer(datos, texto: b.texto, cancionId: c.id, contexto: "dj", turno: turno)
     }
@@ -203,7 +283,8 @@ final class RadioIA {
             let cs = b.canciones.filter { !sonadasDJ.contains($0.id) && !enCola.contains($0.id) }
             guard let primera = cs.first else { continue }
             if primera.id == b.canciones.first?.id { bloques[primera.id] = b }
-            Task { await self.precargar(b.voz) }
+            if !b.telefono, let v = b.voz { Task { await self.precargar(v) } }
+            sesionBloques.append(b)
             nuevas += cs
         }
         if !nuevas.isEmpty { r.agregarAlFinal(nuevas) }
@@ -290,8 +371,13 @@ final class RadioIA {
 
 // MARK: - Sci-Fi, el DJ con IA
 
-struct BloqueDJ: Decodable { let tema: String; let texto: String; let voz: String; let canciones: [Cancion] }
-struct SesionDJ: Decodable { let dj: String; let voz: String; let bloques: [BloqueDJ] }
+struct BloqueDJ: Decodable {
+    let tema: String; let texto: String; let voz: String?; let canciones: [Cancion]
+    /// true: el servidor no genera audio, lo lee la voz del iPhone (no usa el servidor)
+    var vozTelefono: Bool?
+    var telefono: Bool { vozTelefono == true || voz == nil }
+}
+struct SesionDJ: Decodable { let dj: String?; let voz: String?; let bloques: [BloqueDJ] }
 struct PerfilDJ: Decodable {
     let nombre: String?
     let aEstaHora: [String]?
@@ -331,3 +417,25 @@ struct AcercaCancion: Decodable {
     let fuentes: [FuenteCancion]?
 }
 struct FuenteCancion: Decodable { let titulo: String; let url: String; let metodo: String; let consultado: String }
+
+/// Delegado del sintetizador: avisa cuando termina de hablar (una sola vez por frase).
+final class LectorVoz: NSObject, AVSpeechSynthesizerDelegate {
+    var alTerminar: (() -> Void)?
+    func terminar() { let f = alTerminar; alTerminar = nil; f?() }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { DispatchQueue.main.async { self.terminar() } }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { DispatchQueue.main.async { self.terminar() } }
+
+    /// La voz en español más natural instalada (premium y mejorada primero, femenina si hay).
+    static func mejorVoz() -> AVSpeechSynthesisVoice? {
+        let es = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("es") }
+        func puntos(_ v: AVSpeechSynthesisVoice) -> Int {
+            var p = 0
+            if #available(iOS 16, *), v.quality == .premium { p += 10 }
+            if v.quality == .enhanced { p += 6 }
+            if v.gender == .female { p += 3 }
+            if v.language == "es-MX" || v.language == "es-US" { p += 2 }
+            return p
+        }
+        return es.max { puntos($0) < puntos($1) } ?? AVSpeechSynthesisVoice(language: "es-MX")
+    }
+}

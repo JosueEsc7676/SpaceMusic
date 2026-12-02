@@ -545,6 +545,16 @@ struct Perfil: Decodable {
     var compatibilidad: Double?
     var artistasEnComun: [String]
     var privacidad: Privacidad?
+    /// Extras del perfil (3.48): estado, canción del momento, aura, insignias y artistas fijados
+    struct Estado: Decodable { var texto: String; var emoji: String? }
+    struct Aura: Decodable { var nombre: String; var colores: [String]; var frase: String }
+    struct Insignia: Decodable { var id: String; var nombre: String; var descripcion: String; var icono: String; var color: String }
+    struct Fijado: Decodable { var nombre: String; var imagen: String? }
+    var estado: Estado?
+    var cancionMomento: Cancion?
+    var aura: Aura?
+    var insignias: [Insignia]
+    var artistasFijados: [Fijado]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -572,6 +582,11 @@ struct Perfil: Decodable {
             artistasEnComun = []
         }
         privacidad = c.v("privacidad")
+        estado = c.v("estado")
+        cancionMomento = c.v("cancionMomento")
+        aura = c.v("aura")
+        insignias = c.lista("insignias")
+        artistasFijados = c.lista("artistasFijados")
     }
 }
 

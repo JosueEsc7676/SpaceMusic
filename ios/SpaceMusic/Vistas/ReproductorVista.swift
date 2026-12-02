@@ -24,6 +24,7 @@ struct ReproductorVista: View {
     @State private var ajusteSincronia = false
     @State private var estiloBloqueo = false
     @State private var acerca = false
+    @State private var pedidoDJ = false
 
     var body: some View {
         GeometryReader { espacio in
@@ -272,14 +273,31 @@ struct ReproductorVista: View {
     /// «Acerca de la canción» junto al título (chispa de IA), a la vista sin abrir menús.
     private var botonAcerca: some View {
         Button { acerca = true } label: {
-            Image(systemName: "sparkles")
+            Image(systemName: "info")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color(red: 0.88, green: 0.82, blue: 1))
+                .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
-                .background(Circle().fill(LinearGradient(colors: [Color.purple.opacity(0.55), Color.pink.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .background(Circle().fill(Color.white.opacity(0.16)))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Acerca de la canción")
+        .accessibilityLabel("Información de la canción")
+    }
+
+    /// Botón DJ (como Spotify): tocar cambia de onda; mantener abre el pedido por texto o voz.
+    private var botonDJ: some View {
+        Text("DJ").font(.system(size: 15, weight: .black))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.13, green: 0.83, blue: 0.93), Color(red: 0.55, green: 0.36, blue: 0.96), Color(red: 0.93, green: 0.28, blue: 0.6)], startPoint: .leading, endPoint: .trailing)))
+            .opacity(radio.djPreparando ? 0.6 : 1)
+            .frame(width: 44, height: 44).frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { Task { await radio.cambiarOnda() } }
+            .onLongPressGesture(minimumDuration: 0.5) { pedidoDJ = true }
+            .sheet(isPresented: $pedidoDJ) { PedidoDJHoja() }
+            .accessibilityLabel("DJ: cambiar de onda")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Pedirle algo") { pedidoDJ = true }
     }
 
     private func botonFavorito(_ c: Cancion) -> some View {
@@ -303,7 +321,7 @@ struct ReproductorVista: View {
         Menu {
             OpcionesCancion(cancion: c)
             Divider()
-            Button { acerca = true } label: { Label("Acerca de la canción", systemImage: "sparkles") }
+            Button { acerca = true } label: { Label("Información de la canción", systemImage: "info.circle") }
             Menu {
                 ForEach([5, 10, 15, 30, 45, 60], id: \.self) { minutos in
                     Button("\(minutos) minutos") { r.programarSueno(minutos: minutos) }
@@ -411,6 +429,7 @@ struct ReproductorVista: View {
             }
 
             HStack(spacing: 0) {
+                if r.contexto == "dj" { botonDJ }
                 botonPanel(.letra, icono: "quote.bubble", nombre: "Letra")
                 Button { dispositivos = true } label: {
                     Image(systemName: r.remoto != nil ? "hifispeaker.fill" : "airplayaudio").frame(width: 44, height: 44).frame(maxWidth: .infinity)
