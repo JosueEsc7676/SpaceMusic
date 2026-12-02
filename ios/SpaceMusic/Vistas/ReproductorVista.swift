@@ -46,6 +46,8 @@ struct ReproductorVista: View {
             .frame(width: espacio.size.width, height: espacio.size.height, alignment: .top)
             .overlay { if radio.alAire { presentacionDJ } }
             .overlay(alignment: .top) { agarradera }
+            // Sonando con el DJ: la pastilla «DJ · Sci-Fi» queda arriba (tocar = cambiar de onda; mantener = pedirle algo)
+            .overlay(alignment: .top) { if r.contexto == "dj" && !radio.alAire { pastillaDJ.padding(.top, 26) } }
             .background(alignment: .top) {
                 fondo(ancho: espacio.size.width, alto: altoPantalla, ocupadoAbajo: ocupadoAbajo, horizontal: espacio.size.width > espacio.size.height)
             }
@@ -61,32 +63,47 @@ struct ReproductorVista: View {
         .sheet(isPresented: $dispositivos) { DispositivosVista() }
         .sheet(isPresented: $ajusteSincronia) { AjustarSincroniaVista() }
         .sheet(isPresented: $estiloBloqueo) { EstiloBloqueoVista() }
+        .sheet(isPresented: $pedidoDJ) { PedidoDJHoja() }
         .fullScreenCover(isPresented: $acerca) { if let c = r.actual { AcercaCancionVista(cancion: c) } }
         .fullScreenCover(isPresented: $letraAmpliada) { if let c = r.actual { LetraAmpliadaVista(cancion: c) } }
         .hojasGlobales()
     }
 
+    private var pastillaDJ: some View {
+        HStack(spacing: 8) {
+            Text("DJ").font(.system(size: 13, weight: .black))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.13, green: 0.83, blue: 0.93), Color(red: 0.55, green: 0.36, blue: 0.96), Color(red: 0.93, green: 0.28, blue: 0.6)], startPoint: .leading, endPoint: .trailing)))
+            Text(radio.djPreparando ? "Sci-Fi está cambiando de onda…" : "Sci-Fi · toca para cambiar de onda").font(.footnote.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { Task { await radio.cambiarOnda() } }
+        .onLongPressGesture(minimumDuration: 0.5) { pedidoDJ = true }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("DJ Sci-Fi: cambiar de onda")
+    }
+
+    /// Mientras Sci-Fi habla: su fondo vivo, ondas y lo que dice (subtítulos), como el DJ de Spotify.
     private var presentacionDJ: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 22) {
             Spacer()
-            Text("DJ")
-                .font(.system(size: 64, weight: .black, design: .rounded))
-                .foregroundStyle(Color(red: 0.03, green: 0.15, blue: 0.2))
-                .frame(width: 160, height: 160)
-                .background(Color.cyan.gradient, in: Circle())
-                .overlay { Circle().stroke(.cyan.opacity(0.2), lineWidth: 20).padding(-12) }
-                .accessibilityHidden(true)
-            Text("SCI-FI · EN EL AIRE").font(.caption.weight(.bold)).tracking(3).foregroundStyle(.cyan)
-            Text("Un momento para descubrir").font(.title2.bold())
-            ScrollView { Text(radio.djTexto).font(.title3).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
-                .frame(maxHeight: 200)
-            Button("Seguir con la música") { radio.omitirLocucion() }
-                .buttonStyle(.borderedProminent).tint(.cyan).foregroundStyle(.black)
+            Text("DJ").font(.system(size: 22, weight: .black)).padding(.horizontal, 14).padding(.vertical, 6)
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+            OndasDJ(activa: true).frame(height: 70)
+            Text("Sci-Fi").font(.system(size: 54, weight: .black)).tracking(-2)
+            ScrollView { Text(radio.djTexto).font(.title3.weight(.semibold)).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
+                .frame(maxHeight: 220)
+            Button { radio.omitirLocucion() } label: {
+                Text("Seguir con la música").font(.headline).foregroundStyle(.black).padding(.horizontal, 22).frame(height: 46).background(.white, in: Capsule())
+            }
             Spacer()
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LinearGradient(colors: [Color(red: 0.07, green: 0.36, blue: 0.46), .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .background(FondoDJ(rapido: true).ignoresSafeArea())
         .foregroundStyle(.white)
     }
 
@@ -294,7 +311,6 @@ struct ReproductorVista: View {
             .contentShape(Rectangle())
             .onTapGesture { Task { await radio.cambiarOnda() } }
             .onLongPressGesture(minimumDuration: 0.5) { pedidoDJ = true }
-            .sheet(isPresented: $pedidoDJ) { PedidoDJHoja() }
             .accessibilityLabel("DJ: cambiar de onda")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: "Pedirle algo") { pedidoDJ = true }

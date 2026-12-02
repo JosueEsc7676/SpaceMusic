@@ -27,8 +27,8 @@ struct Principal: View {
     private func conCristal<V: View>(_ v: V) -> some View {
         if #available(iOS 26, *), Cristal.activo {
             // Como Apple Music: al bajar la barra se encoge (el mini reproductor queda junto a ella) y al subir vuelve.
-            // Buscar es la pestaña con rol de búsqueda: queda aparte, a la derecha, también con la barra minimizada.
-            pestanasConLupa.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
+            // Buscar queda dentro de la barra; al minimizarla, la lupa aparece junto al mini reproductor.
+            v.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
                 .tabBarMinimizeBehavior(.onScrollDown)
         } else {
             v

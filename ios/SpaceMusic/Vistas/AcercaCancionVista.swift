@@ -15,6 +15,8 @@ struct AcercaCancionVista: View {
     @State private var cargandoVoz = false
     @State private var brillo = false
     @State private var creditos: CreditosCancion?
+    /// Colores minimalistas sacados de la portada (fondo oscuro del tono del álbum y un acento suave)
+    @State private var colores = ColoresPortada.neutros
 
     private var parrafos: [String] {
         (texto ?? "").components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -34,7 +36,7 @@ struct AcercaCancionVista: View {
                         Text(cancion.nombre)
                             .font(.system(size: 28, weight: .black))
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(LinearGradient(colors: [.white, Color(red: 0.85, green: 0.8, blue: 1)], startPoint: .top, endPoint: .bottom))
+                            .foregroundStyle(.white)
                         Text(subtitulo).font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                     }
                     botonOir
@@ -51,7 +53,7 @@ struct AcercaCancionVista: View {
                         Text(error).font(.body).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                     } else {
                         VStack(spacing: 10) {
-                            OrbeSciFi(pensando: true).frame(width: 70, height: 70)
+                            ProgressView().tint(.white)
                             Text("Consultando la letra y las fuentes…").font(.footnote).foregroundStyle(.white.opacity(0.7))
                         }
                         .padding(.top, 10)
@@ -79,6 +81,12 @@ struct AcercaCancionVista: View {
             .accessibilityLabel("Cerrar")
         }
         .task { await cargar() }
+        .task {
+            guard let ruta = cancion.portadaUrl, !ruta.isEmpty,
+                  let img = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: 640)) else { return }
+            let c = await Task.detached { ColoresPortada.calcular(img) }.value
+            withAnimation(.easeInOut(duration: 0.5)) { colores = c }
+        }
         .task { creditos = try? await API.get("/api/canciones/\(cancion.id)/creditos", tiempo: 45) }
         .onAppear { withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { brillo = true } }
         .onDisappear { voz?.stop() }
@@ -92,15 +100,8 @@ struct AcercaCancionVista: View {
     private var fondo: some View {
         GeometryReader { g in
             ZStack {
-                Color(red: 0.02, green: 0.01, blue: 0.05)
-                ImagenRemota(ruta: cancion.portadaUrl)
-                    .frame(width: g.size.width, height: g.size.height)
-                    .clipped()
-                    .blur(radius: 70)
-                    .saturation(1.6)
-                    .opacity(0.12)
-                RadialGradient(colors: [Color.purple.opacity(0.35), .clear], center: .top, startRadius: 0, endRadius: g.size.height * 0.6)
-                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                colores.fondo
+                LinearGradient(colors: [colores.fondo, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
 
             }
             .frame(width: g.size.width, height: g.size.height)
@@ -130,11 +131,9 @@ struct AcercaCancionVista: View {
                 Text(leyendo ? "Pausar" : (cargandoVoz ? "Preparando la voz…" : "Escuchar"))
             }
             .font(.subheadline.weight(.heavy))
-            .foregroundStyle(Color(red: 0.05, green: 0.02, blue: 0.1))
+            .foregroundStyle(.black)
             .padding(.horizontal, 22).frame(height: 46)
-            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.56, green: 0.85, blue: 1), Color(red: 0.78, green: 0.72, blue: 1), Color(red: 1, green: 0.55, blue: 0.78)],
-                                                      startPoint: .leading, endPoint: .trailing)))
-            .shadow(color: .purple.opacity(0.45), radius: 14, y: 6)
+            .background(Capsule().fill(.white))
         }
         .disabled(texto == nil || cargandoVoz)
         .opacity(texto == nil ? 0.4 : 1)
@@ -144,7 +143,7 @@ struct AcercaCancionVista: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(titulo.uppercased(), systemImage: icono)
                 .font(.caption.weight(.heavy))
-                .foregroundStyle(LinearGradient(colors: [.cyan, Color(red: 0.85, green: 0.72, blue: 1)], startPoint: .leading, endPoint: .trailing))
+                .foregroundStyle(colores.acento)
             Text(texto)
                 .font(.system(size: 18, weight: .medium))
                 .lineSpacing(5)
@@ -152,9 +151,7 @@ struct AcercaCancionVista: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(LinearGradient(colors: [.white.opacity(0.35), .purple.opacity(0.25), .clear], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
     }
 
     /// Créditos como Spotify / Apple Music: intérpretes, equipo creativo por rol y detalles del lanzamiento.

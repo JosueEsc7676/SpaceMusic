@@ -552,6 +552,8 @@ struct Perfil: Decodable {
     struct Fijado: Decodable { var nombre: String; var imagen: String? }
     var estado: Estado?
     var cancionMomento: Cancion?
+    var momentoInicio = 0
+    var momentoDuracion = 30
     var aura: Aura?
     var insignias: [Insignia]
     var artistasFijados: [Fijado]
@@ -584,6 +586,8 @@ struct Perfil: Decodable {
         privacidad = c.v("privacidad")
         estado = c.v("estado")
         cancionMomento = c.v("cancionMomento")
+        momentoInicio = c.entero("momentoInicio") ?? 0
+        momentoDuracion = c.entero("momentoDuracion") ?? 30
         aura = c.v("aura")
         insignias = c.lista("insignias")
         artistasFijados = c.lista("artistasFijados")

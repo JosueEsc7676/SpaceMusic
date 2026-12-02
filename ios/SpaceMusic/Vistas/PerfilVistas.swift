@@ -129,6 +129,18 @@ struct PerfilVista: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let p = perfil {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { verQR = true } label: { Image(systemName: "qrcode") }.accessibilityLabel("Código QR del perfil")
+                    ShareLink(item: URL(string: Sesion.compartida.servidor + "/#/u/" + p.mini.username) ?? URL(string: "https://spacemusic.app")!) {
+                        Image(systemName: "square.and.arrow.up")
+                    }.accessibilityLabel("Compartir perfil")
+                }
+            }
+        }
+        .sheet(isPresented: $verQR) { if let p = perfil { QRPerfilHoja(perfil: p) } }
+        .sheet(isPresented: $personalizar, onDismiss: { Task { await cargar() } }) { if let p = perfil { PersonalizarPerfilHoja(perfil: p) } }
         .task { if perfil == nil { await cargar() } }
         .photosPicker(isPresented: $eligiendo, selection: $foto, matching: .images)
         .onChange(of: foto) { _, i in if let i { Task { await subir(i, portada: paraPortada) } } }
@@ -181,22 +193,16 @@ struct PerfilVista: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 cabecera(p)
-                HStack(spacing: 10) {
-                    if p.esYo { Button { personalizar = true } label: { Label("Personalizar", systemImage: "sparkles") }.buttonStyle(.bordered) }
-                    ShareLink(item: URL(string: Sesion.compartida.servidor + "/#/u/" + p.mini.username) ?? URL(string: "https://spacemusic.app")!) {
-                        Label("Compartir", systemImage: "square.and.arrow.up")
-                    }.buttonStyle(.bordered)
-                    Button { verQR = true } label: { Image(systemName: "qrcode") }.buttonStyle(.bordered)
+                if p.esYo {
+                    Button { personalizar = true } label: { Label("Personalizar perfil", systemImage: "sparkles").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).padding(.horizontal)
                 }
-                .padding(.horizontal)
-                .sheet(isPresented: $verQR) { QRPerfilHoja(perfil: p) }
-                .sheet(isPresented: $personalizar, onDismiss: { Task { await cargar() } }) { PersonalizarPerfilHoja(perfil: p) }
                 if let c = p.cancionMomento {
-                    Button { Reproductor.compartido.reproducirSuelta(c, contexto: "perfil") } label: {
+                    Button { MomentoPerfil.sonar(c, inicio: p.momentoInicio, duracion: p.momentoDuracion) } label: {
                         HStack(spacing: 12) {
                             ImagenRemota(ruta: c.portadaUrl, icono: "music.note").frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
                             VStack(alignment: .leading, spacing: 2) {
-                                Label("Canción del momento", systemImage: "heart.fill").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.75))
+                                Label("Canción del momento · \(p.momentoDuracion) s", systemImage: "heart.fill").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.75))
                                 Text(c.nombre).font(.headline).lineLimit(1)
                                 Text(c.artista).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                             }
@@ -204,10 +210,8 @@ struct PerfilVista: View {
                             Image(systemName: "play.circle.fill").font(.title)
                         }
                         .padding(12)
-                        .background {
-                            ImagenRemota(ruta: c.portadaUrl).blur(radius: 30).saturation(1.6).brightness(-0.25)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.09)))
+                        .contentShape(RoundedRectangle(cornerRadius: 18))
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal)
@@ -684,6 +688,9 @@ struct PersonalizarPerfilHoja: View {
     @State private var cancion: Cancion?
     @State private var artistas: [String] = []
     @State private var mostrarAura = true
+    @State private var inicio: Double = 0
+    @State private var duracion = 30
+    @State private var probando = false
     @State private var buscar = ""
     @State private var resultados: [Cancion] = []
     private let emojis = ["", "🎧", "🔥", "💜", "😴", "🎉", "🚗", "📚", "🏋️", "☕", "🌙"]
@@ -700,7 +707,18 @@ struct PersonalizarPerfilHoja: View {
                 }
                 Section("Canción del momento") {
                     if let c = cancion {
-                        HStack { Text(c.nombre + " · " + c.artista).lineLimit(1); Spacer(); Button("Quitar") { cancion = nil } }
+                        HStack { Text(c.nombre + " · " + c.artista).lineLimit(1); Spacer(); Button("Quitar") { cancion = nil }.buttonStyle(.borderless) }
+                        Picker("Cuánto suena", selection: $duracion) { Text("30 segundos").tag(30); Text("45 segundos").tag(45) }
+                            .pickerStyle(.segmented)
+                        let maximo = Double(max(0, c.duracionSegundos - duracion))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Parte de la canción: desde \(Formato.duracion(Int(inicio))) hasta \(Formato.duracion(min(c.duracionSegundos, Int(inicio) + duracion)))").font(.footnote)
+                            Slider(value: $inicio, in: 0...max(1, maximo), step: 1)
+                        }
+                        Button(probando ? "Detener" : "Escuchar esa parte") {
+                            if probando { Reproductor.compartido.pausar(); probando = false }
+                            else { probando = true; MomentoPerfil.sonar(c, inicio: Int(inicio), duracion: duracion) { probando = false } }
+                        }.buttonStyle(.borderless)
                     }
                     if let actual = Reproductor.compartido.actual, actual.id > 0 {
                         Button("Usar la que suena: " + actual.nombre) { cancion = actual }
@@ -732,6 +750,8 @@ struct PersonalizarPerfilHoja: View {
                 estado = perfil.estado?.texto ?? ""
                 emoji = perfil.estado?.emoji ?? ""
                 cancion = perfil.cancionMomento
+                inicio = Double(perfil.momentoInicio)
+                duracion = perfil.momentoDuracion
                 artistas = perfil.artistasFijados.map(\.nombre)
             }
         }
@@ -753,10 +773,34 @@ struct PersonalizarPerfilHoja: View {
         let t = estado.trimmingCharacters(in: .whitespaces)
         cuerpo["estado"] = t.isEmpty ? NSNull() : ["texto": t, "emoji": emoji.isEmpty ? NSNull() : emoji, "horas": horas] as [String: Any]
         cuerpo["cancionMomento"] = cancion.map { $0.id as Any } ?? NSNull()
+        cuerpo["momentoInicio"] = Int(inicio)
+        cuerpo["momentoDuracion"] = duracion
         do {
             try await API.hacer("PUT", "/api/perfiles/yo/extras", cuerpo)
             Avisos.compartido.mostrar("Perfil actualizado")
             cerrar()
         } catch { Avisos.compartido.error(error) }
+    }
+}
+
+/// Canción del momento: suena solo la parte elegida (30 o 45 segundos) y se detiene sola.
+@MainActor
+enum MomentoPerfil {
+    private static var turno = UUID()
+    static func sonar(_ c: Cancion, inicio: Int, duracion: Int, alTerminar: (() -> Void)? = nil) {
+        let r = Reproductor.compartido
+        r.reproducir([c], desde: 0, contexto: "perfil")
+        let t = UUID(); turno = t
+        Task { @MainActor in
+            // Espera a que cargue y salta a la parte elegida
+            for _ in 0..<40 {
+                if r.actual?.id == c.id, r.duracion > 0 { break }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            if inicio > 0 { r.buscar(Double(inicio)) }
+            try? await Task.sleep(for: .seconds(Double(duracion)))
+            if turno == t, r.actual?.id == c.id, r.contexto == "perfil" { r.pausar() }
+            if turno == t { alTerminar?() }
+        }
     }
 }

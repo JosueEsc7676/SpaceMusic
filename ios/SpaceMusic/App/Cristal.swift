@@ -97,6 +97,13 @@ struct MiniReproductorCristal: View {
                     Image(systemName: "forward.fill").frame(width: 32, height: 36)
                 }
                 .accessibilityLabel("Siguiente")
+                // Barra minimizada (al deslizar): la lupa sale junto al reproductor, como en Apple Music
+                if compacto {
+                    Button { Navegacion.compartida.pestana = .buscar } label: {
+                        Image(systemName: "magnifyingglass").font(.body.weight(.semibold)).frame(width: 34, height: 36)
+                    }
+                    .accessibilityLabel("Buscar")
+                }
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)

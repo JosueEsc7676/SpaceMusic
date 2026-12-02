@@ -557,6 +557,7 @@ struct AjustesDJHoja: View {
                             }.buttonStyle(.borderless)
                         }
                     }
+                    if let a = radio.avisoGemini { Label(a, systemImage: "clock").font(.footnote).foregroundStyle(.yellow) }
                 } header: { Text("Voz de la DJ") } footer: {
                     Text("«Voz de tu teléfono» no usa el servidor: el texto llega y tu iPhone lo lee. Para más naturalidad, descarga una voz mejorada en Ajustes › Accesibilidad › Contenido leído › Voces › Español.")
                 }

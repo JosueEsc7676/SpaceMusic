@@ -1,4 +1,3 @@
-import WebKit
 import SwiftUI
 
 // comunidad.js de la web 3.1: reportar un problema, elegir gustos y «Tu año / tu mes en SpaceMusic».
@@ -259,9 +258,8 @@ struct ResumenVista: View {
     /// La historia del año se abre el 20 de diciembre; meses y semanas, siempre (admin: vista previa).
     private func historiaLista(_ r: ResumenEscucha) -> Bool { mes != nil || r.historiaAnualLista || Sesion.compartida.esAdmin }
 
-    private var rutaHistoria: String {
-        let q = mes == 0 ? "semana=1" : "anio=\(anio)" + (mes.map { "&mes=\($0)" } ?? "")
-        return "/#/resumen?" + q + "&wrapped=1"
+    private var consultaHistoria: String {
+        mes == 0 ? "semana=true" : "anio=\(anio)" + (mes.map { "&mes=\($0)" } ?? "")
     }
 
     /// Tarjeta grande: foto de tu artista n.º 1, minutos, aura y botón para ver la historia animada.
@@ -294,7 +292,7 @@ struct ResumenVista: View {
         }
         .frame(height: 300)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .fullScreenCover(isPresented: $verHistoria) { HistoriaWebVista(ruta: rutaHistoria) }
+        .fullScreenCover(isPresented: $verHistoria) { HistoriaVista(r: r, consulta: consultaHistoria) }
     }
 
     @ViewBuilder
@@ -459,43 +457,295 @@ enum TarjetaResumen {
     }
 }
 
-// MARK: - Historia animada del año (tipo Wrapped)
+// MARK: - Historia animada del año (tipo Wrapped), nativa
 
-/// La historia se dibuja con la misma página de la web (animaciones, música y tarjeta final), con tu sesión.
-struct HistoriaWebVista: View {
-    let ruta: String
+/// La historia del resumen dentro de la app: diapositivas a pantalla completa, animadas, con tu música,
+/// avance automático, tocar a los lados para ir y venir y mantener para pausar.
+struct HistoriaVista: View {
+    let r: ResumenEscucha
+    let consulta: String
     @Environment(\.dismiss) private var cerrar
+    @State private var i = 0
+    @State private var progreso: Double = 0
+    @State private var pausada = false
+    @State private var relato: String?
+    @State private var aparecer = false
+    @State private var contador = 0
+    private let duracion: Double = 7
+
+    private var c1: Color { Color(hexCadena: r.auraColores.first ?? "#7c3aed") }
+    private var c2: Color { Color(hexCadena: r.auraColores.last ?? "#ec4899") }
+    private var total: Int { diapositivas.count }
+
+    private enum Diapo: Hashable { case intro, minutos, aura, artista, artistas, cancion, canciones, momento, descubrimiento, historia, final }
+    private var diapositivas: [Diapo] {
+        var d: [Diapo] = [.intro, .minutos]
+        if r.auraNombre != nil { d.append(.aura) }
+        if !r.topArtistas.isEmpty { d.append(.artista) }
+        if r.topArtistas.count > 1 { d.append(.artistas) }
+        if !r.topCanciones.isEmpty { d.append(.cancion) }
+        if r.topCanciones.count > 1 { d.append(.canciones) }
+        d.append(.momento)
+        if r.descubrimiento != nil { d.append(.descubrimiento) }
+        d += [.historia, .final]
+        return d
+    }
+
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            WebHistoria(ruta: ruta).ignoresSafeArea()
-            Button { Reproductor.compartido.pausar(); cerrar() } label: {
-                Image(systemName: "chevron.down").font(.headline).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).background(.ultraThinMaterial, in: Circle())
+        ZStack(alignment: .top) {
+            fondo(diapositivas[i]).ignoresSafeArea()
+            contenido(diapositivas[i])
+                .id(i)
+                .padding(.horizontal, 26)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            // Barras de progreso y cerrar
+            VStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach(0..<total, id: \.self) { k in
+                        GeometryReader { g in
+                            Capsule().fill(.white.opacity(0.3))
+                                .overlay(alignment: .leading) { Capsule().fill(.white).frame(width: g.size.width * (k < i ? 1 : k == i ? progreso : 0)) }
+                        }.frame(height: 3)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button { terminar() } label: {
+                        Image(systemName: "xmark").font(.headline).foregroundStyle(.white).frame(width: 38, height: 38).background(.black.opacity(0.3), in: Circle())
+                    }.accessibilityLabel("Cerrar")
+                }
             }
-            .padding(.leading, 14).padding(.top, 6)
-            .accessibilityLabel("Cerrar")
+            .padding(.horizontal, 12).padding(.top, 8)
         }
-        .onAppear { Reproductor.compartido.pausar() }
+        .foregroundStyle(.white)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in pausada = true }
+            .onEnded { g in
+                pausada = false
+                guard abs(g.translation.width) < 20, abs(g.translation.height) < 20 else {
+                    if g.translation.height > 120 { terminar() }
+                    return
+                }
+                if diapositivas[i] == .final { return }
+                if g.location.x < UIScreen.main.bounds.width * 0.3 { ir(i - 1) } else { ir(i + 1) }
+            })
+        .task { await reloj() }
+        .task { await cargarRelato() }
+        .onAppear { ir(0) }
+        .statusBarHidden()
+    }
+
+    private func ir(_ n: Int) {
+        let nuevo = max(0, min(total - 1, n))
+        withAnimation(.easeInOut(duration: 0.35)) { i = nuevo }
+        progreso = 0
+        aparecer = false
+        withAnimation(.spring(duration: 0.8).delay(0.15)) { aparecer = true }
+        let d = diapositivas[nuevo]
+        if d == .intro || d == .cancion { sonar(r.topCanciones.first) }
+        if d == .canciones { sonar(r.topCanciones.dropFirst().first) }
+        if d == .artista, let a = r.topArtistas.first { sonar(r.topCanciones.first { $0.artista.localizedCaseInsensitiveContains(a.nombre) }) }
+        if d == .minutos { contador = 0; Task { await contar() } }
+    }
+
+    private func sonar(_ c: Cancion?) {
+        guard let c else { return }
+        let rep = Reproductor.compartido
+        rep.reproducir([c], contexto: "resumen")
+        Task { @MainActor in
+            for _ in 0..<30 { if rep.duracion > 0 { break }; try? await Task.sleep(for: .milliseconds(150)) }
+            if rep.actual?.id == c.id, rep.duracion > 60 { rep.buscar(rep.duracion * 0.4) }
+        }
+    }
+
+    private func contar() async {
+        let fin = r.minutos
+        for paso in 0...30 {
+            try? await Task.sleep(for: .milliseconds(55))
+            let t = Double(paso) / 30
+            contador = Int(Double(fin) * (1 - pow(1 - t, 3)))
+        }
+    }
+
+    private func reloj() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !pausada, diapositivas[i] != .final else { continue }
+            progreso += 0.05 / duracion
+            if progreso >= 1 { ir(i + 1) }
+        }
+    }
+
+    private func cargarRelato() async {
+        struct H: Decodable { let texto: String? }
+        if let h: H = try? await API.get("/api/resumen/historia?" + consulta, tiempo: 45), let t = h.texto, !t.isEmpty { relato = t }
+        else { relato = "\(Formato.numero(r.minutos)) minutos, \(r.cancionesDistintas) canciones distintas y \(r.artistasDistintos) artistas. Gracias por dejar que la música te acompañe." }
+    }
+
+    private func terminar() { Reproductor.compartido.pausar(); cerrar() }
+
+    // MARK: Diapositivas
+
+    @ViewBuilder private func fondo(_ d: Diapo) -> some View {
+        switch d {
+        case .minutos: LinearGradient(colors: [Color(red: 0.02, green: 0.03, blue: 0.09), Color(red: 0.13, green: 0.4, blue: 0.9), Color(red: 0.1, green: 0.8, blue: 0.9)], startPoint: .bottomLeading, endPoint: .topTrailing)
+        case .artista, .descubrimiento: Color.black
+        case .artistas: LinearGradient(colors: [Color(red: 0.12, green: 0.1, blue: 0.3), Color(red: 0.51, green: 0.09, blue: 0.26)], startPoint: .top, endPoint: .bottom)
+        case .canciones: LinearGradient(colors: [Color(red: 0.02, green: 0.31, blue: 0.23), Color(red: 0.12, green: 0.23, blue: 0.54)], startPoint: .top, endPoint: .bottom)
+        case .momento: LinearGradient(colors: [Color(red: 0.06, green: 0.09, blue: 0.16), Color(red: 0.49, green: 0.18, blue: 0.07), Color(red: 0.98, green: 0.75, blue: 0.14)], startPoint: .top, endPoint: .bottom)
+        default: ZStack { Color.black; LinearGradient(colors: [c1, c2.opacity(0.7), .black], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        }
+    }
+
+    private func entra(_ retraso: Double) -> some ViewModifier { Entrada(visible: aparecer, retraso: retraso) }
+
+    @ViewBuilder private func contenido(_ d: Diapo) -> some View {
+        switch d {
+        case .intro:
+            VStack(spacing: 14) {
+                Text("SPACEMUSIC").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text(r.titulo.replacingOccurrences(of: " en SpaceMusic", with: "")).font(.system(size: 60, weight: .black)).multilineTextAlignment(.center).minimumScaleFactor(0.5).modifier(entra(0.2))
+                Text("Lo que sonó, contado por tu música.").font(.title3).modifier(entra(0.5))
+            }
+        case .minutos:
+            VStack(spacing: 12) {
+                Text("ESCUCHASTE").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text(Formato.numero(contador)).font(.system(size: 96, weight: .black)).monospacedDigit().minimumScaleFactor(0.4).modifier(entra(0.2))
+                Text("minutos de música").font(.title.weight(.bold)).modifier(entra(0.5))
+                Text("\(r.reproducciones) reproducciones en \(r.diasActivos) días.").font(.body).opacity(0.85).modifier(entra(0.8))
+            }
+        case .aura:
+            VStack(spacing: 16) {
+                Text("TU AURA MUSICAL").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Circle().fill(RadialGradient(colors: [.white, c1, c2], center: UnitPoint(x: 0.35, y: 0.3), startRadius: 4, endRadius: 100))
+                    .frame(width: 180, height: 180).shadow(color: c1, radius: 50).modifier(entra(0.2))
+                Text(r.auraNombre ?? "").font(.system(size: 36, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.5))
+                HStack { ForEach(r.topGeneros.prefix(3), id: \.nombre) { g in Text(g.nombre).font(.subheadline.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.16), in: Capsule()) } }.modifier(entra(0.8))
+            }
+        case .artista:
+            if let a = r.topArtistas.first {
+                ZStack(alignment: .bottomLeading) {
+                    ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", pixeles: 1200, posicionVertical: 0.25)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).clipped().ignoresSafeArea()
+                        .scaleEffect(aparecer ? 1.03 : 1.2).animation(.easeOut(duration: 8), value: aparecer)
+                    LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom).ignoresSafeArea()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(r.mes == nil ? "TU ARTISTA DEL AÑO" : "TU ARTISTA").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                        Text(a.nombre).font(.system(size: 54, weight: .black)).minimumScaleFactor(0.5).modifier(entra(0.2))
+                        Text("\(a.minutos) minutos juntos").font(.title3).modifier(entra(0.5))
+                    }.padding(.bottom, 60)
+                }
+                .padding(.horizontal, -26)
+            }
+        case .artistas:
+            lista("TUS ARTISTAS FAVORITOS", r.topArtistas.prefix(5).map { ($0.nombre, "\($0.minutos) minutos", $0.portadaUrl, true) })
+        case .cancion:
+            if let c = r.topCanciones.first {
+                VStack(spacing: 16) {
+                    Text(r.mes == nil ? "TU CANCIÓN DEL AÑO" : "TU CANCIÓN").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                    DiscoGirando(ruta: c.portadaUrl).frame(width: 260, height: 260).modifier(entra(0.2))
+                    Text(c.nombre).font(.system(size: 32, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.5))
+                    Text(c.artista).font(.title3).opacity(0.85).modifier(entra(0.8))
+                }
+            }
+        case .canciones:
+            lista("TUS CANCIONES MÁS ESCUCHADAS", r.topCanciones.prefix(5).map { ($0.nombre, $0.artista, $0.portadaUrl, false) })
+        case .momento:
+            VStack(spacing: 14) {
+                Text("TU MOMENTO").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text(r.momento).font(.system(size: 50, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.2))
+                Text("Sobre todo los \(r.diaFavorito)" + (r.mesMasActivo.map { " · tu mes fue \($0)" } ?? "")).font(.title3).multilineTextAlignment(.center).modifier(entra(0.5))
+                if r.racha > 1 { Text("Tu mejor racha: \(r.racha) días seguidos con música.").font(.body).opacity(0.85).modifier(entra(0.8)) }
+            }
+        case .descubrimiento:
+            if let d = r.descubrimiento {
+                VStack(spacing: 16) {
+                    Text("TU GRAN DESCUBRIMIENTO").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                    ImagenRemota(ruta: d.portadaUrl, icono: "music.mic", redonda: true, pixeles: 600).frame(width: 230, height: 230).clipShape(Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 10)).modifier(entra(0.2))
+                    Text(d.nombre).font(.system(size: 38, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.5))
+                    Text("Nuevo para ti · \(d.minutos) minutos").font(.title3).opacity(0.85).modifier(entra(0.8))
+                }
+            }
+        case .historia:
+            VStack(spacing: 18) {
+                Text("TU HISTORIA").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                if let relato { Text(relato).font(.system(size: 26, weight: .bold)).multilineTextAlignment(.center).modifier(entra(0.2)) }
+                else { ProgressView().tint(.white) }
+            }
+        case .final:
+            VStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(r.titulo.uppercased()).font(.caption.weight(.heavy)).tracking(1.5).opacity(0.85)
+                    HStack(spacing: 14) {
+                        if let a = r.topArtistas.first { ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", pixeles: 300).frame(width: 74, height: 74).clipShape(RoundedRectangle(cornerRadius: 14)) }
+                        VStack(alignment: .leading) { Text("MINUTOS").font(.caption2.weight(.heavy)).opacity(0.7); Text(Formato.numero(r.minutos)).font(.title.weight(.black)) }
+                        if let aura = r.auraNombre { VStack(alignment: .leading) { Text("AURA").font(.caption2.weight(.heavy)).opacity(0.7); Text(aura.components(separatedBy: " con ").first ?? aura).font(.headline.weight(.black)).lineLimit(2) } }
+                    }
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 3) { Text("ARTISTAS").font(.caption2.weight(.heavy)).opacity(0.7); ForEach(Array(r.topArtistas.prefix(5).enumerated()), id: \.offset) { k, a in Text("\(k + 1). \(a.nombre)").font(.footnote.weight(.bold)).lineLimit(1) } }
+                        VStack(alignment: .leading, spacing: 3) { Text("CANCIONES").font(.caption2.weight(.heavy)).opacity(0.7); ForEach(Array(r.topCanciones.prefix(5).enumerated()), id: \.offset) { k, c in Text("\(k + 1). \(c.nombre)").font(.footnote.weight(.bold)).lineLimit(1) } }
+                    }
+                    Text("SpaceMusic").font(.headline.weight(.black)).opacity(0.8)
+                }
+                .padding(22)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+                .modifier(entra(0.1))
+                HStack(spacing: 10) {
+                    Button { Reproductor.compartido.reproducir(r.topCanciones, contexto: "resumen"); cerrar() } label: {
+                        Label("Escuchar tus favoritas", systemImage: "play.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 18).frame(height: 46).background(.white, in: Capsule())
+                    }
+                    Button { ir(0) } label: { Image(systemName: "arrow.counterclockwise").font(.headline).frame(width: 46, height: 46).background(.white.opacity(0.18), in: Circle()) }
+                }
+                .modifier(entra(0.4))
+            }
+        }
+    }
+
+    private func lista(_ titulo: String, _ filas: [(String, String, String?, Bool)]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(titulo).font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+            ForEach(Array(filas.enumerated()), id: \.offset) { k, f in
+                HStack(spacing: 14) {
+                    Text("\(k + 1)").font(.system(size: 30, weight: .black)).frame(width: 34)
+                    ImagenRemota(ruta: f.2, icono: f.3 ? "music.mic" : "music.note", redonda: f.3, pixeles: 200)
+                        .frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: f.3 ? 30 : 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.0).font(.title3.weight(.heavy)).lineLimit(1)
+                        Text(f.1).font(.subheadline).opacity(0.75).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .modifier(entra(0.3 + Double(k) * 0.3))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct WebHistoria: UIViewRepresentable {
-    let ruta: String
-    func makeUIView(context: Context) -> WKWebView {
-        let conf = WKWebViewConfiguration()
-        conf.allowsInlineMediaPlayback = true
-        conf.mediaTypesRequiringUserActionForPlayback = []
-        let token = Sesion.compartida.token ?? ""
-        let datos = (try? JSONSerialization.data(withJSONObject: [token])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
-        let js = "try{var t=\(datos)[0];if(t){localStorage.setItem('sm_token',t);}sessionStorage.setItem('sm_splash','1');sessionStorage.setItem('sm_historia_app','1');}catch(e){}"
-        conf.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        let w = WKWebView(frame: .zero, configuration: conf)
-        w.isOpaque = false
-        w.backgroundColor = .black
-        w.scrollView.backgroundColor = .black
-        if let u = URL(string: Sesion.compartida.servidor.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + ruta) { w.load(URLRequest(url: u)) }
-        return w
+/// Aparece subiendo y enfocándose (con retraso) cada vez que entra una diapositiva.
+private struct Entrada: ViewModifier {
+    let visible: Bool
+    let retraso: Double
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 30)
+            .blur(radius: visible ? 0 : 6)
+            .animation(.spring(duration: 0.8).delay(retraso), value: visible)
     }
-    func updateUIView(_ v: WKWebView, context: Context) {}
+}
+
+private struct DiscoGirando: View {
+    let ruta: String?
+    @State private var angulo = 0.0
+    var body: some View {
+        ImagenRemota(ruta: ruta, icono: "music.note", pixeles: 600)
+            .clipShape(Circle())
+            .shadow(color: .black.opacity(0.6), radius: 30, y: 16)
+            .rotationEffect(.degrees(angulo))
+            .onAppear { withAnimation(.linear(duration: 14).repeatForever(autoreverses: false)) { angulo = 360 } }
+    }
 }

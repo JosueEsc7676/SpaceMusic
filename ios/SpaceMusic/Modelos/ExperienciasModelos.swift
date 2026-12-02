@@ -262,10 +262,12 @@ struct ResumenEscucha: Decodable {
     var auraColores: [String] = []
     var auraNombre: String?
     var historiaAnualLista = false
+    var mes: Int?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
         titulo = c.texto("titulo") ?? "Tu resumen"
+        mes = c.entero("mes")
         if let a = try? c.nestedContainer(keyedBy: ClaveJSON.self, forKey: ClaveJSON("aura")) {
             auraColores = a.lista("colores")
             auraNombre = a.texto("nombre")

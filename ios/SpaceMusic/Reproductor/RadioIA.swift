@@ -41,6 +41,7 @@ final class RadioIA {
     var perfil: PerfilDJ?
     var vocesDJ: [VozRadio] = []
     var vozDJ = "supertonic-f3"
+    var avisoGemini: String?
     @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
     /// Bloques de la sesión que suena (para «Tu sesión» en la pantalla del DJ)
     var sesionBloques: [BloqueDJ] = []
@@ -67,8 +68,13 @@ final class RadioIA {
 
     func cargarDJ() async {
         perfil = try? await API.get("/api/dj/perfil")
-        struct V: Decodable { let voces: [String: String]; let actual: String }
+        struct G: Decodable { let configurada: Bool?; let disponible: Bool?; let motivo: String?; let hasta: Double? }
+        struct V: Decodable { let voces: [String: String]; let actual: String; let gemini: G? }
         if let v: V = try? await API.get("/api/dj/voces") {
+            if let g = v.gemini, g.configurada == true, g.disponible == false, let h = g.hasta {
+                let hora = Date(timeIntervalSince1970: h / 1000).formatted(date: .omitted, time: .shortened)
+                avisoGemini = "Las voces de Gemini no tienen cupo ahora (\(g.motivo ?? "límite")). Vuelven a las \(hora); mientras tanto Sci-Fi usa su voz local."
+            } else { avisoGemini = nil }
             let claves = v.voces.keys.sorted { a, b in
                 if a == b { return false }
                 if a == v.actual { return true }
@@ -138,6 +144,7 @@ final class RadioIA {
         do {
             let s = try await pedirSesion()
             guard !Task.isCancelled, inicioDJ == inicio else { return }
+            if let a = s.aviso { Avisos.compartido.mostrar(a) }
             let lista = s.bloques.flatMap(\.canciones)
             guard let primera = s.bloques.first(where: { !$0.canciones.isEmpty }) else {
                 Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return
@@ -238,7 +245,11 @@ final class RadioIA {
         cancelarPreparacionDJ()
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         Reproductor.compartido.pausar(); voz?.stop()
-        guard let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(vozDJ), espera: 35) else { Avisos.compartido.mostrar("No se pudo preparar la muestra de esta voz"); return }
+        guard let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(vozDJ), espera: 35) else {
+            await cargarDJ()
+            Avisos.compartido.mostrar(vozDJ.hasPrefix("gemini-") ? (avisoGemini ?? "La voz de Gemini no respondió. Inténtalo en un minuto.") : "No se pudo preparar la muestra de esta voz")
+            return
+        }
         await leer(d, texto: "Muestra de voz de Sci-Fi", cancionId: nil, contexto: nil, turno: turno)
     }
 
@@ -377,7 +388,7 @@ struct BloqueDJ: Decodable {
     var vozTelefono: Bool?
     var telefono: Bool { vozTelefono == true || voz == nil }
 }
-struct SesionDJ: Decodable { let dj: String?; let voz: String?; let bloques: [BloqueDJ] }
+struct SesionDJ: Decodable { let dj: String?; let voz: String?; let bloques: [BloqueDJ]; var aviso: String? }
 struct PerfilDJ: Decodable {
     let nombre: String?
     let aEstaHora: [String]?
