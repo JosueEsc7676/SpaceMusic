@@ -8,6 +8,8 @@ struct RadioIAVista: View {
     @State private var voz = "es-MX-JorgeNeural"
     @State private var creando = false
     @State private var girar = false
+    @State private var verPedido = false
+    @State private var verAjustes = false
 
     private let sugerencias = ["Bad Bunny", "Drake", "Reguetón", "Para entrenar", "Románticas", "Salsa", "Corridos", "Para estudiar", "Fiesta", "De los 80"]
     private let columnas = [GridItem(.adaptive(minimum: 150), spacing: 14)]
