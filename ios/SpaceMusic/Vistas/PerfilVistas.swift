@@ -83,7 +83,7 @@ struct MiPerfilVista: View {
                 }
                 .foregroundStyle(Tema.texto)
                 Button(role: .destructive) { confirmarSalir = true } label: { Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right") }
-            } footer: {
+            } header: { Text("Ayuda") } footer: {
                 Text("SpaceMusic para iPhone \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · \(sesion.servidor.replacingOccurrences(of: "https://", with: ""))")
             }
         }
