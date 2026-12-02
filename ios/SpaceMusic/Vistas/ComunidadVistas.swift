@@ -599,7 +599,7 @@ struct HistoriaVista: View {
         }
     }
 
-    private func entra(_ retraso: Double) -> some ViewModifier { Entrada(visible: aparecer, retraso: retraso) }
+    private func entra(_ retraso: Double) -> some ViewModifier { EntradaHistoria(visible: aparecer, retraso: retraso) }
 
     @ViewBuilder private func contenido(_ d: Diapo) -> some View {
         switch d {
@@ -726,7 +726,7 @@ struct HistoriaVista: View {
 }
 
 /// Aparece subiendo y enfocándose (con retraso) cada vez que entra una diapositiva.
-private struct Entrada: ViewModifier {
+private struct EntradaHistoria: ViewModifier {
     let visible: Bool
     let retraso: Double
     func body(content: Content) -> some View {
