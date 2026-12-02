@@ -76,7 +76,7 @@ struct MiPerfilVista: View {
                     }
                 }
             }
-            Section("Ayuda") {
+            Section {
                 NavigationLink(value: Destino.novedades) { Label("Novedades", systemImage: "sparkles") }
                 Button { Navegacion.compartida.verActualizacion = true } label: {
                     LabeledContent { Text(Actualizaciones.compartida.versionActual) } label: { Label("Versión de la app", systemImage: "info.circle") }
