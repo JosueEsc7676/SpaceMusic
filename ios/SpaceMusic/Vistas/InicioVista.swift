@@ -184,7 +184,7 @@ struct InicioVista: View {
             NavigationLink { RadioIAVista() } label: {
                 HStack(spacing: 10) {
                     Text("dj").font(.system(size: 30, weight: .black, design: .rounded)).tracking(-3).frame(width: 52, height: 52)
-                    Text("DJ Sci-Fi").font(.caption.weight(.bold)).lineLimit(2)
+                    Text("DJ Nova").font(.caption.weight(.bold)).lineLimit(2)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -391,7 +391,7 @@ struct BannerResumen: View {
     }
 }
 
-/// DJ Sci-Fi en el inicio (como el DJ de Spotify en «Hecho para ti»): un toque y empieza a sonar.
+/// DJ Nova en el inicio (como el DJ de Spotify en «Hecho para ti»): un toque y empieza a sonar.
 struct TarjetaDJInicio: View {
     @State private var radio = RadioIA.compartida
     var body: some View {
@@ -404,13 +404,13 @@ struct TarjetaDJInicio: View {
             .clipShape(RoundedRectangle(cornerRadius: 18))
             VStack(alignment: .leading, spacing: 4) {
                 Text("HECHO PARA TI").font(.caption2.weight(.heavy)).tracking(1).opacity(0.75)
-                Text("DJ Sci-Fi").font(.title2.weight(.black))
+                Text("DJ Nova").font(.title2.weight(.black))
                 Text("Tu música y algo nuevo, presentado por una DJ con IA.").font(.footnote).opacity(0.85).lineLimit(2)
                 HStack(spacing: 10) {
                     Button { Task { await radio.escucharDJ() } } label: {
                         Image(systemName: radio.djPreparando ? "hourglass" : "play.fill").font(.headline).foregroundStyle(.black)
                             .frame(width: 44, height: 44).background(.white, in: Circle())
-                    }.accessibilityLabel("Escuchar a Sci-Fi")
+                    }.accessibilityLabel("Escuchar a Nova")
                     NavigationLink(value: Destino.radioIA) {
                         Label("Pídele algo", systemImage: "mic.fill").font(.footnote.weight(.bold))
                             .padding(.horizontal, 12).frame(height: 34).background(.white.opacity(0.18), in: Capsule())

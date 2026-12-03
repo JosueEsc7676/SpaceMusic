@@ -19,6 +19,7 @@ struct RadioIAVista: View {
             VStack(alignment: .leading, spacing: 22) {
                 djHero
                 respuestasDJ
+                vocesVisibles
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -37,14 +38,14 @@ struct RadioIAVista: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 120)
         }
-        .navigationTitle("Sci-Fi")
+        .navigationTitle("Nova")
         .navigationBarTitleDisplayMode(.inline)
         .task { await radio.cargar(); await radio.cargarDJ() }
-        .overlay(alignment: .top) { if radio.alAire { AlAire(nombre: radio.sonando?.nombre ?? "Sci-Fi", texto: radio.djTexto) } }
+        .overlay(alignment: .top) { if radio.alAire { AlAire(nombre: radio.sonando?.nombre ?? "Nova", texto: radio.djTexto) } }
         .animation(.spring(duration: 0.45), value: radio.alAire)
     }
 
-    /// Sci-Fi como el DJ de Spotify: fondo vivo, «DJ», un botón grande para escuchar, «Cambiar de onda» y «Pídele algo».
+    /// Nova como el DJ de Spotify: fondo vivo, «DJ», un botón grande para escuchar, «Cambiar de onda» y «Pídele algo».
     private var djHero: some View {
         VStack(spacing: 18) {
             HStack {
@@ -57,7 +58,7 @@ struct RadioIAVista: View {
             }
             Spacer(minLength: 20)
             OndasDJ(activa: radio.djActivo || radio.djPreparando).frame(height: 70)
-            Text("Sci-Fi").font(.system(size: 76, weight: .black)).tracking(-3).minimumScaleFactor(0.6)
+            Text("Nova").font(.system(size: 52, weight: .heavy)).tracking(-1).minimumScaleFactor(0.6)
             Text("Tu DJ personal con IA. Pone tus favoritas y lo que todavía no conoces, y te cuenta por qué.")
                 .font(.body).multilineTextAlignment(.center).opacity(0.88)
             Spacer(minLength: 10)
@@ -70,7 +71,7 @@ struct RadioIAVista: View {
                     Image(systemName: radio.djPreparando ? "xmark" : (radio.djActivo && Reproductor.compartido.contexto == "dj" && Reproductor.compartido.quiereReproducir ? "pause.fill" : "play.fill"))
                         .font(.system(size: 28, weight: .bold)).foregroundStyle(.black)
                         .frame(width: 72, height: 72).background(.white, in: Circle()).shadow(color: .black.opacity(0.4), radius: 16, y: 8)
-                }.accessibilityIdentifier("dj.escuchar").accessibilityLabel(radio.djPreparando ? "Cancelar" : "Escuchar a Sci-Fi")
+                }.accessibilityIdentifier("dj.escuchar").accessibilityLabel(radio.djPreparando ? "Cancelar" : "Escuchar a Nova")
                 if radio.djActivo && Reproductor.compartido.contexto == "dj" {
                     Button { Task { await radio.cambiarOnda() } } label: { Label("Cambiar de onda", systemImage: "shuffle") }
                         .buttonStyle(BotonVidrio())
@@ -80,11 +81,41 @@ struct RadioIAVista: View {
             if radio.djPreparando { Text(radio.estadoPreparacionDJ).font(.footnote).opacity(0.85) }
         }
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 560).padding(.vertical, 18).padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: 420).padding(.vertical, 18).padding(.horizontal, 20)
         .background { FondoDJ(rapido: radio.djActivo || radio.djPreparando) }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .sheet(isPresented: $verPedido) { PedidoDJHoja() }
         .sheet(isPresented: $verAjustes) { AjustesDJHoja() }
+    }
+
+    /// Voces de Nova a la vista: elegir con un toque y escuchar una muestra.
+    private var vocesVisibles: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Voz").font(.title2.weight(.bold))
+            if let a = radio.avisoGemini { Label(a, systemImage: "clock").font(.footnote).foregroundStyle(.yellow) }
+            VStack(spacing: 0) {
+                ForEach(Array(radio.vocesDJ.enumerated()), id: \.offset) { k, v in
+                    HStack(spacing: 12) {
+                        Button { Task { await radio.cambiarVozDJ(v.id) } } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: radio.vozDJ == v.id ? "largecircle.fill.circle" : "circle").foregroundStyle(radio.vozDJ == v.id ? Color.accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(v.nombre.components(separatedBy: " · ").first ?? v.nombre).font(.subheadline.weight(.semibold))
+                                    Text(v.nombre.replacingOccurrences(of: " · español · Supertonic", with: " · voz local").components(separatedBy: " · ").dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Button { Task { if v.id == "telefono" { await radio.probarVozTelefono() } else { await radio.cambiarVozDJ(v.id); await radio.probarVozDJ() } } } label: {
+                            Image(systemName: "play.fill").font(.footnote).frame(width: 36, height: 36).background(Circle().fill(Color.white.opacity(0.08)))
+                        }.buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .overlay(alignment: .top) { if k > 0 { Divider().padding(.leading, 46) } }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)))
+        }
     }
 
     private var respuestasDJ: some View {
@@ -93,7 +124,7 @@ struct RadioIAVista: View {
                 HStack(spacing: 12) {
                     ImagenRemota(ruta: c.portadaUrl, icono: "music.note").frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(radio.alAire ? "Sci-Fi está hablando" : "Sonando con Sci-Fi").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario)
+                        Text(radio.alAire ? "Nova está hablando" : "Sonando con Nova").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario)
                         Text(c.nombre).font(.headline).lineLimit(1)
                         Text(c.artista).font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(1)
                     }
@@ -133,7 +164,7 @@ struct RadioIAVista: View {
 
     private func loQueSabe(_ p: PerfilDJ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Lo que Sci-Fi sabe de ti").font(.title2.weight(.heavy))
+            Text("Lo que Nova sabe de ti").font(.title2.weight(.heavy))
             grupo("A esta hora escuchas", p.aEstaHora)
             grupo("Tus artistas del año", p.artistas)
             grupo("Tus géneros", p.generos)
@@ -316,7 +347,7 @@ struct AlAire: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Ondas().frame(width: 26, height: 16)
-                Text(nombre.isEmpty ? "Sci-Fi" : nombre).font(.subheadline.weight(.bold)).lineLimit(1)
+                Text(nombre.isEmpty ? "Nova" : nombre).font(.subheadline.weight(.bold)).lineLimit(1)
                 Text("En el aire").font(.caption).opacity(0.85)
             }
             if !texto.isEmpty { Text(texto).font(.footnote.weight(.medium)).fixedSize(horizontal: false, vertical: true) }
@@ -332,7 +363,7 @@ struct AlAire: View {
     }
 }
 
-/// Tarjeta de Sci-Fi en el inicio (navega con la misma ruta que el resto de la app).
+/// Tarjeta de Nova en el inicio (navega con la misma ruta que el resto de la app).
 struct BannerRadioIA: View {
     @State private var girar = false
     var body: some View {
@@ -340,7 +371,7 @@ struct BannerRadioIA: View {
             HStack(spacing: 14) {
                 Text("dj").font(.system(size: 44, weight: .black, design: .rounded)).tracking(-5).frame(width: 60, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("DJ Sci-Fi").font(.headline.weight(.heavy))
+                    Text("DJ Nova").font(.headline.weight(.heavy))
                     Text("Tus favoritos y algo que aún no conoces. Entra a escuchar.").font(.caption).opacity(0.85).lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -358,7 +389,7 @@ struct BannerRadioIA: View {
     }
 }
 
-/// Orbe de Sci-Fi: núcleo luminoso que late y anillos que giran (más rápido mientras «piensa»).
+/// Orbe de Nova: núcleo luminoso que late y anillos que giran (más rápido mientras «piensa»).
 struct OrbeSciFi: View {
     var pensando: Bool
     @State private var giro = false
@@ -448,14 +479,14 @@ struct FondoDJ: View {
     var rapido = false
     var body: some View {
         TimelineView(.animation) { t in
-            let x = t.date.timeIntervalSinceReferenceDate / (rapido ? 3 : 7)
+            let x = t.date.timeIntervalSinceReferenceDate / (rapido ? 6 : 14)
             ZStack {
-                Color(red: 0.02, green: 0.03, blue: 0.09)
-                Circle().fill(Color(red: 0.13, green: 0.83, blue: 0.93)).frame(width: 320).blur(radius: 70)
+                Color(red: 0.11, green: 0.11, blue: 0.12)
+                Circle().fill(Color(red: 0.13, green: 0.83, blue: 0.93).opacity(0.22)).frame(width: 320).blur(radius: 80)
                     .offset(x: -110 + sin(x) * 50, y: -200 + cos(x * 0.8) * 40)
-                Circle().fill(Color(red: 0.55, green: 0.36, blue: 0.96)).frame(width: 340).blur(radius: 70)
+                Circle().fill(Color(red: 0.55, green: 0.36, blue: 0.96).opacity(0.22)).frame(width: 340).blur(radius: 80)
                     .offset(x: 120 + cos(x * 0.9) * 50, y: 20 + sin(x * 1.1) * 50)
-                Circle().fill(Color(red: 0.93, green: 0.28, blue: 0.6)).frame(width: 300).blur(radius: 70)
+                Circle().fill(Color(red: 0.93, green: 0.28, blue: 0.6).opacity(0.14)).frame(width: 300).blur(radius: 80)
                     .offset(x: -60 + sin(x * 1.2) * 40, y: 240 + cos(x) * 40)
             }
         }
@@ -486,7 +517,7 @@ struct BotonVidrio: ButtonStyle {
     }
 }
 
-/// «Pídele algo a Sci-Fi»: texto (o dictado del teclado) e ideas de un toque.
+/// «Pídele algo a Nova»: texto (o dictado del teclado) e ideas de un toque.
 struct PedidoDJHoja: View {
     @Environment(\.dismiss) private var cerrar
     @State private var texto = ""
@@ -507,7 +538,7 @@ struct PedidoDJHoja: View {
                 Spacer()
             }
             .padding()
-            .navigationTitle("Pídele algo a Sci-Fi")
+            .navigationTitle("Pídele algo a Nova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { cerrar() } } }
             .onAppear { foco = true }
@@ -570,7 +601,7 @@ struct AjustesDJHoja: View {
                     }
                 }
             }
-            .navigationTitle("Ajustes de Sci-Fi")
+            .navigationTitle("Ajustes de Nova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } }
             .task { await radio.cargarDJ() }

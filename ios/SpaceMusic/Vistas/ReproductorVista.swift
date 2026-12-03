@@ -46,7 +46,7 @@ struct ReproductorVista: View {
             .frame(width: espacio.size.width, height: espacio.size.height, alignment: .top)
             .overlay { if radio.alAire { presentacionDJ } }
             .overlay(alignment: .top) { agarradera }
-            // Sonando con el DJ: la pastilla «DJ · Sci-Fi» queda arriba (tocar = cambiar de onda; mantener = pedirle algo)
+            // Sonando con el DJ: la pastilla «DJ · Nova» queda arriba (tocar = cambiar de onda; mantener = pedirle algo)
             .overlay(alignment: .top) { if r.contexto == "dj" && !radio.alAire { pastillaDJ.padding(.top, 26) } }
             .background(alignment: .top) {
                 fondo(ancho: espacio.size.width, alto: altoPantalla, ocupadoAbajo: ocupadoAbajo, horizontal: espacio.size.width > espacio.size.height)
@@ -74,7 +74,7 @@ struct ReproductorVista: View {
             Text("DJ").font(.system(size: 13, weight: .black))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.13, green: 0.83, blue: 0.93), Color(red: 0.55, green: 0.36, blue: 0.96), Color(red: 0.93, green: 0.28, blue: 0.6)], startPoint: .leading, endPoint: .trailing)))
-            Text(radio.djPreparando ? "Sci-Fi está cambiando de onda…" : "Sci-Fi · toca para cambiar de onda").font(.footnote.weight(.semibold))
+            Text(radio.djPreparando ? "Nova está cambiando de onda…" : "Nova · toca para cambiar de onda").font(.footnote.weight(.semibold))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -83,17 +83,17 @@ struct ReproductorVista: View {
         .onTapGesture { Task { await radio.cambiarOnda() } }
         .onLongPressGesture(minimumDuration: 0.5) { pedidoDJ = true }
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("DJ Sci-Fi: cambiar de onda")
+        .accessibilityLabel("DJ Nova: cambiar de onda")
     }
 
-    /// Mientras Sci-Fi habla: su fondo vivo, ondas y lo que dice (subtítulos), como el DJ de Spotify.
+    /// Mientras Nova habla: su fondo vivo, ondas y lo que dice (subtítulos), como el DJ de Spotify.
     private var presentacionDJ: some View {
         VStack(spacing: 22) {
             Spacer()
             Text("DJ").font(.system(size: 22, weight: .black)).padding(.horizontal, 14).padding(.vertical, 6)
                 .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
             OndasDJ(activa: true).frame(height: 70)
-            Text("Sci-Fi").font(.system(size: 54, weight: .black)).tracking(-2)
+            Text("Nova").font(.system(size: 54, weight: .black)).tracking(-2)
             ScrollView { Text(radio.djTexto).font(.title3.weight(.semibold)).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
                 .frame(maxHeight: 220)
             Button { radio.omitirLocucion() } label: {

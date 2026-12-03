@@ -177,6 +177,22 @@ struct ArtistaInfo: Decodable {
     var bioFuente: String?
     var bioUrl: String?
     var fans: Int?
+    /// Apple Music y Wikidata
+    var colorFondo: String?
+    var genero: String?
+    var origen: String?
+    var nacimiento: String?
+    var formacion: String?
+    struct Imprescindible: Decodable { var titulo: String; var descripcion: String? }
+    var imprescindibles: [Imprescindible]?
+}
+
+/// Nota editorial, género, año y color del álbum (Apple Music).
+struct AlbumInfoApple: Decodable {
+    var descripcion: String?
+    var genero: String?
+    var anio: Int?
+    var colorFondo: String?
 }
 
 struct Genero: Decodable, Identifiable, Hashable {

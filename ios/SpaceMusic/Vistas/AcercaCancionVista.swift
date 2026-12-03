@@ -1,7 +1,7 @@
 import SwiftUI
 import AVFoundation
 
-/// «Acerca de la canción» (estilo Sci-Fi): fondo cósmico con la portada desenfocada (contenido dentro de la pantalla),
+/// «Acerca de la canción» (estilo Nova): fondo cósmico con la portada desenfocada (contenido dentro de la pantalla),
 /// portada con halo de neón, y el texto de la IA en dos tarjetas de vidrio («De qué trata» y «Contexto»), con un botón
 /// para escucharlo con la voz natural.
 struct AcercaCancionVista: View {

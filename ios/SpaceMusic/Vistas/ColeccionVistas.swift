@@ -44,43 +44,76 @@ struct Cargador<T, Contenido: View>: View {
 struct AlbumVista: View {
     let nombre: String
     @State private var biblioteca = Biblioteca.compartida
+    @State private var info: AlbumInfoApple?
+    @State private var notaCompleta = false
 
     var body: some View {
         Cargador(cargar: { () async throws -> Album in try await API.get("/api/albumes/detalle?nombre=\(API.codificar(nombre))") }) { a, recargar in
+            let fondo = Color(hexCadena: info?.colorFondo ?? "#2c2c2e")
             ScrollView {
-                VStack(spacing: 22) {
-                    Encabezado(titulo: a.nombre, subtitulo: a.artista,
-                               detalle: [a.anio.map(String.init), Formato.canciones(a.canciones.count), Formato.duracionLarga(a.duracionTotal)]
-                                   .compactMap { $0 }.joined(separator: " · "),
-                               canciones: a.canciones, contexto: "album", conMenu: false) {
-                        Portada(ruta: a.portadaUrl, radio: 12, icono: "square.stack")
-                    } extra: {
-                        Button { biblioteca.alternarAlbum(a.nombre) } label: {
-                            Image(systemName: biblioteca.albumGuardado(a.nombre) ? "checkmark.circle.fill" : "plus.circle")
-                                .font(.title2)
-                                .foregroundStyle(biblioteca.albumGuardado(a.nombre) ? Tema.celeste : Tema.texto)
-                        }
-                        BotonDescargarLista(canciones: a.canciones)
-                        Menu {
-                            OpcionesLista(canciones: a.canciones)
-                            Button { Navegacion.compartida.ir(.artista(a.artista)) } label: {
-                                Label("Ir al artista", systemImage: "music.mic")
-                            }
-                            Button { Task { await crearPlaylist(con: a) } } label: {
-                                Label("Crear playlist con este álbum", systemImage: "plus.rectangle.on.rectangle")
-                            }
-                            if let url = API.url("/#/album/\(API.segmento(a.nombre))") {
-                                ShareLink(item: url, subject: Text(a.nombre), message: Text("\(a.nombre) · \(a.artista)")) {
-                                    Label("Compartir enlace", systemImage: "square.and.arrow.up")
-                                }
-                            }
-                        } label: { Image(systemName: "ellipsis").font(.title2).frame(width: 40, height: 40) }
+                VStack(spacing: 0) {
+                    // Como Apple Music: la portada de borde a borde, título y artista centrados, y los tres botones
+                    ZStack(alignment: .bottom) {
+                        ImagenRemota(ruta: a.portadaUrl, icono: "square.stack", pixeles: 1200)
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: .infinity)
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                     }
+                    VStack(spacing: 4) {
+                        Text(a.nombre).font(.title2.weight(.bold)).multilineTextAlignment(.center)
+                        Button { Navegacion.compartida.ir(.artista(a.artista)) } label: { Text(a.artista).font(.title3) }.buttonStyle(.plain)
+                        Text([info?.genero ?? a.canciones.first?.genero, (info?.anio ?? a.anio).map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+                        HStack(spacing: 16) {
+                            Button { Reproductor.compartido.reproducir(a.canciones, contexto: "album", mezclar: true) } label: {
+                                Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
+                            }.accessibilityLabel("Aleatorio")
+                            Button { Reproductor.compartido.reproducir(a.canciones, contexto: "album") } label: {
+                                Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
+                                    .padding(.horizontal, 36).frame(height: 56).background(.white, in: Capsule())
+                            }
+                            Button { biblioteca.alternarAlbum(a.nombre) } label: {
+                                Image(systemName: biblioteca.albumGuardado(a.nombre) ? "checkmark" : "plus").font(.title3.weight(.semibold))
+                                    .frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
+                            }.accessibilityLabel(biblioteca.albumGuardado(a.nombre) ? "Quitar de tu biblioteca" : "Agregar a tu biblioteca")
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 12)
+                        if let d = info?.descripcion, !d.isEmpty {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(d).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(notaCompleta ? nil : 2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button(notaCompleta ? "MENOS" : "MÁS") { withAnimation { notaCompleta.toggle() } }.font(.footnote.weight(.bold)).foregroundStyle(.white)
+                            }
+                            .padding(.top, 14)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.top, -70)
+                    Divider().padding(.leading, 20).padding(.top, 14)
                     ListaCanciones(canciones: a.canciones, contexto: "album", numerada: true, mostrarPortada: false)
+                        .padding(.top, 4)
                 }
                 .padding(.bottom, 20)
             }
+            .background(LinearGradient(colors: [fondo.opacity(0.55), Color(red: 0.11, green: 0.11, blue: 0.12)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .ignoresSafeArea(edges: .top)
             .refreshable { await recargar() }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    BotonDescargarLista(canciones: a.canciones)
+                    Menu {
+                        OpcionesLista(canciones: a.canciones)
+                        Button { Navegacion.compartida.ir(.artista(a.artista)) } label: { Label("Ir al artista", systemImage: "music.mic") }
+                        Button { Task { await crearPlaylist(con: a) } } label: { Label("Crear playlist con este álbum", systemImage: "plus.rectangle.on.rectangle") }
+                        if let url = API.url("/#/album/\(API.segmento(a.nombre))") {
+                            ShareLink(item: url, subject: Text(a.nombre), message: Text("\(a.nombre) · \(a.artista)")) { Label("Compartir enlace", systemImage: "square.and.arrow.up") }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                }
+            }
+            .task(id: a.nombre) { info = try? await API.get("/api/albumes/info?nombre=\(API.codificar(a.nombre))&artista=\(API.codificar(a.artista))", tiempo: 30) }
         }
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -102,61 +135,108 @@ struct AlbumVista: View {
 struct ArtistaVista: View {
     let nombre: String
     @State private var info: ArtistaInfo?
-    @State private var bioCompleta = false
-    private let rosa = Color(red: 0.98, green: 0.18, blue: 0.28)
+    @State private var verInfo = false
+    @State private var todasTop = false
+    @State private var fijado = false
 
     var body: some View {
         Cargador(cargar: { () async throws -> ArtistaDetalle in try await API.get("/api/artistas/\(API.segmento(nombre))") }) { a, recargar in
+            let fondo = Color(hexCadena: info?.colorFondo ?? "#3a3a3c")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Como Apple Music: foto cuadrada de borde a borde, nombre abajo a la izquierda y el botón rosa de reproducir a la derecha
-                    GeometryReader { g in
-                        let ancho = g.size.width
-                        let estirar = max(0, g.frame(in: .global).minY)
-                        ZStack(alignment: .bottom) {
-                            ImagenRemota(ruta: info?.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 1200, posicionVertical: 0.25)
-                                .frame(width: ancho, height: ancho + estirar)
+                    // Foto grande, nombre centrado y los botones ⓘ · ▶ · ☆
+                    ZStack(alignment: .bottom) {
+                        GeometryReader { g in
+                            let estirar = max(0, g.frame(in: .global).minY)
+                            ImagenRemota(ruta: info?.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 1200, posicionVertical: 0.2)
+                                .frame(width: g.size.width, height: g.size.height + estirar)
                                 .clipped()
-                                .offset(y: -estirar / 2)
-                            LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
-                            HStack(alignment: .bottom) {
-                                Text(a.nombre)
-                                    .font(.system(size: 34, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(2).minimumScaleFactor(0.6)
-                                    .shadow(color: .black.opacity(0.3), radius: 12)
-                                Spacer()
+                                .offset(y: -estirar)
+                        }
+                        LinearGradient(colors: [.clear, fondo.opacity(0.4), Color.black.opacity(0.0)], startPoint: .center, endPoint: .bottom)
+                        LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: fondoPagina(fondo), location: 1)], startPoint: .top, endPoint: .bottom)
+                        VStack(spacing: 18) {
+                            Text(a.nombre).font(.system(size: 40, weight: .heavy)).foregroundStyle(.white).multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                            HStack(spacing: 30) {
+                                Button { verInfo = true } label: { Image(systemName: "info").font(.title2.weight(.semibold)).frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle()) }
+                                    .accessibilityLabel("Información del artista")
                                 Button { Reproductor.compartido.reproducir(a.populares.isEmpty ? a.canciones : a.populares, contexto: "artista") } label: {
-                                    Image(systemName: "play.fill").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                                        .frame(width: 50, height: 50).background(Circle().fill(rosa))
-                                        .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-                                }
-                                .accessibilityLabel("Reproducir")
+                                    Image(systemName: "play.fill").font(.system(size: 32, weight: .bold)).foregroundStyle(.black).frame(width: 84, height: 84).background(.white, in: Circle())
+                                }.accessibilityLabel("Reproducir")
+                                Button { Task { await alternarFijado(a.nombre) } } label: {
+                                    Image(systemName: fijado ? "star.fill" : "star").font(.title2.weight(.semibold)).foregroundStyle(fijado ? Color(red: 0.98, green: 0.18, blue: 0.28) : .white)
+                                        .frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
+                                }.accessibilityLabel(fijado ? "Quitar de tu perfil" : "Fijar en tu perfil")
                             }
-                            .padding(.horizontal, 20).padding(.bottom, 18)
+                            .buttonStyle(.plain).foregroundStyle(.white)
                         }
+                        .padding(.bottom, 20)
                     }
-                    .aspectRatio(1, contentMode: .fit)
+                    .frame(height: UIScreen.main.bounds.width * 1.15)
 
-                    VStack(alignment: .leading, spacing: 26) {
-                        if let u = ultimoLanzamiento(a) { u.padding(.horizontal, 20) }
-                        if !a.populares.isEmpty { cancionesPrincipales(a) }
-                        if !a.albumes.isEmpty {
-                            estante("Álbumes") { ForEach(a.albumes) { al in disco(al) } }
+                    VStack(alignment: .leading, spacing: 28) {
+                        if let u = ultimoLanzamiento(a) { u }
+                        if !a.populares.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                encabezado("Top canciones")
+                                let lista = todasTop ? a.populares : Array(a.populares.prefix(5))
+                                ForEach(Array(lista.enumerated()), id: \.offset) { i, c in
+                                    HStack(spacing: 14) {
+                                        Button { Reproductor.compartido.reproducir(a.populares, desde: i, contexto: "artista") } label: {
+                                            HStack(spacing: 14) {
+                                                Portada(ruta: c.portadaUrl, tamano: 52, radio: 4)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(c.nombre).font(.body).lineLimit(1)
+                                                    Text([c.album == "Single" ? "Sencillo" : c.album, c.anio.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                                                        .font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                                                }
+                                                Spacer(minLength: 0)
+                                            }.contentShape(Rectangle())
+                                        }.buttonStyle(.plain)
+                                        MenuCancion(cancion: c) { Image(systemName: "ellipsis").foregroundStyle(.white.opacity(0.8)).frame(width: 30, height: 40) }
+                                    }
+                                    .padding(.vertical, 6)
+                                    .overlay(alignment: .bottom) { if i < lista.count - 1 { Divider().padding(.leading, 66) } }
+                                }
+                                if a.populares.count > 5 {
+                                    Button(todasTop ? "Ver menos" : "Ver todas") { withAnimation { todasTop.toggle() } }
+                                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color(red: 0.98, green: 0.18, blue: 0.28)).padding(.top, 4)
+                                }
+                            }
                         }
+                        let imp = imprescindibles(a)
+                        if !imp.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("Álbumes imprescindibles").font(.title2.weight(.bold)).padding(.bottom, 8)
+                                ForEach(Array(imp.enumerated()), id: \.offset) { k, x in
+                                    NavigationLink(value: Destino.album(x.0.nombre)) {
+                                        HStack(spacing: 16) {
+                                            Portada(ruta: x.0.portadaUrl, tamano: 110, radio: 8, icono: "square.stack")
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(x.0.nombre).font(.headline.weight(.medium)).lineLimit(2)
+                                                Text(x.1).font(.subheadline).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").foregroundStyle(.white.opacity(0.6))
+                                        }
+                                        .padding(.vertical, 10)
+                                        .overlay(alignment: .top) { if k > 0 { Divider().padding(.leading, 126) } }
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        if !a.albumes.isEmpty { estante("Álbumes") { ForEach(a.albumes) { al in NavigationLink(value: Destino.album(al.nombre)) { tarjeta(al.portadaUrl, al.nombre, al.anio.map(String.init) ?? "") }.buttonStyle(.plain) } } }
                         if !a.sencillos.isEmpty {
                             estante("Sencillos y EP") {
                                 ForEach(Array(a.sencillos.enumerated()), id: \.offset) { i, c in
-                                    Button { Reproductor.compartido.reproducir(a.sencillos, desde: i, contexto: "artista") } label: { tarjeta(c.portadaUrl, c.nombre, c.anio.map(String.init) ?? "") }
-                                        .buttonStyle(.plain)
+                                    Button { Reproductor.compartido.reproducir(a.sencillos, desde: i, contexto: "artista") } label: { tarjeta(c.portadaUrl, c.nombre, c.anio.map(String.init) ?? "") }.buttonStyle(.plain)
                                 }
                             }
                         }
                         if !a.apareceEn.isEmpty {
                             estante("Aparece en") {
                                 ForEach(Array(a.apareceEn.prefix(20).enumerated()), id: \.offset) { i, c in
-                                    Button { Reproductor.compartido.reproducir(a.apareceEn, desde: i, contexto: "artista") } label: { tarjeta(c.portadaUrl, c.nombre, c.artista) }
-                                        .buttonStyle(.plain)
+                                    Button { Reproductor.compartido.reproducir(a.apareceEn, desde: i, contexto: "artista") } label: { tarjeta(c.portadaUrl, c.nombre, c.artista) }.buttonStyle(.plain)
                                 }
                             }
                         }
@@ -165,185 +245,169 @@ struct ArtistaVista: View {
                                 ForEach(a.relacionados) { r in
                                     NavigationLink(value: Destino.artista(r.nombre)) {
                                         VStack(spacing: 8) {
-                                            ImagenRemota(ruta: r.portadaUrl, icono: "music.mic", redonda: true, pixeles: 400)
-                                                .frame(width: 120, height: 120).clipShape(Circle())
+                                            ImagenRemota(ruta: r.portadaUrl, icono: "music.mic", redonda: true, pixeles: 400).frame(width: 120, height: 120).clipShape(Circle())
                                             Text(r.nombre).font(.footnote.weight(.medium)).lineLimit(1).frame(width: 120)
                                         }
                                     }.buttonStyle(.plain)
                                 }
                             }
                         }
-                        acercaDe(a)
-                        HStack(spacing: 10) {
-                            botonGris("Aleatorio", "shuffle") { Reproductor.compartido.reproducir(a.canciones, contexto: "artista", mezclar: true) }
-                            NavigationLink(value: Destino.mix(id: "artista:" + a.nombre, titulo: "Mix de " + a.nombre)) {
-                                Label("Mix", systemImage: "sparkles").font(.body.weight(.semibold)).foregroundStyle(rosa)
-                                    .frame(maxWidth: .infinity, minHeight: 44).background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-                            }
-                            botonGris("Radio", "dot.radiowaves.left.and.right") {
-                                Task {
-                                    if let cs: [Cancion] = try? await API.get("/api/shuffle/artista/\(API.segmento(a.nombre))?cantidad=50") {
-                                        Reproductor.compartido.reproducir(cs, contexto: "artista")
-                                    }
-                                }
-                            }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Acerca de \(a.nombre)").font(.title2.weight(.bold))
+                            Text(info?.bio ?? (info == nil ? "Buscando la biografía…" : "\(a.nombre) tiene \(Formato.canciones(a.totalCanciones)) en SpaceMusic."))
+                                .font(.body).foregroundStyle(.white.opacity(0.85)).lineLimit(4)
+                            Button("MÁS") { verInfo = true }.font(.footnote.weight(.bold)).foregroundStyle(.white)
                         }
-                        .padding(.horizontal, 20)
                     }
-                    .padding(.top, 20)
+                    .padding(.horizontal, 20)
                     .padding(.bottom, 30)
                 }
             }
+            .foregroundStyle(.white)
+            .background(fondoPagina(fondo).ignoresSafeArea())
             .ignoresSafeArea(edges: .top)
             .refreshable { await recargar() }
+            .sheet(isPresented: $verInfo) { InfoArtistaHoja(a: a, info: info) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    BotonDescargarLista(canciones: a.canciones)
                     if let url = API.url("/#/artista/\(API.segmento(a.nombre))") {
                         ShareLink(item: url, subject: Text(a.nombre)) { Image(systemName: "square.and.arrow.up") }
                     }
+                    Menu {
+                        Button { Reproductor.compartido.reproducir(a.canciones, contexto: "artista", mezclar: true) } label: { Label("Aleatorio", systemImage: "shuffle") }
+                        NavigationLink(value: Destino.mix(id: "artista:" + a.nombre, titulo: "Mix de " + a.nombre)) { Label("Mix del artista", systemImage: "sparkles") }
+                        Button {
+                            Task { if let cs: [Cancion] = try? await API.get("/api/shuffle/artista/\(API.segmento(a.nombre))?cantidad=50") { Reproductor.compartido.reproducir(cs, contexto: "artista") } }
+                        } label: { Label("Radio del artista", systemImage: "dot.radiowaves.left.and.right") }
+                    } label: { Image(systemName: "ellipsis") }
                 }
             }
+            .task { await cargarFijado(a.nombre) }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 30) }
+        .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) }
     }
 
-    /// «Último lanzamiento»: portada, fecha, nombre y número de canciones.
+    private func fondoPagina(_ c: Color) -> Color { Color(uiColor: UIColor(c).mezclado(con: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), 0.62)) }
+
+    private func imprescindibles(_ a: ArtistaDetalle) -> [(Album, String)] {
+        func base(_ s: String) -> String { s.lowercased().folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "deluxe", with: "").filter { $0.isLetter || $0.isNumber } }
+        return (info?.imprescindibles ?? []).compactMap { x in
+            a.albumes.first { base($0.nombre) == base(x.titulo) || base($0.nombre).hasPrefix(base(x.titulo)) }.map { ($0, x.descripcion ?? "") }
+        }
+    }
+
     private func ultimoLanzamiento(_ a: ArtistaDetalle) -> AnyView? {
         let album = a.albumes.filter { $0.anio != nil }.max { ($0.anio ?? 0) < ($1.anio ?? 0) }
         let sencillo = a.sencillos.enumerated().filter { $0.element.anio != nil }.max { ($0.element.anio ?? 0) < ($1.element.anio ?? 0) }
+        func tarjetaUltimo(_ portada: String?, _ anio: Int?, _ titulo: String, _ detalle: String) -> some View {
+            HStack(spacing: 16) {
+                Portada(ruta: portada, tamano: 112, radio: 14, icono: "square.stack")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(anio.map(String.init) ?? "").font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                    Text(titulo).font(.headline).lineLimit(2)
+                    Text(detalle).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
         if let al = album, (al.anio ?? 0) >= (sencillo?.element.anio ?? 0) {
-            return AnyView(NavigationLink(value: Destino.album(al.nombre)) { filaUltimo(al.portadaUrl, al.anio, al.nombre, al.totalCanciones > 0 ? Formato.canciones(al.totalCanciones) : "Álbum") }.buttonStyle(.plain))
+            return AnyView(NavigationLink(value: Destino.album(al.nombre)) { tarjetaUltimo(al.portadaUrl, al.anio, al.nombre, al.totalCanciones > 0 ? Formato.canciones(al.totalCanciones) : "Álbum") }.buttonStyle(.plain))
         }
         if let s = sencillo {
-            return AnyView(Button { Reproductor.compartido.reproducir(a.sencillos, desde: s.offset, contexto: "artista") } label: { filaUltimo(s.element.portadaUrl, s.element.anio, s.element.nombre, "Sencillo") }.buttonStyle(.plain))
+            return AnyView(Button { Reproductor.compartido.reproducir(a.sencillos, desde: s.offset, contexto: "artista") } label: { tarjetaUltimo(s.element.portadaUrl, s.element.anio, s.element.nombre, "Sencillo") }.buttonStyle(.plain))
         }
         return nil
-    }
-
-    private func filaUltimo(_ portada: String?, _ anio: Int?, _ titulo: String, _ detalle: String) -> some View {
-        HStack(spacing: 14) {
-            Portada(ruta: portada, tamano: 112, radio: 8, icono: "square.stack").shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(anio.map(String.init) ?? "").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text(titulo).font(.headline).lineLimit(2)
-                Text(detalle).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-    }
-
-    /// «Canciones principales»: filas de 4 en columnas que se deslizan de lado (como Apple Music).
-    private func cancionesPrincipales(_ a: ArtistaDetalle) -> some View {
-        let lista = Array(a.populares.prefix(20))
-        let columnas = stride(from: 0, to: lista.count, by: 4).map { Array(lista[$0..<min($0 + 4, lista.count)]) }
-        return VStack(alignment: .leading, spacing: 10) {
-            encabezado("Canciones principales")
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(Array(columnas.enumerated()), id: \.offset) { ci, col in
-                        VStack(spacing: 0) {
-                            ForEach(Array(col.enumerated()), id: \.offset) { ri, c in
-                                let i = ci * 4 + ri
-                                HStack(spacing: 12) {
-                                    Button { Reproductor.compartido.reproducir(lista, desde: i, contexto: "artista") } label: {
-                                        HStack(spacing: 12) {
-                                            Portada(ruta: c.portadaUrl, tamano: 48, radio: 4)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(c.nombre).font(.subheadline).lineLimit(1)
-                                                Text([c.album == "Single" ? "Sencillo" : c.album, c.anio.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                                                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                            }
-                                            Spacer(minLength: 0)
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    MenuCancion(cancion: c) { Image(systemName: "ellipsis").foregroundStyle(rosa).frame(width: 30, height: 40) }
-                                }
-                                .padding(.vertical, 6)
-                                .overlay(alignment: .bottom) { if ri < col.count - 1 { Divider().padding(.leading, 60) } }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(width: UIScreen.main.bounds.width * 0.86)
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, 20)
-            }
-            .scrollTargetBehavior(.viewAligned)
-        }
     }
 
     private func encabezado(_ t: String) -> some View {
         HStack(spacing: 4) {
             Text(t).font(.title2.weight(.bold))
-            Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 20)
+            Image(systemName: "chevron.right").font(.headline.weight(.bold)).foregroundStyle(.white.opacity(0.8))
+        }.padding(.bottom, 6)
     }
 
     private func estante<C: View>(_ t: String, @ViewBuilder _ contenido: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             encabezado(t)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) { contenido() }.padding(.horizontal, 20)
-            }
+            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 12) { contenido() }.padding(.horizontal, 20) }
+                .padding(.horizontal, -20)
         }
-    }
-
-    private func disco(_ al: Album) -> some View {
-        NavigationLink(value: Destino.album(al.nombre)) { tarjeta(al.portadaUrl, al.nombre, al.anio.map(String.init) ?? "") }.buttonStyle(.plain)
     }
 
     private func tarjeta(_ portada: String?, _ titulo: String, _ detalle: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Portada(ruta: portada, tamano: 160, radio: 8, icono: "square.stack")
             Text(titulo).font(.subheadline).lineLimit(1)
-            Text(detalle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            Text(detalle).font(.footnote).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+        }.frame(width: 160, alignment: .leading)
+    }
+
+    private func cargarFijado(_ n: String) async {
+        guard let u = Sesion.compartida.usuario?.username, let p: Perfil = try? await API.get("/api/perfiles/\(API.segmento(u))") else { return }
+        fijado = p.artistasFijados.contains { $0.nombre == n }
+    }
+
+    private func alternarFijado(_ n: String) async {
+        guard let u = Sesion.compartida.usuario?.username, let p: Perfil = try? await API.get("/api/perfiles/\(API.segmento(u))") else { return }
+        var l = p.artistasFijados.map(\.nombre)
+        if l.contains(n) { l.removeAll { $0 == n } } else { l.append(n); if l.count > 3 { l.removeFirst() } }
+        do {
+            try await API.hacer("PUT", "/api/perfiles/yo/extras", ["artistasFijados": l])
+            fijado = l.contains(n)
+            Avisos.compartido.mostrar(fijado ? "\(n) fijado en tu perfil" : "Quitado de tu perfil")
+        } catch { Avisos.compartido.error(error) }
+    }
+}
+
+/// Hoja «ⓘ» del artista, como Apple Music: foto, nombre, De, Fecha de nacimiento, Género y Acerca de.
+struct InfoArtistaHoja: View {
+    let a: ArtistaDetalle
+    let info: ArtistaInfo?
+    @Environment(\.dismiss) private var cerrar
+    var body: some View {
+        let fondo = Color(hexCadena: info?.colorFondo ?? "#3a3a3c")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ImagenRemota(ruta: info?.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 1200, posicionVertical: 0.2)
+                    .frame(height: UIScreen.main.bounds.width)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .padding(.horizontal, -20)
+                Text(a.nombre).font(.system(size: 36, weight: .heavy)).padding(.top, -80)
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], alignment: .leading, spacing: 16) {
+                    if let o = info?.origen { dato("De", o) }
+                    if let n = info?.nacimiento { dato("Fecha de nacimiento", n) } else if let f = info?.formacion { dato("Formación", f) }
+                    if let g = info?.genero ?? a.canciones.first?.genero { dato("Género", g) }
+                }
+                Text("Acerca de").font(.title2.weight(.bold)).padding(.top, 8)
+                Text(info?.bio ?? "\(a.nombre) tiene \(Formato.canciones(a.totalCanciones)) en SpaceMusic.").font(.body).foregroundStyle(.white.opacity(0.92)).lineSpacing(3)
+                if let u = info?.bioUrl, let url = URL(string: u) { Link("Fuente: \(info?.bioFuente ?? "Wikipedia")", destination: url).font(.caption).foregroundStyle(.white.opacity(0.6)) }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 40)
         }
-        .frame(width: 160, alignment: .leading)
-    }
-
-    private func botonGris(_ t: String, _ icono: String, _ accion: @escaping () -> Void) -> some View {
-        Button(action: accion) {
-            Label(t, systemImage: icono).font(.body.weight(.semibold)).foregroundStyle(rosa)
-                .frame(maxWidth: .infinity, minHeight: 44).background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-        }.buttonStyle(.plain)
-    }
-
-    /// «Acerca de»: biografía (4 líneas con MÁS) y datos, como Apple Music.
-    private func acercaDe(_ a: ArtistaDetalle) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Acerca de \(a.nombre)").font(.title2.weight(.bold))
-            if let bio = info?.bio {
-                Text(bio).font(.subheadline).foregroundStyle(.primary.opacity(0.85)).lineLimit(bioCompleta ? nil : 4)
-                Button(bioCompleta ? "MENOS" : "MÁS") { withAnimation { bioCompleta.toggle() } }
-                    .font(.footnote.weight(.semibold)).foregroundStyle(rosa)
-            } else {
-                Text(info == nil ? "Buscando la biografía de \(a.nombre)…" : "\(a.nombre) tiene \(Formato.canciones(a.totalCanciones)) en SpaceMusic. Todavía no encontramos su biografía; se vuelve a buscar en unos días.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                if let g = a.canciones.first?.genero, !g.isEmpty { dato("Género", g) }
-                dato("En SpaceMusic", Formato.canciones(a.totalCanciones) + (a.totalReproducciones > 0 ? " · \(a.totalReproducciones) reproducciones" : ""))
-                if let f = info?.fans, f > 0 { dato("Fans", "\(f.formatted()) en Deezer") }
-            }
-            .padding(.top, 6)
-            if let u = info?.bioUrl, let url = URL(string: u) {
-                Link("Fuente: \(info?.bioFuente ?? "Wikipedia")", destination: url).font(.caption).foregroundStyle(.secondary)
-            }
+        .foregroundStyle(.white)
+        .background(Color(uiColor: UIColor(fondo).mezclado(con: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), 0.62)).ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            Button { cerrar() } label: { Image(systemName: "xmark").font(.title3.weight(.semibold)).foregroundStyle(.white).frame(width: 48, height: 48).background(.ultraThinMaterial, in: Circle()) }
+                .padding(16)
         }
-        .padding(.horizontal, 20)
+        .presentationDragIndicator(.hidden)
     }
-
     private func dato(_ k: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(k).font(.footnote).foregroundStyle(.secondary)
-            Text(v).font(.subheadline)
-        }
+        VStack(alignment: .leading, spacing: 4) { Text(k).font(.subheadline).foregroundStyle(.white.opacity(0.55)); Text(v).font(.body) }
+    }
+}
+
+extension UIColor {
+    /// Mezcla con otro color (0 = este, 1 = el otro).
+    func mezclado(con o: UIColor, _ t: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0, r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1); o.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: 1)
     }
 }
 

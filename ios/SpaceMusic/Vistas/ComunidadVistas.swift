@@ -279,11 +279,11 @@ struct ResumenVista: View {
                 if let a = r.topArtistas.first { Text("Tu artista: **\(a.nombre)**" + (r.auraNombre.map { " · Aura \($0.components(separatedBy: " con ").first ?? $0)" } ?? "")).font(.subheadline) }
                 if historiaLista(r) {
                     Button { verHistoria = true } label: {
-                        Label(mes == nil ? "Ver tu historia del año" : "Ver tu historia", systemImage: "play.fill")
+                        Label(mes == nil ? "Ver tu Órbita \(anio)" : "Ver tu Órbita", systemImage: "play.fill")
                             .font(.headline).foregroundStyle(.black).padding(.horizontal, 20).frame(height: 46).background(.white, in: Capsule())
                     }.padding(.top, 6)
                 } else {
-                    Label("Tu historia del año se abre el 20 de diciembre", systemImage: "gift.fill")
+                    Label("Tu Órbita del año se abre el 20 de diciembre", systemImage: "gift.fill")
                         .font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8).background(.white.opacity(0.16), in: Capsule())
                 }
             }
@@ -550,14 +550,48 @@ struct HistoriaVista: View {
         if d == .minutos { contador = 0; Task { await contar() } }
     }
 
+    /// «Órbita 2026», «Órbita de diciembre» u «Órbita semanal».
+    private var nombreOrbita: String {
+        let meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+        if let m = r.mes, (1...12).contains(m) { return "Órbita de " + meses[m - 1] }
+        if r.titulo.contains("semana") { return "Órbita semanal" }
+        return "Órbita " + r.titulo.filter(\.isNumber)
+    }
+
+    /// Banda sonora: cada canción entra por su estribillo (de la letra sincronizada) con fundido; si es la misma, sigue.
+    @State private var sonandoId: Int?
     private func sonar(_ c: Cancion?) {
-        guard let c else { return }
+        guard let c, c.id != sonandoId else { return }
+        sonandoId = c.id
         let rep = Reproductor.compartido
-        rep.reproducir([c], contexto: "resumen")
+        let vol = rep.volumen
         Task { @MainActor in
+            if rep.sonando { for k in stride(from: 1.0, through: 0, by: -0.1) { rep.fijarVolumen(vol * k); try? await Task.sleep(for: .milliseconds(60)) } }
+            guard sonandoId == c.id else { return }
+            rep.reproducir([c], contexto: "resumen")
+            let inicio = await estribillo(c)
             for _ in 0..<30 { if rep.duracion > 0 { break }; try? await Task.sleep(for: .milliseconds(150)) }
-            if rep.actual?.id == c.id, rep.duracion > 60 { rep.buscar(rep.duracion * 0.4) }
+            if rep.actual?.id == c.id { rep.buscar(inicio ?? max(20, rep.duracion * 0.35)) }
+            for k in stride(from: 0.0, through: 1, by: 0.08) { rep.fijarVolumen(vol * k); try? await Task.sleep(for: .milliseconds(90)) }
+            rep.fijarVolumen(vol)
         }
+    }
+
+    private func estribillo(_ c: Cancion) async -> Double? {
+        struct L: Decodable { let letraSincronizada: String? }
+        guard let l: L = try? await API.get("/api/letras/\(c.id)", tiempo: 8), let lrc = l.letraSincronizada else { return nil }
+        var lineas: [(Double, String)] = []
+        for linea in lrc.components(separatedBy: .newlines) {
+            guard linea.hasPrefix("["), let fin = linea.firstIndex(of: "]") else { continue }
+            let marca = linea[linea.index(after: linea.startIndex)..<fin].split(separator: ":")
+            guard marca.count == 2, let m = Double(marca[0]), let sg = Double(marca[1]) else { continue }
+            let txt = linea[linea.index(after: fin)...].lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
+            if txt.count > 6 { lineas.append((m * 60 + sg, txt)) }
+        }
+        var cuenta: [String: Int] = [:]
+        lineas.forEach { cuenta[$0.1, default: 0] += 1 }
+        let mejor = lineas.filter { $0.0 > 15 && (cuenta[$0.1] ?? 0) >= 2 }.max { (cuenta[$0.1] ?? 0) < (cuenta[$1.1] ?? 0) }
+        return mejor.map { max(0, $0.0 - 1.5) }
     }
 
     private func contar() async {
@@ -605,9 +639,9 @@ struct HistoriaVista: View {
         switch d {
         case .intro:
             VStack(spacing: 14) {
-                Text("SPACEMUSIC").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
-                Text(r.titulo.replacingOccurrences(of: " en SpaceMusic", with: "")).font(.system(size: 60, weight: .black)).multilineTextAlignment(.center).minimumScaleFactor(0.5).modifier(entra(0.2))
-                Text("Lo que sonó, contado por tu música.").font(.title3).modifier(entra(0.5))
+                Text("SPACEMUSIC PRESENTA").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text(nombreOrbita).font(.system(size: 60, weight: .black)).multilineTextAlignment(.center).minimumScaleFactor(0.5).modifier(entra(0.2))
+                Text("Tu \(r.mes == nil ? "año" : "mes") en órbita, contado por tu música.").font(.title3).multilineTextAlignment(.center).modifier(entra(0.5))
             }
         case .minutos:
             VStack(spacing: 12) {

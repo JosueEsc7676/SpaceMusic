@@ -31,7 +31,7 @@ final class RadioIA {
     var alAire = false
     var cargando = false
 
-    // Sci-Fi
+    // Nova
     var djActivo = false
     var djPreparando = false
     var estadoPreparacionDJ = "Preparando tu sesión…"
@@ -73,7 +73,7 @@ final class RadioIA {
         if let v: V = try? await API.get("/api/dj/voces") {
             if let g = v.gemini, g.configurada == true, g.disponible == false, let h = g.hasta {
                 let hora = Date(timeIntervalSince1970: h / 1000).formatted(date: .omitted, time: .shortened)
-                avisoGemini = "Las voces de Gemini no tienen cupo ahora (\(g.motivo ?? "límite")). Vuelven a las \(hora); mientras tanto Sci-Fi usa su voz local."
+                avisoGemini = "Las voces de Gemini no tienen cupo ahora (\(g.motivo ?? "límite")). Vuelven a las \(hora); mientras tanto Nova usa su voz local."
             } else { avisoGemini = nil }
             let claves = v.voces.keys.sorted { a, b in
                 if a == b { return false }
@@ -91,7 +91,7 @@ final class RadioIA {
         if let r: R = try? await API.enviar("PUT", "/api/dj/voz", ["voz": v]) { vozDJ = r.actual }
     }
 
-    /// Empieza la sesión de Sci-Fi: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
+    /// Empieza la sesión de Nova: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
     func escucharDJ() async {
         let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
         await iniciarDJ("Preparando tu sesión…") {
@@ -105,10 +105,10 @@ final class RadioIA {
         let cerca = r.cola.isEmpty ? [] : r.cola[max(0, r.indice - 2)..<min(r.cola.count, r.indice + 4)].map(\.artista)
         var vistos = Set<String>()
         let evitar = cerca.filter { vistos.insert($0).inserted }.prefix(6).joined(separator: "|")
-        Avisos.compartido.mostrar("Sci-Fi está cambiando de onda…")
+        Avisos.compartido.mostrar("Nova está cambiando de onda…")
         let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
         let ruta = "/api/dj/sesion?excluir=" + fuera + "&evitar=" + API.segmento(evitar)
-        await iniciarDJ("Sci-Fi está buscando otra onda…") {
+        await iniciarDJ("Nova está buscando otra onda…") {
             try await API.get(ruta, tiempo: 60)
         }
     }
@@ -118,7 +118,7 @@ final class RadioIA {
         let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count >= 2 else { Avisos.compartido.mostrar("Dime qué quieres escuchar"); return }
         let fuera = sonadasDJ.suffix(180).map(String.init).joined(separator: ",")
-        await iniciarDJ("Sci-Fi está preparando tu pedido…") {
+        await iniciarDJ("Nova está preparando tu pedido…") {
             try await API.enviar("POST", "/api/dj/peticion", ["texto": t, "excluir": fuera])
         }
     }
@@ -147,10 +147,10 @@ final class RadioIA {
             if let a = s.aviso { Avisos.compartido.mostrar(a) }
             let lista = s.bloques.flatMap(\.canciones)
             guard let primera = s.bloques.first(where: { !$0.canciones.isEmpty }) else {
-                Avisos.compartido.mostrar("Sci-Fi no encontró canciones para ti"); return
+                Avisos.compartido.mostrar("Nova no encontró canciones para ti"); return
             }
             if !primera.telefono, let ruta = primera.voz {
-                estadoPreparacionDJ = "Preparando la voz de Sci-Fi…"
+                estadoPreparacionDJ = "Preparando la voz de Nova…"
                 guard let datos = await traerAudio(ruta, espera: 120, esperarPreparacion: true) else {
                     if !Task.isCancelled, inicioDJ == inicio { Avisos.compartido.mostrar("No se pudo preparar la voz. Reintenta en unos momentos.") }
                     return
@@ -238,7 +238,7 @@ final class RadioIA {
 
     func probarVozTelefono() async {
         turnoPreparacion = UUID(); let turno = turnoPreparacion
-        await leerConTelefono("Hola, soy Sci-Fi. Así sueno con la voz de tu iPhone.", cancionId: nil, contexto: nil, turno: turno)
+        await leerConTelefono("Hola, soy Nova. Así sueno con la voz de tu iPhone.", cancionId: nil, contexto: nil, turno: turno)
     }
 
     func probarVozDJ() async {
@@ -250,7 +250,7 @@ final class RadioIA {
             Avisos.compartido.mostrar(vozDJ.hasPrefix("gemini-") ? (avisoGemini ?? "La voz de Gemini no respondió. Inténtalo en un minuto.") : "No se pudo preparar la muestra de esta voz")
             return
         }
-        await leer(d, texto: "Muestra de voz de Sci-Fi", cancionId: nil, contexto: nil, turno: turno)
+        await leer(d, texto: "Muestra de voz de Nova", cancionId: nil, contexto: nil, turno: turno)
     }
 
     private func precargar(_ ruta: String) async {
@@ -259,7 +259,7 @@ final class RadioIA {
         if audios.count > 30 { audios.removeAll() }
     }
 
-    /// Si la canción empieza un bloque, Sci-Fi habla antes (con subtítulos en pantalla).
+    /// Si la canción empieza un bloque, Nova habla antes (con subtítulos en pantalla).
     private func hablarDJ(_ c: Cancion) async {
         let r = Reproductor.compartido
         guard r.contexto == "dj" else { return }
@@ -279,7 +279,7 @@ final class RadioIA {
         await leer(datos, texto: b.texto, cancionId: c.id, contexto: "dj", turno: turno)
     }
 
-    /// Cuando quedan pocas canciones, Sci-Fi prepara otra sesión (sin repetir).
+    /// Cuando quedan pocas canciones, Nova prepara otra sesión (sin repetir).
     private func seguirDJ() async {
         let r = Reproductor.compartido
         guard r.contexto == "dj", !pidiendoDJ, r.cola.count - r.indice <= 3 else { return }
@@ -380,7 +380,7 @@ final class RadioIA {
     }
 }
 
-// MARK: - Sci-Fi, el DJ con IA
+// MARK: - Nova, el DJ con IA
 
 struct BloqueDJ: Decodable {
     let tema: String; let texto: String; let voz: String?; let canciones: [Cancion]
