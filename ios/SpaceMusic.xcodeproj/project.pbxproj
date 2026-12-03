@@ -226,6 +226,7 @@
 					"-lc++",
 					"-framework",
 					CoreML,
+					"$(PROJECT_DIR)/Vendor/libabsl.a",
 				);
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -261,6 +262,7 @@
 					"-lc++",
 					"-framework",
 					CoreML,
+					"$(PROJECT_DIR)/Vendor/libabsl.a",
 				);
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
