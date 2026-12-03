@@ -76,7 +76,7 @@ jobs:
           tail -60 "$RUNNER_TEMP/build.log" || true
           # Anotaciones públicas (se leen sin permisos de administrador): archivo, línea y mensaje de cada error.
           # Errores sin archivo (paquetes, enlazado, xcodebuild): también como anotación
-          grep -E "error:|Error:|fatal" "$RUNNER_TEMP/build.log" | grep -vE "\.swift:[0-9]+:[0-9]+: error: " | sort -u | head -15 | cut -c1-300 | sed -E 's#^(.*)$#::error::\1#' || true
+          grep -E "error:|Error:|fatal|ld: |Undefined symbol|duplicate symbol|referenced from|^ +_[A-Za-z]" "$RUNNER_TEMP/build.log" | grep -vE "\.swift:[0-9]+:[0-9]+: error: " | sort -u | head -40 | cut -c1-300 | sed -E 's#^(.*)$#::error::\1#' || true
           grep -E "^/.+\.swift:[0-9]+:[0-9]+: error: " "$RUNNER_TEMP/build.log" | sort -u | head -40 |             sed -E 's#^.*/ios/(.+\.swift):([0-9]+):[0-9]+: error: (.*)$#::error file=ios/\1,line=\2::\3#' || true
 
       - name: Crear SpaceMusic.ipa
