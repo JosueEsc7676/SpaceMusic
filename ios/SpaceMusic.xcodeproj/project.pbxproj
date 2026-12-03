@@ -7,10 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		5A0000000000000000000030 /* onnxruntime in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0000000000000000000032 /* onnxruntime */; };
+		5A0000000000000000000030 /* onnxruntime.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000040 /* onnxruntime.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		5A0000000000000000000040 /* onnxruntime.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/onnxruntime.xcframework; sourceTree = "<group>"; };
 		5A0000000000000000000001 /* SpaceMusic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpaceMusic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -40,7 +41,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5A0000000000000000000030 /* onnxruntime in Frameworks */,
+				5A0000000000000000000030 /* onnxruntime.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -51,6 +52,7 @@
 			isa = PBXGroup;
 			children = (
 				5A0000000000000000000002 /* SpaceMusic */,
+				5A0000000000000000000040 /* onnxruntime.xcframework */,
 				5A0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -83,7 +85,6 @@
 			);
 			name = SpaceMusic;
 			packageProductDependencies = (
-				5A0000000000000000000032 /* onnxruntime */,
 			);
 			productName = SpaceMusic;
 			productReference = 5A0000000000000000000001 /* SpaceMusic.app */;
@@ -112,9 +113,6 @@
 				Base,
 			);
 			mainGroup = 5A0000000000000000000004;
-			packageReferences = (
-				5A0000000000000000000031 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */,
-			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5A0000000000000000000005 /* Products */;
@@ -222,6 +220,13 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "SpaceMusic/Puente-ONNX.h";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Vendor/onnxruntime.xcframework/Headers";
+				OTHER_LDFLAGS = (
+					"-lc++",
+					"-framework",
+					CoreML,
+				);
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -250,6 +255,13 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "SpaceMusic/Puente-ONNX.h";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Vendor/onnxruntime.xcframework/Headers";
+				OTHER_LDFLAGS = (
+					"-lc++",
+					"-framework",
+					CoreML,
+				);
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -276,24 +288,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-/* Begin XCRemoteSwiftPackageReference section */
-		5A0000000000000000000031 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.20.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		5A0000000000000000000032 /* onnxruntime */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 5A0000000000000000000031 /* XCRemoteSwiftPackageReference "onnxruntime-swift-package-manager" */;
-			productName = onnxruntime;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 5A0000000000000000000009 /* Project object */;
 }

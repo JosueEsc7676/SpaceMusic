@@ -61,3 +61,4 @@ android-movil/*.apk
 android-movil/*.idsig
 
 /deploy/__pycache__/
+ios/Vendor/

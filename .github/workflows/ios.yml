@@ -51,6 +51,14 @@ jobs:
             exit 1
           }
 
+      - name: Bajar ONNX Runtime (voz de Nova en el iPhone)
+        run: |
+          mkdir -p Vendor
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ort.tar.bz2" https://huggingface.co/csukuangfj/onnxruntime-libs/resolve/main/onnxruntime.xcframework-1.20.2.tar.bz2
+          echo "8ed1938d25bfe28d2c4a45957421602c3f68b2be1d452fdd3fd2f725cf3fcbc0  $RUNNER_TEMP/ort.tar.bz2" | shasum -a 256 -c -
+          tar -xjf "$RUNNER_TEMP/ort.tar.bz2" -C Vendor
+          ls Vendor/onnxruntime.xcframework
+
       - name: Compilar (sin firmar)
         run: |
           set -o pipefail

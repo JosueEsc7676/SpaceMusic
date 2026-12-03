@@ -1,11 +1,10 @@
 // Motor de voz Supertonic (on-device) para la voz de Nova en el iPhone.
-// Adaptado del ejemplo oficial de Supertone (github.com/supertone-oss-archive/supertonic, carpeta swift/Sources/Helper.swift),
+// Adaptado del ejemplo oficial de Supertone (texto y troceado); la parte de ONNX usa la API en C de ONNX Runtime 1.20 (github.com/supertone-oss-archive/supertonic, carpeta swift/Sources/Helper.swift),
 // licencia MIT © Supertone Inc. Los nombres llevan el prefijo ST para no chocar con los de la app.
 // Los modelos (OpenRAIL-M) no van dentro de la app: se descargan desde el servidor de SpaceMusic la primera vez.
 
 import Foundation
 import Accelerate
-import OnnxRuntimeBindings
 
 // MARK: - Available Languages
 
@@ -549,292 +548,204 @@ func STLoadCfgs(_ onnxDir: String) throws -> STConfig {
     return config
 }
 
-// MARK: - ONNX Runtime Integration
+// MARK: - ONNX Runtime (API en C)
+
+/// Envoltura mínima de la API en C de ONNX Runtime (el binario oficial para iOS es una librería en C).
+final class STOrt {
+    let api: UnsafePointer<OrtApi>
+    private(set) var env: OpaquePointer?
+    private(set) var memoria: OpaquePointer?
+
+    init() throws {
+        guard let a = OrtGetApiBase().pointee.GetApi!(UInt32(ORT_API_VERSION)) else { throw STError("ONNX Runtime no está disponible") }
+        api = a
+        try comprobar(api.pointee.CreateEnv!(ORT_LOGGING_LEVEL_WARNING, "spacemusic", &env))
+        try comprobar(api.pointee.CreateCpuMemoryInfo!(OrtArenaAllocator, OrtMemTypeDefault, &memoria))
+    }
+
+    deinit {
+        if let m = memoria { api.pointee.ReleaseMemoryInfo!(m) }
+        if let e = env { api.pointee.ReleaseEnv!(e) }
+    }
+
+    func comprobar(_ estado: OpaquePointer?) throws {
+        guard let estado else { return }
+        let msg = String(cString: api.pointee.GetErrorMessage!(estado)!)
+        api.pointee.ReleaseStatus!(estado)
+        throw STError(msg)
+    }
+
+    func sesion(_ ruta: String, hilos: Int32 = 2) throws -> STSesion {
+        var opciones: OpaquePointer?
+        try comprobar(api.pointee.CreateSessionOptions!(&opciones))
+        defer { if let o = opciones { api.pointee.ReleaseSessionOptions!(o) } }
+        try comprobar(api.pointee.SetIntraOpNumThreads!(opciones, hilos))
+        try comprobar(api.pointee.SetSessionGraphOptimizationLevel!(opciones, ORT_ENABLE_ALL))
+        var s: OpaquePointer?
+        try comprobar(api.pointee.CreateSession!(env, ruta, opciones, &s))
+        return STSesion(ort: self, puntero: s!)
+    }
+
+    /// Tensor de flotantes (copia los datos; el tensor es dueño de su memoria).
+    func tensor(_ datos: [Float], _ forma: [Int]) throws -> STTensor {
+        try tensorCrudo(datos.withUnsafeBytes { Data($0) }, forma, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+    }
+
+    func tensor(_ datos: [Int64], _ forma: [Int]) throws -> STTensor {
+        try tensorCrudo(datos.withUnsafeBytes { Data($0) }, forma, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64)
+    }
+
+    private func tensorCrudo(_ bytes: Data, _ forma: [Int], _ tipo: ONNXTensorElementDataType) throws -> STTensor {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: max(1, bytes.count), alignment: 16)
+        bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: bytes.count) }
+        let dims = forma.map { Int64($0) }
+        var valor: OpaquePointer?
+        let estado = dims.withUnsafeBufferPointer { d in
+            api.pointee.CreateTensorWithDataAsOrtValue!(memoria, buffer, bytes.count, d.baseAddress, dims.count, tipo, &valor)
+        }
+        do { try comprobar(estado) } catch { buffer.deallocate(); throw error }
+        return STTensor(ort: self, valor: valor!, buffer: buffer)
+    }
+}
+
+struct STError: LocalizedError {
+    let mensaje: String
+    init(_ m: String) { mensaje = m }
+    var errorDescription: String? { mensaje }
+}
+
+/// Un valor de ONNX Runtime (entrada o salida). Libera el valor y su memoria propia al soltarse.
+final class STTensor {
+    let ort: STOrt
+    let valor: OpaquePointer
+    private let buffer: UnsafeMutableRawPointer?
+
+    init(ort: STOrt, valor: OpaquePointer, buffer: UnsafeMutableRawPointer?) {
+        self.ort = ort; self.valor = valor; self.buffer = buffer
+    }
+    deinit {
+        ort.api.pointee.ReleaseValue!(valor)
+        buffer?.deallocate()
+    }
+
+    func forma() throws -> [Int] {
+        var info: OpaquePointer?
+        try ort.comprobar(ort.api.pointee.GetTensorTypeAndShape!(valor, &info))
+        defer { ort.api.pointee.ReleaseTensorTypeAndShapeInfo!(info) }
+        var n = 0
+        try ort.comprobar(ort.api.pointee.GetDimensionsCount!(info, &n))
+        var dims = [Int64](repeating: 0, count: n)
+        try dims.withUnsafeMutableBufferPointer { b in try ort.comprobar(ort.api.pointee.GetDimensions!(info, b.baseAddress, n)) }
+        return dims.map { Int($0) }
+    }
+
+    func flotantes() throws -> [Float] {
+        let cuenta = try forma().reduce(1, *)
+        var p: UnsafeMutableRawPointer?
+        try ort.comprobar(ort.api.pointee.GetTensorMutableData!(valor, &p))
+        guard let p else { return [] }
+        return Array(UnsafeBufferPointer(start: p.assumingMemoryBound(to: Float.self), count: cuenta))
+    }
+}
+
+final class STSesion {
+    let ort: STOrt
+    let puntero: OpaquePointer
+    init(ort: STOrt, puntero: OpaquePointer) { self.ort = ort; self.puntero = puntero }
+    deinit { ort.api.pointee.ReleaseSession!(puntero) }
+
+    /// Ejecuta el modelo con entradas por nombre y devuelve las salidas pedidas.
+    func run(_ entradas: [String: STTensor], _ salidas: [String]) throws -> [String: STTensor] {
+        let nombresE = Array(entradas.keys)
+        let valoresE: [OpaquePointer?] = nombresE.map { entradas[$0]!.valor }
+        var valoresS = [OpaquePointer?](repeating: nil, count: salidas.count)
+        let cE = nombresE.map { strdup($0) }, cS = salidas.map { strdup($0) }
+        defer { cE.forEach { free($0) }; cS.forEach { free($0) } }
+        let estado: OpaquePointer? = cE.map { UnsafePointer<CChar>?($0) }.withUnsafeBufferPointer { ne in
+            valoresE.withUnsafeBufferPointer { ve in
+                cS.map { UnsafePointer<CChar>?($0) }.withUnsafeBufferPointer { ns in
+                    valoresS.withUnsafeMutableBufferPointer { vs in
+                        ort.api.pointee.Run!(puntero, nil, ne.baseAddress, ve.baseAddress, nombresE.count, ns.baseAddress, salidas.count, vs.baseAddress)
+                    }
+                }
+            }
+        }
+        try ort.comprobar(estado)
+        var r: [String: STTensor] = [:]
+        for (i, n) in salidas.enumerated() { if let v = valoresS[i] { r[n] = STTensor(ort: ort, valor: v, buffer: nil) } }
+        return r
+    }
+}
 
 struct STStyle {
-    let ttl: ORTValue
-    let dp: ORTValue
+    let ttl: [Float]; let ttlForma: [Int]
+    let dp: [Float]; let dpForma: [Int]
 }
 
-class STTextToSpeech {
+final class STTextToSpeech {
     let cfgs: STConfig
     let textProcessor: STUnicodeProcessor
-    let dpOrt: ORTSession
-    let textEncOrt: ORTSession
-    let vectorEstOrt: ORTSession
-    let vocoderOrt: ORTSession
+    let ort: STOrt
+    let dp: STSesion, textEnc: STSesion, vectorEst: STSesion, vocoder: STSesion
     let sampleRate: Int
-    
-    init(cfgs: STConfig, textProcessor: STUnicodeProcessor,
-         dpOrt: ORTSession, textEncOrt: ORTSession,
-         vectorEstOrt: ORTSession, vocoderOrt: ORTSession) {
-        self.cfgs = cfgs
-        self.textProcessor = textProcessor
-        self.dpOrt = dpOrt
-        self.textEncOrt = textEncOrt
-        self.vectorEstOrt = vectorEstOrt
-        self.vocoderOrt = vocoderOrt
-        self.sampleRate = cfgs.ae.sample_rate
+
+    init(dir: String) throws {
+        ort = try STOrt()
+        cfgs = try STLoadCfgs(dir)
+        textProcessor = try STUnicodeProcessor(unicodeIndexerPath: dir + "/unicode_indexer.json")
+        dp = try ort.sesion(dir + "/duration_predictor.onnx")
+        textEnc = try ort.sesion(dir + "/text_encoder.onnx")
+        vectorEst = try ort.sesion(dir + "/vector_estimator.onnx")
+        vocoder = try ort.sesion(dir + "/vocoder.onnx")
+        sampleRate = cfgs.ae.sample_rate
     }
-    
-    private func _infer(_ textList: [String], _ langList: [String], _ style: STStyle, _ totalStep: Int, speed: Float = 1.05) throws -> (wav: [Float], duration: [Float]) {
-        let bsz = textList.count
-        
-        // Process text
-        let (textIds, textMask) = textProcessor.call(textList, langList)
-        
-        // Flatten text IDs
-        let textIdsFlat = textIds.flatMap { $0 }
-        let textIdsShape: [NSNumber] = [NSNumber(value: bsz), NSNumber(value: textIds[0].count)]
-        let textIdsValue = try ORTValue(tensorData: NSMutableData(bytes: textIdsFlat, length: textIdsFlat.count * MemoryLayout<Int64>.size),
-                                        elementType: .int64,
-                                        shape: textIdsShape)
-        
-        // Flatten text mask
-        let textMaskFlat = textMask.flatMap { $0.flatMap { $0 } }
-        let textMaskShape: [NSNumber] = [NSNumber(value: bsz), 1, NSNumber(value: textMask[0][0].count)]
-        let textMaskValue = try ORTValue(tensorData: NSMutableData(bytes: textMaskFlat, length: textMaskFlat.count * MemoryLayout<Float>.size),
-                                         elementType: .float,
-                                         shape: textMaskShape)
-        
-        // Predict duration
-        let dpOutputs = try dpOrt.run(withInputs: ["text_ids": textIdsValue, "style_dp": style.dp, "text_mask": textMaskValue],
-                                      outputNames: ["duration"],
-                                      runOptions: nil)
-        
-        let durationData = try dpOutputs["duration"]!.tensorData() as Data
-        var duration = durationData.withUnsafeBytes { ptr in
-            Array(ptr.bindMemory(to: Float.self))
+
+    private func infer(_ texto: String, _ lang: String, _ style: STStyle, _ totalStep: Int, speed: Float) throws -> (wav: [Float], duration: Float) {
+        let (textIds, textMask) = textProcessor.call([texto], [lang])
+        let ids = try ort.tensor(textIds.flatMap { $0 }, [1, textIds[0].count])
+        let mask = try ort.tensor(textMask.flatMap { $0.flatMap { $0 } }, [1, 1, textMask[0][0].count])
+        let styleTtl = try ort.tensor(style.ttl, style.ttlForma)
+        let styleDp = try ort.tensor(style.dp, style.dpForma)
+
+        var duration = try dp.run(["text_ids": ids, "style_dp": styleDp, "text_mask": mask], ["duration"])["duration"]!.flotantes()
+        for i in 0..<duration.count { duration[i] /= speed }
+        guard let textEmb = try textEnc.run(["text_ids": ids, "style_ttl": styleTtl, "text_mask": mask], ["text_emb"])["text_emb"] else { throw STError("Sin text_emb") }
+
+        var (xt, latentMask) = STSampleNoisyLatent(duration: duration, sampleRate: sampleRate, baseChunkSize: cfgs.ae.base_chunk_size,
+                                                   chunkCompress: cfgs.ttl.chunk_compress_factor, latentDim: cfgs.ttl.latent_dim)
+        let dimLat = xt[0].count, largo = xt[0][0].count
+        let maskLat = try ort.tensor(latentMask.flatMap { $0.flatMap { $0 } }, [1, 1, latentMask[0][0].count])
+        let total = try ort.tensor([Float(totalStep)], [1])
+        var plano = xt.flatMap { $0.flatMap { $0 } }
+        for paso in 0..<totalStep {
+            let actual = try ort.tensor([Float(paso)], [1])
+            let x = try ort.tensor(plano, [1, dimLat, largo])
+            plano = try vectorEst.run(["noisy_latent": x, "text_emb": textEmb, "style_ttl": styleTtl, "latent_mask": maskLat,
+                                       "text_mask": mask, "current_step": actual, "total_step": total], ["denoised_latent"])["denoised_latent"]!.flotantes()
         }
-        
-        // Apply speed factor to duration
-        for i in 0..<duration.count {
-            duration[i] /= speed
-        }
-        
-        // Encode text
-        let textEncOutputs = try textEncOrt.run(withInputs: ["text_ids": textIdsValue, "style_ttl": style.ttl, "text_mask": textMaskValue],
-                                                outputNames: ["text_emb"],
-                                                runOptions: nil)
-        
-        let textEmbValue = textEncOutputs["text_emb"]!
-        
-        // Sample noisy latent
-        var (xt, latentMask) = STSampleNoisyLatent(duration: duration, sampleRate: sampleRate,
-                                                  baseChunkSize: cfgs.ae.base_chunk_size,
-                                                  chunkCompress: cfgs.ttl.chunk_compress_factor,
-                                                  latentDim: cfgs.ttl.latent_dim)
-        
-        // Prepare constant arrays
-        let totalStepArray = Array(repeating: Float(totalStep), count: bsz)
-        let totalStepValue = try ORTValue(tensorData: NSMutableData(bytes: totalStepArray, length: totalStepArray.count * MemoryLayout<Float>.size),
-                                          elementType: .float,
-                                          shape: [NSNumber(value: bsz)])
-        
-        // Denoising loop
-        for step in 0..<totalStep {
-            let currentStepArray = Array(repeating: Float(step), count: bsz)
-            let currentStepValue = try ORTValue(tensorData: NSMutableData(bytes: currentStepArray, length: currentStepArray.count * MemoryLayout<Float>.size),
-                                                elementType: .float,
-                                                shape: [NSNumber(value: bsz)])
-            
-            // Flatten xt
-            let xtFlat = xt.flatMap { $0.flatMap { $0 } }
-            let xtShape: [NSNumber] = [NSNumber(value: bsz), NSNumber(value: xt[0].count), NSNumber(value: xt[0][0].count)]
-            let xtValue = try ORTValue(tensorData: NSMutableData(bytes: xtFlat, length: xtFlat.count * MemoryLayout<Float>.size),
-                                       elementType: .float,
-                                       shape: xtShape)
-            
-            // Flatten latent mask
-            let latentMaskFlat = latentMask.flatMap { $0.flatMap { $0 } }
-            let latentMaskShape: [NSNumber] = [NSNumber(value: bsz), 1, NSNumber(value: latentMask[0][0].count)]
-            let latentMaskValue = try ORTValue(tensorData: NSMutableData(bytes: latentMaskFlat, length: latentMaskFlat.count * MemoryLayout<Float>.size),
-                                               elementType: .float,
-                                               shape: latentMaskShape)
-            
-            let vectorEstOutputs = try vectorEstOrt.run(withInputs: [
-                "noisy_latent": xtValue,
-                "text_emb": textEmbValue,
-                "style_ttl": style.ttl,
-                "latent_mask": latentMaskValue,
-                "text_mask": textMaskValue,
-                "current_step": currentStepValue,
-                "total_step": totalStepValue
-            ], outputNames: ["denoised_latent"], runOptions: nil)
-            
-            let denoisedData = try vectorEstOutputs["denoised_latent"]!.tensorData() as Data
-            let denoisedFlat = denoisedData.withUnsafeBytes { ptr in
-                Array(ptr.bindMemory(to: Float.self))
-            }
-            
-            // Reshape to 3D
-            let latentDimVal = xt[0].count
-            let latentLen = xt[0][0].count
-            xt = []
-            var idx = 0
-            for _ in 0..<bsz {
-                var batch = [[Float]]()
-                for _ in 0..<latentDimVal {
-                    var row = [Float]()
-                    for _ in 0..<latentLen {
-                        row.append(denoisedFlat[idx])
-                        idx += 1
-                    }
-                    batch.append(row)
-                }
-                xt.append(batch)
-            }
-        }
-        
-        // Generate waveform
-        let finalXtFlat = xt.flatMap { $0.flatMap { $0 } }
-        let finalXtShape: [NSNumber] = [NSNumber(value: bsz), NSNumber(value: xt[0].count), NSNumber(value: xt[0][0].count)]
-        let finalXtValue = try ORTValue(tensorData: NSMutableData(bytes: finalXtFlat, length: finalXtFlat.count * MemoryLayout<Float>.size),
-                                        elementType: .float,
-                                        shape: finalXtShape)
-        
-        let vocoderOutputs = try vocoderOrt.run(withInputs: ["latent": finalXtValue],
-                                                outputNames: ["wav_tts"],
-                                                runOptions: nil)
-        
-        let wavData = try vocoderOutputs["wav_tts"]!.tensorData() as Data
-        let wav = wavData.withUnsafeBytes { ptr in
-            Array(ptr.bindMemory(to: Float.self))
-        }
-        
-        return (wav, duration)
+        xt = []
+        let fin = try ort.tensor(plano, [1, dimLat, largo])
+        let wav = try vocoder.run(["latent": fin], ["wav_tts"])["wav_tts"]!.flotantes()
+        return (wav, duration[0])
     }
-    
+
     func call(_ text: String, _ lang: String, _ style: STStyle, _ totalStep: Int, speed: Float = 1.05, silenceDuration: Float = 0.3) throws -> (wav: [Float], duration: Float) {
-        let maxLen = (lang == "ko" || lang == "ja") ? 120 : 300
-        let chunks = STChunkText(text, maxLen: maxLen)
-        let langList = Array(repeating: lang, count: chunks.count)
-        
-        var wavCat = [Float]()
-        var durCat: Float = 0.0
-        
+        let chunks = STChunkText(text, maxLen: 300)
+        var wavCat = [Float](), durCat: Float = 0
         for (i, chunk) in chunks.enumerated() {
-            let result = try _infer([chunk], [langList[i]], style, totalStep, speed: speed)
-            
-            let dur = result.duration[0]
-            let wavLen = Int(Float(sampleRate) * dur)
-            let wavChunk = Array(result.wav.prefix(wavLen))
-            
-            if i == 0 {
-                wavCat = wavChunk
-                durCat = dur
-            } else {
-                let silenceLen = Int(silenceDuration * Float(sampleRate))
-                let silence = [Float](repeating: 0.0, count: silenceLen)
-                
-                wavCat.append(contentsOf: silence)
-                wavCat.append(contentsOf: wavChunk)
-                durCat += silenceDuration + dur
-            }
+            let r = try infer(chunk, lang, style, totalStep, speed: speed)
+            let trozo = Array(r.wav.prefix(Int(Float(sampleRate) * r.duration)))
+            if i > 0 { wavCat.append(contentsOf: [Float](repeating: 0, count: Int(silenceDuration * Float(sampleRate)))); durCat += silenceDuration }
+            wavCat.append(contentsOf: trozo); durCat += r.duration
         }
-        
         return (wavCat, durCat)
     }
-    
-    func batch(_ textList: [String], _ langList: [String], _ style: STStyle, _ totalStep: Int, speed: Float = 1.05) throws -> (wav: [Float], duration: [Float]) {
-        return try _infer(textList, langList, style, totalStep, speed: speed)
-    }
 }
 
-// MARK: - Component Loading Functions
-
-func STLoadVoiceStyle(_ voiceStylePaths: [String], verbose: Bool) throws -> STStyle {
-    let bsz = voiceStylePaths.count
-    
-    // Read first file to get dimensions
-    let firstData = try Data(contentsOf: URL(fileURLWithPath: voiceStylePaths[0]))
-    let firstStyle = try JSONDecoder().decode(STVoiceStyleData.self, from: firstData)
-    
-    let ttlDims = firstStyle.style_ttl.dims
-    let dpDims = firstStyle.style_dp.dims
-    
-    let ttlDim1 = ttlDims[1]
-    let ttlDim2 = ttlDims[2]
-    let dpDim1 = dpDims[1]
-    let dpDim2 = dpDims[2]
-    
-    // Pre-allocate arrays with full batch size
-    let ttlSize = bsz * ttlDim1 * ttlDim2
-    let dpSize = bsz * dpDim1 * dpDim2
-    var ttlFlat = [Float](repeating: 0.0, count: ttlSize)
-    var dpFlat = [Float](repeating: 0.0, count: dpSize)
-    
-    // Fill in the data
-    for (i, path) in voiceStylePaths.enumerated() {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let voiceStyle = try JSONDecoder().decode(STVoiceStyleData.self, from: data)
-        
-        // Flatten TTL data
-        let ttlOffset = i * ttlDim1 * ttlDim2
-        var idx = 0
-        for batch in voiceStyle.style_ttl.data {
-            for row in batch {
-                for val in row {
-                    ttlFlat[ttlOffset + idx] = val
-                    idx += 1
-                }
-            }
-        }
-        
-        // Flatten DP data
-        let dpOffset = i * dpDim1 * dpDim2
-        idx = 0
-        for batch in voiceStyle.style_dp.data {
-            for row in batch {
-                for val in row {
-                    dpFlat[dpOffset + idx] = val
-                    idx += 1
-                }
-            }
-        }
-    }
-    
-    let ttlShape: [NSNumber] = [NSNumber(value: bsz), NSNumber(value: ttlDim1), NSNumber(value: ttlDim2)]
-    let dpShape: [NSNumber] = [NSNumber(value: bsz), NSNumber(value: dpDim1), NSNumber(value: dpDim2)]
-    
-    let ttlValue = try ORTValue(tensorData: NSMutableData(bytes: &ttlFlat, length: ttlFlat.count * MemoryLayout<Float>.size),
-                                elementType: .float,
-                                shape: ttlShape)
-    let dpValue = try ORTValue(tensorData: NSMutableData(bytes: &dpFlat, length: dpFlat.count * MemoryLayout<Float>.size),
-                               elementType: .float,
-                               shape: dpShape)
-    
-    if verbose {
-        print("Loaded \(bsz) voice styles\n")
-    }
-    
-    return STStyle(ttl: ttlValue, dp: dpValue)
-}
-
-func STLoadTextToSpeech(_ onnxDir: String, _ useGpu: Bool, _ env: ORTEnv) throws -> STTextToSpeech {
-    if useGpu {
-        throw NSError(domain: "TTS", code: 1, userInfo: [NSLocalizedDescriptionKey: "GPU mode is not supported yet"])
-    }
-    print("Using CPU for inference\n")
-    
-    let cfgs = try STLoadCfgs(onnxDir)
-    
-    let sessionOptions = try ORTSessionOptions()
-    
-    let dpPath = "\(onnxDir)/duration_predictor.onnx"
-    let textEncPath = "\(onnxDir)/text_encoder.onnx"
-    let vectorEstPath = "\(onnxDir)/vector_estimator.onnx"
-    let vocoderPath = "\(onnxDir)/vocoder.onnx"
-    
-    let dpOrt = try ORTSession(env: env, modelPath: dpPath, sessionOptions: sessionOptions)
-    let textEncOrt = try ORTSession(env: env, modelPath: textEncPath, sessionOptions: sessionOptions)
-    let vectorEstOrt = try ORTSession(env: env, modelPath: vectorEstPath, sessionOptions: sessionOptions)
-    let vocoderOrt = try ORTSession(env: env, modelPath: vocoderPath, sessionOptions: sessionOptions)
-    
-    let unicodeIndexerPath = "\(onnxDir)/unicode_indexer.json"
-    let textProcessor = try STUnicodeProcessor(unicodeIndexerPath: unicodeIndexerPath)
-    
-    return STTextToSpeech(cfgs: cfgs, textProcessor: textProcessor,
-                       dpOrt: dpOrt, textEncOrt: textEncOrt,
-                       vectorEstOrt: vectorEstOrt, vocoderOrt: vocoderOrt)
+/// Estilo de voz (F1…F5) desde su JSON.
+func STLoadVoiceStyle(_ ruta: String) throws -> STStyle {
+    let d = try JSONDecoder().decode(STVoiceStyleData.self, from: Data(contentsOf: URL(fileURLWithPath: ruta)))
+    let ttl = d.style_ttl.data.flatMap { $0.flatMap { $0 } }
+    let dp = d.style_dp.data.flatMap { $0.flatMap { $0 } }
+    return STStyle(ttl: ttl, ttlForma: [1, d.style_ttl.dims[1], d.style_ttl.dims[2]], dp: dp, dpForma: [1, d.style_dp.dims[1], d.style_dp.dims[2]])
 }

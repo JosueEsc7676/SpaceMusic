@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import OnnxRuntimeBindings
 
 /// La voz de Nova generada en el propio iPhone con Supertonic (sin usar el servidor).
 /// Los modelos (~250 MB) se descargan una vez desde tu servidor a «Application Support/Supertonic».
@@ -30,7 +29,6 @@ final class VozNovaLocal {
 
     @ObservationIgnored private var motor: STTextToSpeech?
     @ObservationIgnored private var estiloCargado: (String, STStyle)?
-    @ObservationIgnored private var entorno: ORTEnv?
     @ObservationIgnored private var tareaDescarga: Task<Void, Never>?
 
     private init() {
@@ -122,13 +120,11 @@ final class VozNovaLocal {
         guard instalada else { throw ErrorAPI(mensaje: "Descarga primero la voz de Nova", estado: 0) }
         let carpeta = Self.carpeta.path
         let estiloId = estilo
-        if entorno == nil { entorno = try ORTEnv(loggingLevel: .warning) }
-        let env = entorno!
         if motor == nil {
-            motor = try await Task.detached(priority: .userInitiated) { try STLoadTextToSpeech(carpeta + "/onnx", false, env) }.value
+            motor = try await Task.detached(priority: .userInitiated) { try STTextToSpeech(dir: carpeta + "/onnx") }.value
         }
         if estiloCargado?.0 != estiloId {
-            let st = try STLoadVoiceStyle([carpeta + "/voice_styles/\(estiloId).json"], verbose: false)
+            let st = try STLoadVoiceStyle(carpeta + "/voice_styles/\(estiloId).json")
             estiloCargado = (estiloId, st)
         }
         guard let m = motor, let st = estiloCargado?.1 else { throw ErrorAPI(mensaje: "La voz no está lista", estado: 0) }
