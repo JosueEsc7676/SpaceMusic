@@ -661,9 +661,9 @@ final class STSesion {
         var valoresS = [OpaquePointer?](repeating: nil, count: salidas.count)
         let cE = nombresE.map { strdup($0) }, cS = salidas.map { strdup($0) }
         defer { cE.forEach { free($0) }; cS.forEach { free($0) } }
-        let estado: OpaquePointer? = cE.map { UnsafePointer<CChar>?($0) }.withUnsafeBufferPointer { ne in
+        let estado: OpaquePointer? = cE.map { $0.map { UnsafePointer<CChar>($0) } }.withUnsafeBufferPointer { ne in
             valoresE.withUnsafeBufferPointer { ve in
-                cS.map { UnsafePointer<CChar>?($0) }.withUnsafeBufferPointer { ns in
+                cS.map { $0.map { UnsafePointer<CChar>($0) } }.withUnsafeBufferPointer { ns in
                     valoresS.withUnsafeMutableBufferPointer { vs in
                         ort.api.pointee.Run!(puntero, nil, ne.baseAddress, ve.baseAddress, nombresE.count, ns.baseAddress, salidas.count, vs.baseAddress)
                     }
