@@ -208,6 +208,12 @@ final class RadioIA {
     /// Voz del iPhone (Siri / voces mejoradas en español): el servidor solo manda el texto.
     private func leerConTelefono(_ texto: String, cancionId: Int?, contexto: String?, turno: UUID) async {
         guard turnoPreparacion == turno else { return }
+        // Voz Supertonic generada en el iPhone (si está descargada): suena igual que la del servidor, sin usarlo
+        let local = VozNovaLocal.compartida
+        if local.instalada && local.activa, let datos = try? await local.generar(texto) {
+            await leer(datos, texto: texto, cancionId: cancionId, contexto: contexto, turno: turno)
+            return
+        }
         voz?.stop()
         let u = AVSpeechUtterance(string: texto)
         u.voice = LectorVoz.mejorVoz()
@@ -239,6 +245,16 @@ final class RadioIA {
     func probarVozTelefono() async {
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         await leerConTelefono("Hola, soy Nova. Así sueno con la voz de tu iPhone.", cancionId: nil, contexto: nil, turno: turno)
+    }
+
+    /// Prueba la voz Supertonic del iPhone con el estilo elegido.
+    func probarVozLocal() async {
+        turnoPreparacion = UUID(); let turno = turnoPreparacion
+        Reproductor.compartido.pausar()
+        do {
+            let d = try await VozNovaLocal.compartida.generar("Hola, soy Nova. Esta voz se genera en tu iPhone, sin usar el servidor.")
+            await leer(d, texto: "Muestra de la voz de Nova en tu iPhone", cancionId: nil, contexto: nil, turno: turno)
+        } catch { Avisos.compartido.error(error) }
     }
 
     func probarVozDJ() async {

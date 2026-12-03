@@ -20,6 +20,7 @@ struct RadioIAVista: View {
                 djHero
                 respuestasDJ
                 vocesVisibles
+                VozEnIphoneSeccion()
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -614,5 +615,44 @@ struct AjustesDJHoja: View {
                 Text(l.prefix(6).joined(separator: " · ")).font(.subheadline)
             }
         }
+    }
+}
+
+/// «Voz de Nova en tu iPhone»: descarga los modelos de Supertonic (una vez) y Nova habla generando la voz en el teléfono.
+struct VozEnIphoneSeccion: View {
+    @State private var local = VozNovaLocal.compartida
+    @State private var radio = RadioIA.compartida
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Voz en tu iPhone").font(.title2.weight(.bold))
+            Text("Nova genera su voz aquí mismo, sin cargar al servidor y aunque el servidor esté ocupado.").font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                if local.instalada {
+                    Picker("Voz", selection: $local.estilo) { ForEach(VozNovaLocal.estilos) { Text($0.nombre).tag($0.id) } }
+                        .pickerStyle(.segmented)
+                    Toggle("Usar esta voz para Nova", isOn: Binding(get: { local.activa && radio.vozDJ == "telefono" }, set: { on in
+                        local.activa = on
+                        Task { await radio.cambiarVozDJ(on ? "telefono" : "supertonic-f3") }
+                    }))
+                    HStack {
+                        Button { Task { await radio.probarVozLocal() } } label: { Label("Escuchar", systemImage: "play.fill") }.buttonStyle(.bordered)
+                        Spacer()
+                        Button(role: .destructive) { local.borrar() } label: { Text("Borrar (libera espacio)") }.font(.footnote)
+                    }
+                } else if local.descargando {
+                    ProgressView(value: local.progreso) { Text("Descargando la voz… \(Int(local.progreso * 100)) %").font(.footnote) }
+                    Button("Cancelar") { local.cancelar() }.font(.footnote)
+                } else {
+                    Button { local.descargar() } label: {
+                        Label(local.tamanoTotal > 0 ? "Descargar la voz (\(ByteCountFormatter.string(fromByteCount: local.tamanoTotal, countStyle: .file)))" : "Descargar la voz", systemImage: "arrow.down.circle.fill")
+                    }.buttonStyle(.borderedProminent)
+                    Text("Se descarga una sola vez desde tu servidor. Mejor con Wi-Fi.").font(.caption).foregroundStyle(.secondary)
+                    if let e = local.error { Text(e).font(.caption).foregroundStyle(.red) }
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)))
+        }
+        .task { if !local.instalada { await local.consultarTamano() } }
     }
 }
