@@ -7,7 +7,6 @@ struct RadioIAVista: View {
     @State private var semilla = ""
     @State private var voz = "es-MX-JorgeNeural"
     @State private var creando = false
-    @State private var girar = false
     @State private var verPedido = false
     @State private var verAjustes = false
 
@@ -46,76 +45,71 @@ struct RadioIAVista: View {
         .animation(.spring(duration: 0.45), value: radio.alAire)
     }
 
-    /// Nova como el DJ de Spotify: fondo vivo, «DJ», un botón grande para escuchar, «Cambiar de onda» y «Pídele algo».
+    /// Tarjeta de Nova: sencilla, un solo color de acento, estado claro y botones grandes.
     private var djHero: some View {
-        VStack(spacing: 18) {
-            HStack {
-                Text("DJ").font(.system(size: 20, weight: .black)).padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
+        let r = Reproductor.compartido
+        let suena = radio.djActivo && r.contexto == "dj"
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(Tema.novaOscuro)
+                    OndasDJ(activa: suena || radio.djPreparando || radio.alAire, color: Tema.nova).frame(width: 30, height: 24)
+                }.frame(width: 56, height: 56)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("DJ CON IA").font(.caption.weight(.bold)).tracking(1).foregroundStyle(Tema.nova)
+                    Text("Nova").font(.system(size: 32, weight: .heavy))
+                }
                 Spacer()
                 Button { verAjustes = true } label: {
-                    Image(systemName: "slider.horizontal.3").font(.headline).frame(width: 42, height: 42).background(.white.opacity(0.16), in: Circle())
-                }.accessibilityLabel("Ajustes del DJ")
+                    Image(systemName: "slider.horizontal.3").font(.headline).frame(width: 42, height: 42)
+                        .background(Circle().stroke(.white.opacity(0.15)))
+                }.buttonStyle(.plain).accessibilityLabel("Ajustes del DJ")
             }
-            Spacer(minLength: 20)
-            OndasDJ(activa: radio.djActivo || radio.djPreparando).frame(height: 70)
-            Text("Nova").font(.system(size: 52, weight: .heavy)).tracking(-1).minimumScaleFactor(0.6)
-            Text("Tu DJ personal con IA. Pone tus favoritas y lo que todavía no conoces, y te cuenta por qué.")
-                .font(.body).multilineTextAlignment(.center).opacity(0.88)
-            Spacer(minLength: 10)
-            HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(radio.djPreparando ? "Preparando…" : radio.alAire ? "Nova está hablando" : suena ? (r.actual?.nombre ?? "Sonando con Nova") : "Lista para empezar")
+                    .font(.headline).lineLimit(1)
+                Text(radio.djPreparando ? radio.estadoPreparacionDJ : radio.alAire ? radio.djTexto : suena ? (r.actual?.artista ?? "") : "Toca «Escuchar» y Nova arma tu sesión con lo que te gusta.")
+                    .font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(3)
+            }
+            HStack(spacing: 10) {
                 Button {
                     if radio.djPreparando { radio.cancelarPreparacionDJ() }
-                    else if radio.djActivo && Reproductor.compartido.contexto == "dj" { Reproductor.compartido.alternar() }
+                    else if suena { r.alternar() }
                     else { Task { await radio.escucharDJ() } }
                 } label: {
-                    Image(systemName: radio.djPreparando ? "xmark" : (radio.djActivo && Reproductor.compartido.contexto == "dj" && Reproductor.compartido.quiereReproducir ? "pause.fill" : "play.fill"))
-                        .font(.system(size: 28, weight: .bold)).foregroundStyle(.black)
-                        .frame(width: 72, height: 72).background(.white, in: Circle()).shadow(color: .black.opacity(0.4), radius: 16, y: 8)
-                }.accessibilityIdentifier("dj.escuchar").accessibilityLabel(radio.djPreparando ? "Cancelar" : "Escuchar a Nova")
-                if radio.djActivo && Reproductor.compartido.contexto == "dj" {
-                    Button { Task { await radio.cambiarOnda() } } label: { Label("Cambiar de onda", systemImage: "shuffle") }
-                        .buttonStyle(BotonVidrio())
+                    Label(radio.djPreparando ? "Cancelar" : (suena && r.quiereReproducir ? "Pausar" : (suena ? "Seguir" : "Escuchar")),
+                          systemImage: radio.djPreparando ? "xmark" : (suena && r.quiereReproducir ? "pause.fill" : "play.fill"))
+                        .font(.headline).foregroundStyle(Color(red: 0.02, green: 0.13, blue: 0.11))
+                        .padding(.horizontal, 22).frame(height: 46)
+                        .background(Capsule().fill(Tema.nova))
+                }.buttonStyle(.plain).accessibilityIdentifier("dj.escuchar")
+                if suena {
+                    Button { Task { await radio.cambiarOnda() } } label: { Label("Otra onda", systemImage: "shuffle") }.buttonStyle(BotonVidrio())
                 }
+                Button { verPedido = true } label: { Label("Pedir", systemImage: "mic.fill") }.buttonStyle(BotonVidrio())
             }
-            Button { verPedido = true } label: { Label("Pídele algo", systemImage: "mic.fill") }.buttonStyle(BotonVidrio())
-            if radio.djPreparando { Text(radio.estadoPreparacionDJ).font(.footnote).opacity(0.85) }
         }
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 420).padding(.vertical, 18).padding(.horizontal, 20)
-        .background { FondoDJ(rapido: radio.djActivo || radio.djPreparando) }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Tema.superficieNova))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(suena || radio.djPreparando ? Tema.nova.opacity(0.5) : .white.opacity(0.08), lineWidth: 1))
         .sheet(isPresented: $verPedido) { PedidoDJHoja() }
         .sheet(isPresented: $verAjustes) { AjustesDJHoja() }
     }
 
-    /// Voces de Nova a la vista: elegir con un toque y escuchar una muestra.
+    /// Voces de Nova: un toque en la tarjeta la elige (se marca al instante); «Escuchar» pone una muestra corta.
     private var vocesVisibles: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Voz").font(.title2.weight(.bold))
+            Text("Voz de Nova").font(.title2.weight(.bold))
+            Text("Toca una voz para elegirla. «Escuchar» pone una muestra.").font(.footnote).foregroundStyle(Tema.secundario)
             if let a = radio.avisoGemini { Label(a, systemImage: "clock").font(.footnote).foregroundStyle(.yellow) }
-            VStack(spacing: 0) {
-                ForEach(Array(radio.vocesDJ.enumerated()), id: \.offset) { k, v in
-                    HStack(spacing: 12) {
-                        Button { Task { await radio.cambiarVozDJ(v.id) } } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: radio.vozDJ == v.id ? "largecircle.fill.circle" : "circle").foregroundStyle(radio.vozDJ == v.id ? Color.accentColor : .secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(v.nombre.components(separatedBy: " · ").first ?? v.nombre).font(.subheadline.weight(.semibold))
-                                    Text(v.nombre.replacingOccurrences(of: " · español · Supertonic", with: " · voz local").components(separatedBy: " · ").dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Button { Task { if v.id == "telefono" { await radio.probarVozTelefono() } else { await radio.cambiarVozDJ(v.id); await radio.probarVozDJ() } } } label: {
-                            Image(systemName: "play.fill").font(.footnote).frame(width: 36, height: 36).background(Circle().fill(Color.white.opacity(0.08)))
-                        }.buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .overlay(alignment: .top) { if k > 0 { Divider().padding(.leading, 46) } }
-                }
+            if radio.vocesDJ.isEmpty {
+                HStack { ProgressView(); Text("Cargando voces…").font(.subheadline).foregroundStyle(Tema.secundario) }
             }
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                ForEach(radio.vocesDJ) { v in TarjetaVozNova(voz: v) }
+            }
         }
     }
 
@@ -196,10 +190,6 @@ struct RadioIAVista: View {
 
     private var cabecera: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Con IA", systemImage: "sparkles")
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .background(Capsule().fill(.white.opacity(0.16)))
             Text("Estaciones").font(.system(size: 30, weight: .heavy))
             Text("Una estación de un artista, género o ánimo, con un locutor que presenta cada canción.")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.82))
@@ -223,9 +213,9 @@ struct RadioIAVista: View {
                 Button { crear(semilla) } label: {
                     Label(creando ? "Creando…" : "Crear y escuchar", systemImage: "play.fill")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color(red: 0.02, green: 0.13, blue: 0.11))
                         .padding(.horizontal, 16).frame(minHeight: 46)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.nova))
                 }
                 .disabled(creando)
             }
@@ -242,19 +232,7 @@ struct RadioIAVista: View {
         }
         .foregroundStyle(.white)
         .padding(20)
-        .background {
-            ZStack {
-                Color(red: 0.04, green: 0.04, blue: 0.08)
-                AngularGradient(colors: [.purple, .pink, .orange, .mint, .cyan, .purple], center: .center)
-                    .blur(radius: 50)
-                    .scaleEffect(1.8)
-                    .rotationEffect(.degrees(girar ? 360 : 0))
-                    .opacity(0.9)
-                LinearGradient(colors: [.black.opacity(0.3), .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .onAppear { withAnimation(.linear(duration: 18).repeatForever(autoreverses: false)) { girar = true } }
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Tema.superficieNova))
     }
 
     private func colores(_ texto: String) -> [Color] {
@@ -475,37 +453,73 @@ struct Estrellas: View {
 
 // MARK: - DJ como Spotify
 
-/// Fondo vivo del DJ: manchas de color que flotan (más rápido mientras suena).
+/// Fondo del DJ: liso, con un toque del color de Nova (sin animación: no gasta batería ni frena los toques).
 struct FondoDJ: View {
     var rapido = false
     var body: some View {
-        TimelineView(.animation) { t in
-            let x = t.date.timeIntervalSinceReferenceDate / (rapido ? 6 : 14)
-            ZStack {
-                Color(red: 0.11, green: 0.11, blue: 0.12)
-                Circle().fill(Color(red: 0.13, green: 0.83, blue: 0.93).opacity(0.22)).frame(width: 320).blur(radius: 80)
-                    .offset(x: -110 + sin(x) * 50, y: -200 + cos(x * 0.8) * 40)
-                Circle().fill(Color(red: 0.55, green: 0.36, blue: 0.96).opacity(0.22)).frame(width: 340).blur(radius: 80)
-                    .offset(x: 120 + cos(x * 0.9) * 50, y: 20 + sin(x * 1.1) * 50)
-                Circle().fill(Color(red: 0.93, green: 0.28, blue: 0.6).opacity(0.14)).frame(width: 300).blur(radius: 80)
-                    .offset(x: -60 + sin(x * 1.2) * 40, y: 240 + cos(x) * 40)
-            }
+        ZStack {
+            Color(red: 0.07, green: 0.07, blue: 0.08)
+            LinearGradient(colors: [Tema.nova.opacity(rapido ? 0.16 : 0.1), .clear], startPoint: .top, endPoint: .center)
         }
     }
 }
 
-/// Barras de sonido del DJ.
+/// Barras de sonido del DJ (solo se mueven mientras Nova está activa).
 struct OndasDJ: View {
     var activa = false
+    var color: Color = .white
     var body: some View {
-        TimelineView(.animation) { t in
-            let x = t.date.timeIntervalSinceReferenceDate * (activa ? 5 : 2)
-            HStack(spacing: 6) {
-                ForEach(0..<9, id: \.self) { i in
-                    Capsule().fill(.white).frame(width: 8, height: 18 + 50 * abs(sin(x + Double(i) * 0.7)))
-                }
-            }.frame(maxHeight: .infinity)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !activa)) { t in
+            let x = t.date.timeIntervalSinceReferenceDate * 5
+            GeometryReader { g in
+                let n = 5, ancho = g.size.width / CGFloat(n * 2 - 1)
+                HStack(spacing: ancho) {
+                    ForEach(0..<n, id: \.self) { i in
+                        Capsule().fill(color)
+                            .frame(width: ancho, height: g.size.height * (activa ? 0.3 + 0.7 * abs(sin(x + Double(i) * 0.7)) : 0.35))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }.accessibilityHidden(true)
+    }
+}
+
+/// Tarjeta de una voz de Nova: elegir (marca al instante) y «Escuchar» con estado (preparando / sonando / detener).
+struct TarjetaVozNova: View {
+    let voz: VozRadio
+    @State private var radio = RadioIA.compartida
+    private var partes: [String] { voz.nombre.replacingOccurrences(of: " · español · Supertonic", with: " · voz local").components(separatedBy: " · ") }
+    var body: some View {
+        let elegida = radio.vozDJ == voz.id
+        let preparando = radio.vozPreparando == voz.id
+        let sonando = radio.vozSonando == voz.id
+        VStack(alignment: .leading, spacing: 10) {
+            Button { Task { await radio.cambiarVozDJ(voz.id) } } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: elegida ? "checkmark.circle.fill" : "circle")
+                        .font(.title3).foregroundStyle(elegida ? Tema.nova : .white.opacity(0.3))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(partes.first ?? voz.nombre).font(.subheadline.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+                        Text(partes.dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(elegida ? .isSelected : [])
+            Button { Task { await radio.probarVozDJ(voz.id) } } label: {
+                HStack(spacing: 6) {
+                    if preparando { ProgressView().controlSize(.mini).tint(.white) } else { Image(systemName: sonando ? "stop.fill" : "play.fill").font(.caption) }
+                    Text(preparando ? "Preparando…" : sonando ? "Detener" : "Escuchar").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(sonando ? Color(red: 0.02, green: 0.13, blue: 0.11) : .white)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(Capsule().fill(sonando ? Tema.nova : .white.opacity(0.1)))
+            }.buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(elegida ? Tema.nova.opacity(0.1) : Tema.superficieNova))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(elegida ? Tema.nova : .white.opacity(0.08), lineWidth: 1.5))
+        .animation(.easeOut(duration: 0.2), value: elegida)
     }
 }
 
@@ -584,8 +598,8 @@ struct AjustesDJHoja: View {
                                 }
                             }.buttonStyle(.borderless)
                             Spacer()
-                            Button { Task { if v.id == "telefono" { await radio.probarVozTelefono() } else { await radio.cambiarVozDJ(v.id); await radio.probarVozDJ() } } } label: {
-                                Image(systemName: "play.circle")
+                            Button { Task { await radio.probarVozDJ(v.id) } } label: {
+                                Image(systemName: radio.vozSonando == v.id ? "stop.circle" : radio.vozPreparando == v.id ? "hourglass" : "play.circle")
                             }.buttonStyle(.borderless)
                         }
                     }
@@ -633,25 +647,39 @@ struct VozEnIphoneSeccion: View {
                     Toggle("Usar esta voz para Nova", isOn: Binding(get: { local.activa && radio.vozDJ == "telefono" }, set: { on in
                         local.activa = on
                         Task { await radio.cambiarVozDJ(on ? "telefono" : "supertonic-f3") }
-                    }))
+                    })).tint(Tema.nova)
                     HStack {
-                        Button { Task { await radio.probarVozLocal() } } label: { Label("Escuchar", systemImage: "play.fill") }.buttonStyle(.bordered)
+                        Button { Task { await radio.probarVozLocal() } } label: {
+                            HStack(spacing: 6) {
+                                if radio.vozPreparando == "local" { ProgressView().controlSize(.mini) } else { Image(systemName: "play.fill") }
+                                Text(radio.vozPreparando == "local" ? "Generando…" : "Escuchar")
+                            }
+                        }.buttonStyle(.bordered).disabled(radio.vozPreparando == "local")
                         Spacer()
                         Button(role: .destructive) { local.borrar() } label: { Text("Borrar (libera espacio)") }.font(.footnote)
                     }
                 } else if local.descargando {
-                    ProgressView(value: local.progreso) { Text("Descargando la voz… \(Int(local.progreso * 100)) %").font(.footnote) }
+                    ProgressView(value: local.progreso).tint(Tema.nova)
+                    HStack {
+                        Text(local.estadoDescarga.isEmpty ? "Descargando…" : local.estadoDescarga).font(.footnote).monospacedDigit()
+                        Spacer()
+                        Text("\(Int(local.progreso * 100)) %").font(.footnote.weight(.bold)).monospacedDigit()
+                    }
+                    Text("Puedes salir de esta pantalla; sigue descargando mientras la app esté abierta.").font(.caption).foregroundStyle(.secondary)
                     Button("Cancelar") { local.cancelar() }.font(.footnote)
                 } else {
                     Button { local.descargar() } label: {
                         Label(local.tamanoTotal > 0 ? "Descargar la voz (\(ByteCountFormatter.string(fromByteCount: local.tamanoTotal, countStyle: .file)))" : "Descargar la voz", systemImage: "arrow.down.circle.fill")
-                    }.buttonStyle(.borderedProminent)
+                            .font(.headline).foregroundStyle(Color(red: 0.02, green: 0.13, blue: 0.11))
+                            .frame(maxWidth: .infinity).frame(height: 46)
+                            .background(Capsule().fill(Tema.nova))
+                    }.buttonStyle(.plain)
                     Text("Se descarga una sola vez desde tu servidor. Mejor con Wi-Fi.").font(.caption).foregroundStyle(.secondary)
-                    if let e = local.error { Text(e).font(.caption).foregroundStyle(.red) }
                 }
+                if let e = local.error, !local.descargando { Label(e, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.superficieNova))
         }
         .task { if !local.instalada { await local.consultarTamano() } }
     }

@@ -9,6 +9,10 @@ enum Tema {
     static let texto = Color(red: 0.98, green: 0.98, blue: 0.98)
     static let secundario = Color.white.opacity(0.6)
     static let lila = Color(red: 0.706, green: 0.647, blue: 1.0)
+    /// Nova (el DJ): un solo color de acento, verde agua, sobre superficies oscuras lisas.
+    static let nova = Color(red: 0.176, green: 0.831, blue: 0.749)
+    static let novaOscuro = Color(red: 0.06, green: 0.18, blue: 0.17)
+    static let superficieNova = Color(red: 0.086, green: 0.086, blue: 0.094)
     /// Color de acento elegido en «Color de la app» (los mismos de la web). Por defecto Cielo, el celeste de siempre.
     static var celeste: Color { acentos.first { $0.nombre == acentoGuardado }?.color ?? acentos[2].color }
     static let acentoPorDefecto = "Cielo"

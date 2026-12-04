@@ -93,12 +93,20 @@ enum AutomixPlan {
         return comp.min { abs($0 - t) < abs($1 - t) } ?? t
     }
 
+    /// El compás que empieza en t o justo antes.
+    static func compasAntes(_ an: AnalisisMezcla, _ t: Double) -> Double {
+        guard let comp = an.compases, let primero = comp.first else { return t }
+        return comp.last { $0 <= t + 0.05 } ?? primero
+    }
+
+    /// Como un DJ: en automático las dos conviven 16–32 compases; si no cabe, la salida se adelanta a un compás
+    /// (en vez de acortar la mezcla) y nunca se usa un corte o eco corto.
     static func planear(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ o: TransicionMezcla = .init(), duracionA: Double? = nil) -> Plan {
         let durA = duracionA ?? A.duracion ?? 0
         let r = ritmoEntre(A, B)
         let tempoOk = r.map { abs($0 - 1) <= 0.08 } ?? false
         let ritmo = tempoOk && o.tempo != false ? (r ?? 1) : 1
-        let salida = o.salida ?? A.salida ?? max(0, durA - 10)
+        var salida = o.salida ?? A.salida ?? max(0, durA - 20)
         let entrada = o.entrada ?? B.entrada ?? 0
         let barraA = (A.periodo ?? 0.5) * 4
         let tono = compatCamelot(A.camelot, B.camelot)
@@ -106,18 +114,24 @@ enum AutomixPlan {
         let auto = estilo == nil
         if estilo == nil {
             let gA = gravesEn(A, salida), gB = gravesEn(B, entrada)
-            if tempoOk && gA > 0.3 && gB > 0.3 { estilo = tono >= 0.6 ? "mezcla" : "filtro" }
-            else if tempoOk { estilo = "fundido" }
-            else if gA > 0.45 { estilo = "eco" }
+            if tempoOk && gA > 0.25 && gB > 0.25 { estilo = tono >= 0.6 ? "mezcla" : "filtro" }
+            else if tempoOk { estilo = "mezcla" }
             else { estilo = "fundido" }
         }
         let e = estilo ?? "fundido"
-        let base = ["mezcla": 16, "filtro": 8, "subida": 8, "eco": 4, "fundido": 8, "corte": 1][e] ?? 8
+        let base = ["mezcla": 16, "filtro": 16, "subida": 8, "eco": 4, "fundido": 8, "corte": 1][e] ?? 8
         var compases = o.compases ?? base
-        if o.compases == nil && e == "mezcla" && (B.introCompases ?? 8) < 4 { compases = 8 }
+        if o.compases == nil {
+            if e == "mezcla" && (B.introCompases ?? 0) >= 16 && (A.largoSalida ?? 0) >= 16 { compases = 32 }
+            if e == "fundido" { compases = max(4, Int((16 / barraA).rounded())) }
+        }
         if e == "mezcla" || e == "filtro" || e == "fundido" {
-            let quedan = Int((durA - salida) / barraA)
-            compases = max(2, min(compases, quedan))
+            let fin = durA - 0.5
+            if o.salida == nil && fin - salida < Double(compases) * barraA {
+                salida = max(compasAntes(A, fin - Double(compases) * barraA), durA * 0.55)
+            }
+            let quedan = Int((fin - salida) / barraA)
+            compases = max(4, min(compases, quedan))
         }
         return Plan(estilo: e, compases: compases, salida: salida, entrada: entrada, ritmo: ritmo, barra: barraA / ritmo,
                     tempoOk: tempoOk, tono: tono, auto: auto)

@@ -428,7 +428,11 @@ struct PlaylistVista: View {
     @State private var invitandoColaborador = false
     @State private var usuarioColaborador = ""
     @State private var confirmarSalir = false
+    @State private var mix: MixPlaylist?
+    @State private var transicionAbierta: IndiceMix?
     @Environment(\.dismiss) private var cerrar
+
+    private struct IndiceMix: Identifiable { let id: Int }
 
     var body: some View {
         Group {
@@ -463,6 +467,9 @@ struct PlaylistVista: View {
         .confirmationDialog("¿Salir de esta playlist?", isPresented: $confirmarSalir, titleVisibility: .visible) {
             Button("Salir", role: .destructive) { Task { await salirDeColaborar() } }
         } message: { Text("Ya no la verás en tu biblioteca ni podrás agregar canciones.") }
+        .sheet(item: $transicionAbierta) { x in
+            if let mix, let p = playlist, x.id + 1 < p.canciones.count { EditorTransicion(mix: mix, canciones: p.canciones, i: x.id) }
+        }
         .confirmationDialog("¿Borrar esta playlist?", isPresented: $confirmarBorrar, titleVisibility: .visible) {
             Button("Borrar", role: .destructive) { Task { await borrar() } }
         } message: { Text("No se puede deshacer.") }
@@ -498,6 +505,7 @@ struct PlaylistVista: View {
             let nueva: Playlist = try await API.get("/api/playlists/\(id)")
             playlist = nueva
             Reproductor.compartido.ultimaPlaylistVista = nueva.id
+            if mix == nil { let m = MixPlaylist(playlistId: nueva.id); mix = m; await m.cargar(nueva.canciones) }
             error = nil
             if nueva.propia, let semilla = nueva.canciones.last {
                 let excluir = nueva.canciones.map { String($0.id) }.joined(separator: ",")
@@ -526,13 +534,7 @@ struct PlaylistVista: View {
                         }
                     }
                     BotonDescargarLista(canciones: p.canciones)
-                    if p.canciones.count > 1 {
-                        NavigationLink { MezcladorVista(playlistId: p.id) } label: {
-                            Text("Mix").font(.subheadline.weight(.bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)))
-                        }
-                    }
+                    if p.canciones.count > 1, let mix { BotonMix(mix: mix, canciones: p.canciones) }
                     menu(p)
                 }
                 if let d = p.descripcion, !d.isEmpty {
@@ -547,6 +549,12 @@ struct PlaylistVista: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                }
+                if let mix, mix.activo, p.canciones.count > 1 {
+                    BarraMix(mix: mix, canciones: p.canciones) { nuevo in
+                        if var q = playlist { q.canciones = nuevo; withAnimation { playlist = q } }
+                    }
                     .padding(.horizontal)
                 }
                 if p.canciones.isEmpty {
@@ -565,6 +573,9 @@ struct PlaylistVista: View {
                                         Label("Quitar de esta playlist", systemImage: "minus.circle")
                                     }
                                 }
+                            }
+                            if let mix, mix.activo, i + 1 < p.canciones.count {
+                                TransicionMixFila(mix: mix, a: c, b: p.canciones[i + 1]) { transicionAbierta = IndiceMix(id: i) }
                             }
                         }
                     }

@@ -1,167 +1,89 @@
 import SwiftUI
 
-/// Mezclador de una playlist (como «Mix» de Spotify), igual que la web (#/mezclador/id): BPM y tonalidad de cada
-/// canción, la transición entre cada par (estilo, compases, salida y entrada en el compás, tempo igualado) con las
-/// formas de onda, «Orden inteligente» por tempo y tonalidad y escuchar la transición. Lo guardado lo usa el Automix.
-struct MezcladorVista: View {
+/// Mix de una playlist, como el de Spotify, dentro de la misma pantalla de la playlist (igual que la web):
+///  · Botón «Mix»: lo activa o lo apaga para esa playlist (se guarda en el servidor; si no la editas, solo para ti).
+///  · Con el Mix activo, entre cada canción aparece su transición (estilo, duración, BPM y tonalidad).
+///  · Tocar una transición abre una hoja sencilla: estilos de un toque, duración con un deslizador, arrastrar la onda
+///    para mover el punto de mezcla e igualar el tempo. Cada cambio se guarda solo y se escucha al instante.
+@MainActor @Observable
+final class MixPlaylist {
     let playlistId: Int
+    var activo = false
+    var editable = false
+    var transiciones: [String: TransicionMezcla] = [:]
+    var analisis: [Int: AnalisisMezcla] = [:]
+    var cargado = false
+    @ObservationIgnored private var sondeo: Task<Void, Never>?
 
-    @State private var playlist: Playlist?
-    @State private var canciones: [Cancion] = []
-    @State private var analisis: [Int: AnalisisMezcla] = [:]
-    @State private var transiciones: [String: TransicionMezcla] = [:]
-    @State private var editable = false
-    @State private var editando: Int?
-    @State private var error: String?
-    @State private var reproductor = Reproductor.compartido
-
-    private struct Lote: Decodable { let analisis: [String: AnalisisMezcla]?; let pendientes: Int? }
-    private struct Datos: Decodable { let transiciones: [String: TransicionMezcla]?; let editable: Bool? }
+    private struct Lote: Decodable { let analisis: [String: AnalisisMezcla]? }
+    private struct Datos: Decodable { let transiciones: [String: TransicionMezcla]?; let activo: Bool?; let editable: Bool? }
     private struct Orden: Decodable { let ids: [Int]; let analizadas: Int? }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                cabecera
-                if !reproductor.automix {
-                    Text("El Automix está apagado: actívalo en Tú › Ajustes › Reproducción para oír estas transiciones.")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(canciones.enumerated()), id: \.element.id) { i, c in
-                        fila(c)
-                        if i + 1 < canciones.count { transicion(i) }
-                    }
-                }
-            }
-            .padding()
+    init(playlistId: Int) { self.playlistId = playlistId }
+
+    private var claveLocal: String { "mixLocal-\(playlistId)" }
+
+    func cargar(_ canciones: [Cancion]) async {
+        if let d: Datos = try? await API.get("/api/playlists/\(playlistId)/mezcla") {
+            transiciones = d.transiciones ?? [:]
+            editable = d.editable ?? false
+            activo = editable ? (d.activo ?? false) : ((d.activo ?? false) || UserDefaults.standard.bool(forKey: claveLocal))
         }
-        .background(Tema.fondo)
-        .navigationTitle("Mix")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await cargar() }
-        .sheet(item: Binding(get: { editando.map { Indice(id: $0) } }, set: { editando = $0?.id })) { x in
-            EditorTransicion(a: canciones[x.id], b: canciones[x.id + 1], A: analisis[canciones[x.id].id], B: analisis[canciones[x.id + 1].id],
-                             inicial: transiciones["\(canciones[x.id].id)-\(canciones[x.id + 1].id)"] ?? TransicionMezcla(),
-                             editable: editable,
-                             escuchar: { t, desde in escuchar(x.id, t, desde) },
-                             guardar: { t in Task { await guardar(x.id, t) } })
-                .presentationDetents([.large])
-        }
+        cargado = true
+        Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: activo)
+        if activo { vigilar(canciones) }
     }
 
-    private struct Indice: Identifiable { let id: Int }
-
-    private var cabecera: some View {
-        let analizadas = canciones.filter { analisis[$0.id]?.esValido == true }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("MIX").font(.caption.weight(.heavy)).tracking(2)
-                .foregroundStyle(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing))
-            Text(playlist?.nombre ?? "Playlist").font(.largeTitle.weight(.bold))
-            Text("Transiciones como un DJ: tempo igualado, entrada en el compás y cambio de graves. \(analizadas)/\(canciones.count) canciones analizadas.")
-                .font(.subheadline).foregroundStyle(Tema.secundario)
-            HStack {
-                Button {
-                    reproductor.automix = true
-                    reproductor.ultimaPlaylistVista = playlistId
-                    reproductor.reproducir(canciones, desde: 0, contexto: "playlist")
-                } label: { Label("Reproducir mezcla", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent).tint(.pink)
-                if editable {
-                    Button { Task { await ordenar() } } label: { Label("Orden inteligente", systemImage: "wand.and.stars") }
-                        .buttonStyle(.bordered)
-                }
-            }
-            if let error { Text(error).font(.footnote).foregroundStyle(Tema.peligro) }
-        }
+    func alternar(_ canciones: [Cancion]) async {
+        activo.toggle()
+        Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: activo)
+        Avisos.compartido.mostrar(activo ? "Mix activado: esta playlist suena mezclada como un DJ" : "Mix desactivado")
+        if editable {
+            do { try await enviar(["activo": activo]) } catch { Avisos.compartido.error(error) }
+        } else { UserDefaults.standard.set(activo, forKey: claveLocal) }
+        if activo { vigilar(canciones) } else { sondeo?.cancel() }
     }
 
-    private func fila(_ c: Cancion) -> some View {
-        let a = analisis[c.id]
-        let detalle = a?.esValido == true ? "\(Int((a?.bpm ?? 0).rounded())) BPM · \(a?.camelot ?? "")" : (a?.valido == false ? "Sin compás claro" : "Analizando…")
-        return FilaCancion(cancion: c, detalle: detalle) {
-            reproductor.ultimaPlaylistVista = playlistId
-            if let i = canciones.firstIndex(of: c) { reproductor.reproducir(canciones, desde: i, contexto: "playlist") }
-        }
-    }
-
-    private func transicion(_ i: Int) -> some View {
-        let a = canciones[i], b = canciones[i + 1]
-        let clave = "\(a.id)-\(b.id)"
-        return Button { editando = i } label: {
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 1).fill(LinearGradient(colors: [.pink, .blue], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 2, height: 38).padding(.leading, 26)
-                if let A = analisis[a.id], let B = analisis[b.id], A.esValido, B.esValido {
-                    let p = AutomixPlan.planear(A, B, transiciones[clave] ?? TransicionMezcla())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(p.auto ? "Auto · " : "")\(AutomixPlan.nombre(p.estilo)) · \(p.compases) compases")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(p.auto ? Tema.texto : .purple)
-                        Text("\(Int((A.bpm ?? 0).rounded()))→\(Int((B.bpm ?? 0).rounded())) BPM\(p.ritmo != 1 ? " · tempo igualado" : p.tempoOk ? "" : " · tempos lejanos") · \(A.camelot ?? "")→\(B.camelot ?? "")")
-                            .font(.caption).foregroundStyle(p.tono >= 0.85 ? .green : p.tono >= 0.6 ? .orange : .red)
-                    }
-                } else {
-                    Text("Transición pendiente del análisis").font(.caption).foregroundStyle(Tema.secundario)
-                }
-                Spacer()
-                Image(systemName: "slider.horizontal.3").foregroundStyle(Tema.secundario)
-            }
-            .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func cargar() async {
-        reproductor.ultimaPlaylistVista = playlistId
-        do {
-            let p: Playlist = try await API.get("/api/playlists/\(playlistId)")
-            playlist = p
-            canciones = p.canciones.filter { $0.id > 0 }
-            if let d: Datos = try? await API.get("/api/playlists/\(playlistId)/mezcla") {
-                transiciones = d.transiciones ?? [:]
-                editable = d.editable ?? false
-            }
+    /// Pide los análisis que faltan (y vuelve a preguntar cada 10 s mientras falten).
+    func vigilar(_ canciones: [Cancion]) {
+        sondeo?.cancel()
+        sondeo = Task { [weak self] in
             for _ in 0..<60 {
-                await traerAnalisis()
-                if canciones.allSatisfy({ analisis[$0.id] != nil }) || Task.isCancelled { break }
+                guard let self, !Task.isCancelled, self.activo else { return }
+                await self.traerAnalisis(canciones)
+                if canciones.allSatisfy({ self.analisis[$0.id] != nil }) { return }
                 try? await Task.sleep(for: .seconds(10))
             }
-        } catch is CancellationError {
-        } catch { self.error = error.localizedDescription }
+        }
     }
 
-    private func traerAnalisis() async {
-        let faltan = canciones.map(\.id).filter { analisis[$0] == nil }
-        guard !faltan.isEmpty else { return }
+    private func traerAnalisis(_ canciones: [Cancion]) async {
+        let faltan = canciones.map(\.id).filter { $0 > 0 && analisis[$0] == nil }
         var i = 0
         while i < faltan.count {
             let trozo = faltan[i..<min(faltan.count, i + 250)].map(String.init).joined(separator: ",")
             if let r: Lote = try? await API.get("/api/mezcla/lote?ids=\(trozo)") {
                 for (k, v) in r.analisis ?? [:] {
-                    if let id = Int(k) { analisis[id] = v; reproductor.guardarAnalisis(id, v) }
+                    if let id = Int(k) { analisis[id] = v; Reproductor.compartido.guardarAnalisis(id, v) }
                 }
             }
             i += 250
         }
     }
 
-    private func ordenar() async {
-        do {
-            let r: Orden = try await API.enviar("POST", "/api/playlists/\(playlistId)/mezcla/ordenar", ["ids": canciones.map(\.id)])
-            let porId = Dictionary(canciones.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let nuevo = r.ids.compactMap { porId[$0] }
-            let _: Playlist = try await API.enviar("PUT", "/api/playlists/\(playlistId)/orden", ["ids": nuevo.map(\.id)])
-            withAnimation { canciones = nuevo }
-            Avisos.compartido.mostrar("Playlist ordenada para mezclar")
-        } catch { Avisos.compartido.error(error) }
+    func plan(_ a: Cancion, _ b: Cancion) -> AutomixPlan.Plan? {
+        guard let A = analisis[a.id], let B = analisis[b.id], A.esValido, B.esValido else { return nil }
+        return AutomixPlan.planear(A, B, transiciones["\(a.id)-\(b.id)"] ?? TransicionMezcla())
     }
 
-    private func guardar(_ i: Int, _ t: TransicionMezcla) async {
-        let clave = "\(canciones[i].id)-\(canciones[i + 1].id)"
-        var nuevas = transiciones
-        if t.vacia { nuevas.removeValue(forKey: clave) } else { nuevas[clave] = t }
+    /// Cambio en el editor: se usa enseguida en el reproductor y se guarda (si la playlist es tuya).
+    func cambiar(_ a: Cancion, _ b: Cancion, _ t: TransicionMezcla) {
+        let clave = "\(a.id)-\(b.id)"
+        if t.vacia { transiciones.removeValue(forKey: clave) } else { transiciones[clave] = t }
+        Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: activo)
+        guard editable else { return }
         var cuerpo: [String: Any] = [:]
-        for (k, v) in nuevas {
+        for (k, v) in transiciones {
             var x: [String: Any] = ["estilo": v.estilo ?? "auto"]
             if let c = v.compases { x["compases"] = c }
             if let s = v.salida { x["salida"] = s }
@@ -169,187 +91,322 @@ struct MezcladorVista: View {
             if let tm = v.tempo { x["tempo"] = tm }
             cuerpo[k] = x
         }
-        do {
-            let r: Datos = try await API.enviar("PUT", "/api/playlists/\(playlistId)/mezcla", ["transiciones": cuerpo])
-            transiciones = r.transiciones ?? nuevas
-            reproductor.fijarTransiciones(playlistId, transiciones)
-            Avisos.compartido.mostrar("Transición guardada")
-        } catch { Avisos.compartido.error(error) }
+        Task { do { try await enviar(["transiciones": cuerpo]) } catch { Avisos.compartido.mostrar("No se pudo guardar el Mix") } }
     }
 
-    private func escuchar(_ i: Int, _ t: TransicionMezcla, _ desde: Double) {
-        var prueba = transiciones
-        prueba["\(canciones[i].id)-\(canciones[i + 1].id)"] = t
-        reproductor.fijarTransiciones(playlistId, prueba)
-        reproductor.automix = true
-        reproductor.ultimaPlaylistVista = playlistId
-        reproductor.reproducir(canciones, desde: i, contexto: "playlist")
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(900))
-            reproductor.buscar(desde)
+    private func enviar(_ cuerpo: [String: Any]) async throws {
+        let _: Datos = try await API.enviar("PUT", "/api/playlists/\(playlistId)/mezcla", cuerpo)
+    }
+
+    /// Orden inteligente por tempo y tonalidad (devuelve el orden nuevo ya guardado).
+    func ordenar(_ canciones: [Cancion]) async -> [Cancion]? {
+        do {
+            let r: Orden = try await API.enviar("POST", "/api/playlists/\(playlistId)/mezcla/ordenar", ["ids": canciones.map(\.id)])
+            let porId = Dictionary(canciones.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let nuevo = r.ids.compactMap { porId[$0] }
+            let _: Playlist = try await API.enviar("PUT", "/api/playlists/\(playlistId)/orden", ["ids": nuevo.map(\.id)])
+            Avisos.compartido.mostrar("Playlist ordenada para mezclar")
+            return nuevo
+        } catch { Avisos.compartido.error(error); return nil }
+    }
+
+    /// Escuchar una transición: empieza la canción unos segundos antes del punto de mezcla.
+    func escuchar(_ canciones: [Cancion], _ i: Int, _ t: TransicionMezcla) {
+        guard i + 1 < canciones.count, let A = analisis[canciones[i].id], let B = analisis[canciones[i + 1].id] else { return }
+        let p = AutomixPlan.planear(A, B, t)
+        let previo = (p.estilo == "subida" || p.ritmo != 1) ? 8 * (A.periodo ?? 0.5) * 4 : 0
+        let desde = max(0, p.salida - previo - 6)
+        let r = Reproductor.compartido
+        r.ultimaPlaylistVista = playlistId
+        if !activo { activo = true; Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: true) }
+        if r.contexto == "playlist", r.actual?.id == canciones[i].id, r.playlistMezcla == playlistId {
+            r.buscar(desde)
+            if !r.quiereReproducir { r.alternar() }
+        } else {
+            r.reproducir(canciones, desde: i, contexto: "playlist")
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                r.buscar(desde)
+            }
         }
-        Avisos.compartido.mostrar("Escuchando la transición…")
     }
 }
 
-/// Editor de una transición: formas de onda con compases, estilo, duración, puntos y tempo.
-struct EditorTransicion: View {
+/// Botón «Mix» de la cabecera de la playlist (se enciende en el mismo lugar, sin abrir otra pantalla).
+struct BotonMix: View {
+    let mix: MixPlaylist
+    let canciones: [Cancion]
+    var body: some View {
+        Button { Task { await mix.alternar(canciones) } } label: {
+            Label(mix.activo ? "Mix activado" : "Mix", systemImage: "arrow.triangle.merge")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(mix.activo ? .white : Tema.texto)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background {
+                    if mix.activo { Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)) }
+                    else { Capsule().stroke(.white.opacity(0.3)) }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(!mix.cargado)
+        .accessibilityAddTraits(mix.activo ? .isSelected : [])
+        .accessibilityHint("Mezcla esta playlist como un DJ")
+    }
+}
+
+/// Aviso debajo de la cabecera mientras el Mix está activo (con «Orden inteligente»).
+struct BarraMix: View {
+    let mix: MixPlaylist
+    let canciones: [Cancion]
+    let alOrdenar: ([Cancion]) -> Void
+    @State private var preguntar = false
+    var body: some View {
+        let analizadas = canciones.filter { mix.analisis[$0.id]?.esValido == true }.count
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.merge").foregroundStyle(.pink)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Mix activado").font(.subheadline.weight(.bold))
+                Text(analizadas < canciones.count ? "Analizando \(analizadas)/\(canciones.count) canciones…" : "Las canciones se mezclan como un DJ")
+                    .font(.caption).foregroundStyle(Tema.secundario)
+            }
+            Spacer()
+            if mix.editable && canciones.count > 2 {
+                Button { preguntar = true } label: { Label("Ordenar", systemImage: "wand.and.stars").font(.footnote.weight(.semibold)) }
+                    .buttonStyle(.bordered).tint(.pink)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [.pink.opacity(0.16), .purple.opacity(0.16)], startPoint: .leading, endPoint: .trailing)))
+        .confirmationDialog("¿Reordenar por tempo y tonalidad para que mezclen mejor?", isPresented: $preguntar, titleVisibility: .visible) {
+            Button("Orden inteligente") { Task { if let n = await mix.ordenar(canciones) { alOrdenar(n) } } }
+        }
+    }
+}
+
+/// La transición entre dos canciones de la lista (una pastilla, como en Spotify).
+struct TransicionMixFila: View {
+    let mix: MixPlaylist
     let a: Cancion, b: Cancion
-    let A: AnalisisMezcla?, B: AnalisisMezcla?
-    @State var t: TransicionMezcla
-    let editable: Bool
-    let escuchar: (TransicionMezcla, Double) -> Void
-    let guardar: (TransicionMezcla) -> Void
+    let abrir: () -> Void
+    var body: some View {
+        Button(action: abrir) {
+            HStack(spacing: 8) {
+                linea
+                if let p = mix.plan(a, b), let A = mix.analisis[a.id], let B = mix.analisis[b.id] {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.merge").foregroundStyle(.pink)
+                        Text("\(AutomixPlan.nombre(p.estilo)) · \(Int((Double(p.compases) * p.barra).rounded())) s").fontWeight(.semibold)
+                        Text("\(Int((A.bpm ?? 0).rounded()))→\(Int((B.bpm ?? 0).rounded())) · \(A.camelot ?? "")→\(B.camelot ?? "")")
+                            .foregroundStyle(p.tono >= 0.85 ? .green : p.tono >= 0.6 ? .yellow : .red)
+                    }
+                    .font(.caption).lineLimit(1)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(p.auto ? Color.white.opacity(0.07) : Color.pink.opacity(0.2)))
+                    .overlay(Capsule().stroke(Color.pink.opacity(0.35)))
+                } else {
+                    Text("Analizando la transición…").font(.caption).foregroundStyle(Tema.secundario)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .overlay(Capsule().stroke(.white.opacity(0.12)))
+                }
+                linea
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(mix.plan(a, b) == nil)
+        .accessibilityLabel("Transición de \(a.nombre) a \(b.nombre)")
+    }
+    private var linea: some View {
+        Rectangle().fill(LinearGradient(colors: [.clear, .pink.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 1)
+    }
+}
+
+/// Hoja de una transición (como la de Spotify): las dos ondas encimadas, estilos de un toque, duración, tempo.
+/// Cada cambio se guarda solo y, si «Escuchar al cambiar» está activo, suena al momento.
+struct EditorTransicion: View {
+    let mix: MixPlaylist
+    let canciones: [Cancion]
+    let i: Int
+    @State private var t: TransicionMezcla
+    @State private var compasesVista: Double
+    @State private var arrastre: Double?
+    @State private var tareaOir: Task<Void, Never>?
+    @AppStorage("mixEscucharAlCambiar") private var alCambiar = true
     @Environment(\.dismiss) private var cerrar
 
-    init(a: Cancion, b: Cancion, A: AnalisisMezcla?, B: AnalisisMezcla?, inicial: TransicionMezcla, editable: Bool,
-         escuchar: @escaping (TransicionMezcla, Double) -> Void, guardar: @escaping (TransicionMezcla) -> Void) {
-        self.a = a; self.b = b; self.A = A; self.B = B; _t = State(initialValue: inicial)
-        self.editable = editable; self.escuchar = escuchar; self.guardar = guardar
+    init(mix: MixPlaylist, canciones: [Cancion], i: Int) {
+        self.mix = mix; self.canciones = canciones; self.i = i
+        let inicial = mix.transiciones["\(canciones[i].id)-\(canciones[i + 1].id)"] ?? TransicionMezcla()
+        _t = State(initialValue: inicial)
+        _compasesVista = State(initialValue: Double(mix.plan(canciones[i], canciones[i + 1])?.compases ?? 16))
     }
+
+    private var a: Cancion { canciones[i] }
+    private var b: Cancion { canciones[i + 1] }
 
     var body: some View {
         NavigationStack {
-            if let A, let B, A.esValido, B.esValido {
-                let p = AutomixPlan.planear(A, B, t)
+            if let A = mix.analisis[a.id], let B = mix.analisis[b.id], A.esValido, B.esValido {
+                let p = AutomixPlan.planear(A, B, arrastre.map { (s: Double) -> TransicionMezcla in var x = t; x.salida = s; return x } ?? t)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 8) {
-                            Text("\(Int((A.bpm ?? 0).rounded())) → \(Int((B.bpm ?? 0).rounded())) BPM").chip()
-                            Text("\(A.camelot ?? "") → \(B.camelot ?? "") · \(p.tono >= 0.85 ? "compatibles" : p.tono >= 0.6 ? "a medias" : "chocan")")
-                                .chip(color: p.tono >= 0.85 ? .green : p.tono >= 0.6 ? .orange : .red)
-                        }
-                        Text("Sale: \(a.nombre) desde \(Formato.duracion(Int(p.salida)))").font(.footnote).foregroundStyle(Tema.secundario)
-                        OndaMezcla(an: A, punto: p.salida, largo: Double(p.compases) * (A.periodo ?? 0.5) * 4, color: .pink) { x in
-                            t.salida = min(max(AutomixPlan.alCompas(A, x), (A.duracion ?? 0) * 0.3), (A.duracion ?? 0) - 4)
-                        }
-                        mover(A, actual: p.salida) { t.salida = min($0, (A.duracion ?? 0) - 4) }
-                        Text("Entra: \(b.nombre) en \(Formato.duracion(Int(p.entrada)))").font(.footnote).foregroundStyle(Tema.secundario)
-                        OndaMezcla(an: B, punto: p.entrada, largo: Double(p.compases) * p.barra, color: .blue) { x in
-                            t.entrada = min(AutomixPlan.alCompas(B, x), (B.duracion ?? 0) * 0.5)
-                        }
-                        mover(B, actual: p.entrada) { t.entrada = min($0, (B.duracion ?? 0) * 0.5) }
-                        Text("ESTILO").font(.caption.weight(.heavy)).foregroundStyle(Tema.secundario)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
-                            ForEach(AutomixPlan.estilos) { e in
-                                Button {
-                                    t.estilo = e.id
-                                    if e.id == "auto" { t.compases = nil }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(e.id == "auto" ? "Automático · \(AutomixPlan.nombre(p.estilo))" : e.nombre).font(.subheadline.weight(.bold))
-                                        Text(e.desc).font(.caption2).foregroundStyle(Tema.secundario).multilineTextAlignment(.leading)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill((t.estilo ?? "auto") == e.id ? Color.purple.opacity(0.25) : Tema.tarjeta))
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke((t.estilo ?? "auto") == e.id ? Color.purple : Tema.linea))
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("\(a.nombre) → \(b.nombre)").font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(1)
+                        OndasEncimadas(A: A, B: B, plan: p)
+                            .frame(height: 132)
+                            .gesture(DragGesture(minimumDistance: 4)
+                                .onChanged { g in
+                                    guard mix.editable else { return }
+                                    let L = Double(p.compases) * p.barra
+                                    let ventana = max(12, L * 0.5) * 2 + L
+                                    let dt = -Double(g.translation.width / 320) * ventana
+                                    let base = t.salida ?? AutomixPlan.planear(A, B, t).salida
+                                    arrastre = min(max(AutomixPlan.alCompas(A, base + dt), (A.duracion ?? 0) * 0.3), (A.duracion ?? 0) - 4)
                                 }
-                                .buttonStyle(.plain)
+                                .onEnded { _ in
+                                    if let x = arrastre { t.salida = x; arrastre = nil; cambio() }
+                                })
+                        HStack {
+                            Label("Sale en \(Formato.duracion(Int(p.salida)))", systemImage: "circle.fill").foregroundStyle(.pink)
+                            Spacer()
+                            Label("Entra en \(Formato.duracion(Int(p.entrada)))", systemImage: "circle.fill").foregroundStyle(.blue)
+                        }.font(.caption).labelStyle(PuntoEtiqueta())
+                        if mix.editable { Text("Arrastra la onda para mover dónde empieza la mezcla.").font(.caption).foregroundStyle(Tema.secundario) }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(["auto", "mezcla", "filtro", "fundido", "subida", "eco", "corte"], id: \.self) { k in
+                                    let e = AutomixPlan.estilos.first { $0.id == k }
+                                    let elegido = (t.estilo ?? "auto") == k
+                                    Button {
+                                        t.estilo = k
+                                        if k == "auto" { t.compases = nil }
+                                        cambio()
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(e?.nombre ?? k).font(.subheadline.weight(.bold))
+                                            Text(k == "auto" ? "Elige: \(AutomixPlan.nombre(p.estilo))" : (e?.desc ?? ""))
+                                                .font(.caption2).foregroundStyle(Tema.secundario).lineLimit(2).multilineTextAlignment(.leading)
+                                        }
+                                        .frame(width: 124, alignment: .leading).padding(10)
+                                        .background(RoundedRectangle(cornerRadius: 12).fill(elegido ? Color.pink.opacity(0.18) : Tema.tarjeta))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(elegido ? Color.pink : Tema.linea, lineWidth: 1.5))
+                                    }
+                                    .buttonStyle(.plain).disabled(!mix.editable)
+                                }
                             }
                         }
-                        Text("DURACIÓN").font(.caption.weight(.heavy)).foregroundStyle(Tema.secundario)
-                        HStack(spacing: 6) {
-                            ForEach([1, 2, 4, 8, 16, 32], id: \.self) { n in
-                                Button { t.compases = n } label: {
-                                    VStack(spacing: 1) {
-                                        Text("\(n)").font(.headline)
-                                        Text("\(Int((Double(n) * p.barra).rounded())) s").font(.caption2).foregroundStyle(Tema.secundario)
-                                    }
-                                    .frame(maxWidth: .infinity).padding(.vertical, 6)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(p.compases == n ? Color.purple.opacity(0.25) : Tema.tarjeta))
-                                }
-                                .buttonStyle(.plain)
-                            }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Duración")
+                                Spacer()
+                                let pv = AutomixPlan.planear(A, B, { () -> TransicionMezcla in var x = t; x.compases = Int(compasesVista); return x }())
+                                Text("\(Int((Double(pv.compases) * pv.barra).rounded())) s · \(pv.compases) compases").bold().monospacedDigit()
+                            }.font(.subheadline)
+                            Slider(value: $compasesVista, in: 1...32, step: 1, onEditingChanged: { editando in
+                                if !editando { t.compases = Int(compasesVista); cambio() }
+                            })
+                            .tint(.pink).disabled(!mix.editable)
                         }
-                        Toggle(isOn: Binding(get: { t.tempo != false }, set: { t.tempo = $0 })) {
+
+                        Toggle(isOn: Binding(get: { t.tempo != false && p.tempoOk }, set: { t.tempo = $0; cambio() })) {
                             VStack(alignment: .leading) {
-                                Text("Igualar tempo")
-                                Text(p.tempoOk ? "La que sale va al BPM de la nueva, sin cambiar el tono" : "Los tempos están muy lejos")
+                                Text("Igualar el tempo")
+                                Text("\(Int((A.bpm ?? 0).rounded())) → \(Int((B.bpm ?? 0).rounded())) BPM\(p.tempoOk ? "" : " · demasiado lejos para igualar")")
                                     .font(.caption).foregroundStyle(Tema.secundario)
                             }
                         }
-                        .disabled(!p.tempoOk).tint(.purple)
-                        Button {
-                            let previo = (p.estilo == "subida" || p.ritmo != 1) ? 8 * (A.periodo ?? 0.5) * 4 : 0
-                            escuchar(t, max(0, p.salida - previo - 12))
-                            cerrar()
-                        } label: { Label("Escuchar transición", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                            .buttonStyle(.bordered)
+                        .disabled(!p.tempoOk || !mix.editable).tint(.pink)
+
+                        Toggle(isOn: $alCambiar) {
+                            VStack(alignment: .leading) {
+                                Text("Escuchar al cambiar")
+                                Text("Cada cambio suena al momento").font(.caption).foregroundStyle(Tema.secundario)
+                            }
+                        }.tint(.pink)
+
+                        Button { mix.escuchar(canciones, i, t) } label: {
+                            Label("Escuchar la transición", systemImage: "play.fill").font(.headline).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 48)
+                                .background(Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)))
+                        }.buttonStyle(.plain)
+                        if mix.editable {
+                            Button("Restablecer (automático)") {
+                                t = TransicionMezcla()
+                                compasesVista = Double(AutomixPlan.planear(A, B, t).compases)
+                                cambio()
+                            }.font(.subheadline).frame(maxWidth: .infinity)
+                        } else {
+                            Text("Solo quien edita la playlist puede cambiarla").font(.caption).foregroundStyle(Tema.secundario).frame(maxWidth: .infinity)
+                        }
                     }
                     .padding()
                 }
                 .navigationTitle("Transición")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { cerrar() } }
-                    if editable {
-                        ToolbarItem(placement: .confirmationAction) { Button("Guardar") { guardar(t); cerrar() }.bold() }
-                        ToolbarItem(placement: .bottomBar) { Button("Volver a automático") { t = TransicionMezcla() } }
-                    }
-                }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() }.bold() } }
             } else {
                 Text("Esta transición aún no tiene análisis").foregroundStyle(Tema.secundario)
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private func mover(_ an: AnalisisMezcla, actual: Double, _ fijar: @escaping (Double) -> Void) -> some View {
-        HStack {
-            ForEach([-8, -1, 1, 8], id: \.self) { n in
-                Button(n == -1 ? "− compás" : n == 1 ? "+ compás" : (n > 0 ? "+\(n)" : "\(n)")) {
-                    let comp = an.compases ?? []
-                    guard !comp.isEmpty else { return }
-                    var k = comp.firstIndex { $0 >= actual - 0.05 } ?? (comp.count - 1)
-                    k = max(0, min(comp.count - 1, k + n))
-                    fijar(comp[k])
-                }
-                .buttonStyle(.bordered).font(.caption)
-            }
+    /// Guarda y, si se pidió, suena al momento (con una pequeña espera por si sigue cambiando).
+    private func cambio() {
+        mix.cambiar(a, b, t)
+        guard alCambiar else { return }
+        tareaOir?.cancel()
+        let copia = t
+        tareaOir = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { mix.escuchar(canciones, i, copia) }
         }
     }
 }
 
-/// Forma de onda con los compases, el punto elegido (toca para moverlo, se ajusta al compás) y la zona de mezcla.
-struct OndaMezcla: View {
-    let an: AnalisisMezcla
-    let punto: Double
-    let largo: Double
-    let color: Color
-    let tocar: (Double) -> Void
+private struct PuntoEtiqueta: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) { configuration.icon.font(.system(size: 7)); configuration.title.foregroundStyle(Tema.secundario) }
+    }
+}
 
+/// Las dos canciones en una línea de tiempo común: arriba el final de A, abajo el inicio de B, y la zona de mezcla.
+struct OndasEncimadas: View {
+    let A: AnalisisMezcla, B: AnalisisMezcla
+    let plan: AutomixPlan.Plan
     var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            let dur = max(1, an.duracion ?? 1)
-            let x = { (t: Double) in CGFloat(t / dur) * w }
-            Canvas { ctx, _ in
-                ctx.fill(Path(CGRect(x: x(punto), y: 0, width: max(1, x(min(dur, punto + largo)) - x(punto)), height: h)), with: .color(color.opacity(0.18)))
-                for (k, c) in (an.compases ?? []).enumerated() {
-                    ctx.fill(Path(CGRect(x: x(c), y: 0, width: 1, height: h)), with: .color(.gray.opacity(k % 8 == 0 ? 0.35 : 0.12)))
-                }
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let L = Double(plan.compases) * plan.barra
+            let antes = max(12, L * 0.5), despues = max(12, L * 0.5)
+            let ventana = antes + L + despues
+            let x = { (t: Double) in CGFloat((t + antes) / ventana) * w }
+            ctx.fill(Path(CGRect(x: x(0), y: 0, width: x(L) - x(0), height: h)), with: .color(.white.opacity(0.06)))
+            func fila(_ an: AnalisisMezcla, desde: Double, ritmo: Double, y0: CGFloat, alto: CGFloat, color: Color, sale: Bool) {
                 let onda = an.onda ?? []
-                let bw = w / CGFloat(max(1, onda.count))
+                guard !onda.isEmpty, let dur = an.duracion else { return }
+                let paso = dur / Double(onda.count)
+                let bw = max(1.5, CGFloat(paso / ritmo / ventana) * w - 0.5)
                 for (k, v) in onda.enumerated() {
-                    let t = Double(k) / Double(max(1, onda.count)) * dur
-                    let alto = max(1, CGFloat(v) * (h - 6))
-                    ctx.fill(Path(CGRect(x: CGFloat(k) * bw, y: (h - alto) / 2, width: max(1, bw - 1), height: alto)),
-                             with: .color(.white.opacity(t >= punto && t <= punto + largo ? 1 : 0.45)))
+                    let t = (Double(k) * paso - desde) / ritmo
+                    if t < -antes || t > L + despues { continue }
+                    let enMezcla = t >= 0 && t <= L
+                    let op = sale ? (t > L ? 0.15 : enMezcla ? 1 - 0.6 * (t / L) : 1) : (t < 0 ? 0.15 : enMezcla ? 0.4 + 0.6 * (t / L) : 1)
+                    let a = max(1, CGFloat(v) * (alto - 6))
+                    ctx.fill(Path(CGRect(x: x(t), y: y0 + (alto - a) / 2, width: bw, height: a)), with: .color(color.opacity(op)))
                 }
-                ctx.fill(Path(CGRect(x: x(punto) - 1, y: 0, width: 2, height: h)), with: .color(color))
             }
-            .contentShape(Rectangle())
-            .onTapGesture { p in tocar(Double(p.x / w) * dur) }
+            fila(A, desde: plan.salida, ritmo: plan.ritmo, y0: 4, alto: h / 2 - 6, color: Color(red: 1, green: 0.31, blue: 0.48), sale: true)
+            fila(B, desde: plan.entrada, ritmo: 1, y0: h / 2 + 2, alto: h / 2 - 6, color: Color(red: 0.31, green: 0.64, blue: 1), sale: false)
+            for k in 0...max(0, plan.compases) {
+                ctx.fill(Path(CGRect(x: x(Double(k) * plan.barra), y: h / 2 - 2, width: 1, height: 4)), with: .color(.white.opacity(0.2)))
+            }
+            ctx.fill(Path(CGRect(x: x(0) - 1, y: 0, width: 2, height: h)), with: .color(.white))
+            ctx.fill(Path(CGRect(x: x(L) - 1, y: 0, width: 2, height: h)), with: .color(.white))
         }
-        .frame(height: 70)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Tema.tarjeta))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-private extension Text {
-    func chip(color: Color = Tema.texto) -> some View {
-        self.font(.caption.weight(.bold)).foregroundStyle(color)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Capsule().fill(Tema.tarjeta))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.07)))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityLabel("Formas de onda de la transición")
     }
 }

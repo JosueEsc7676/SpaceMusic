@@ -16,6 +16,8 @@ final class VozNovaLocal {
     private(set) var descargando = false
     /// 0…1 mientras se descarga.
     private(set) var progreso: Double = 0
+    /// Lo que está haciendo la descarga ahora («Conectando…», «Descargando 45 de 250 MB»).
+    private(set) var estadoDescarga = ""
     private(set) var tamanoTotal: Int64 = 0
     var error: String?
     /// Estilo elegido (F1…F5).
@@ -66,7 +68,7 @@ final class VozNovaLocal {
 
     func descargar() {
         guard !descargando else { return }
-        descargando = true; progreso = 0; error = nil
+        descargando = true; progreso = 0; error = nil; estadoDescarga = "Conectando con tu servidor…"
         tareaDescarga = Task { await self.bajarTodo() }
     }
 
@@ -75,7 +77,7 @@ final class VozNovaLocal {
     private func bajarTodo() async {
         defer { descargando = false }
         do {
-            let l: Lista = try await API.get("/api/modelos/supertonic")
+            let l: Lista = try await API.get("/api/modelos/supertonic", tiempo: 30)
             guard l.disponible else { throw ErrorAPI(mensaje: "El servidor no tiene los modelos de voz", estado: 0) }
             tamanoTotal = l.bytes
             var hecho: Int64 = 0
@@ -87,8 +89,16 @@ final class VozNovaLocal {
                 if let t = try? FileManager.default.attributesOfItem(atPath: destino.path)[.size] as? Int64, t == a.bytes {
                     hecho += a.bytes; progreso = Double(hecho) / Double(max(1, l.bytes)); continue
                 }
-                let r = try API.peticion("/api/modelos/supertonic/" + a.ruta, tiempo: 600)
-                let (temporal, resp) = try await URLSession.shared.download(for: r)
+                let r = try API.peticion("/api/modelos/supertonic/" + a.ruta, tiempo: 900)
+                let base = hecho, total = l.bytes
+                let aviso = AvanceDescarga { [weak self] escritos in
+                    Task { @MainActor in
+                        guard let self, self.descargando else { return }
+                        self.progreso = Double(base + escritos) / Double(max(1, total))
+                        self.estadoDescarga = "Descargando \(ByteCountFormatter.string(fromByteCount: base + escritos, countStyle: .file)) de \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
+                    }
+                }
+                let (temporal, resp) = try await URLSession.shared.download(for: r, delegate: aviso)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw ErrorAPI(mensaje: "No se pudo bajar \(a.ruta)", estado: 0) }
                 try? FileManager.default.removeItem(at: destino)
                 try FileManager.default.moveItem(at: temporal, to: destino)
@@ -101,9 +111,25 @@ final class VozNovaLocal {
             instalada = Self.archivosCompletos()
             if instalada { activa = true; Avisos.compartido.mostrar("La voz de Nova ya funciona en tu iPhone") }
         } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch {
-            self.error = error.localizedDescription
+            self.error = "No se pudo descargar: " + error.localizedDescription + ". Toca «Descargar» para reintentar (sigue donde quedó)."
             Avisos.compartido.error(error)
+        }
+    }
+
+    /// Avisa los bytes que van llegando de un archivo (para que la barra avance aunque el archivo sea grande).
+    private final class AvanceDescarga: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let alAvanzar: (Int64) -> Void
+        private var mirar: NSKeyValueObservation?
+        private var ultimo: Int64 = -1
+        init(_ f: @escaping (Int64) -> Void) { alAvanzar = f }
+        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+            mirar = task.observe(\.countOfBytesReceived, options: [.new]) { [weak self] t, _ in
+                guard let self else { return }
+                let n = t.countOfBytesReceived
+                if n - self.ultimo >= 512_000 { self.ultimo = n; self.alAvanzar(n) }
+            }
         }
     }
 

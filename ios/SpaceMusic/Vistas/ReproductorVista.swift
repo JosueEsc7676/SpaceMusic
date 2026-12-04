@@ -92,7 +92,7 @@ struct ReproductorVista: View {
             Spacer()
             Text("DJ").font(.system(size: 22, weight: .black)).padding(.horizontal, 14).padding(.vertical, 6)
                 .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
-            OndasDJ(activa: true).frame(height: 70)
+            OndasDJ(activa: true, color: Tema.nova).frame(width: 110, height: 60)
             Text("Nova").font(.system(size: 54, weight: .black)).tracking(-2)
             ScrollView { Text(radio.djTexto).font(.title3.weight(.semibold)).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
                 .frame(maxHeight: 220)
@@ -1067,9 +1067,15 @@ struct ColaVista: View {
                 modo("Aleatorio", icono: "shuffle", activo: r.aleatorio) { r.cambiarAleatorio() }
                 modo(r.repetir == .una ? "Repetir una" : "Repetir", icono: r.repetir == .una ? "repeat.1" : "repeat", activo: r.repetir != .no) { r.cambiarRepetir() }
                 modo("Radio", icono: "infinity", activo: r.radioAutomatica) { r.radioAutomatica.toggle() }
+                modo("Automix", icono: "arrow.triangle.merge", activo: r.automix, color: Color(red: 1, green: 0.18, blue: 0.33)) {
+                    r.automix.toggle()
+                    Avisos.compartido.mostrar(r.automix ? "Automix activado: las canciones se mezclan como un DJ" : "Automix desactivado")
+                }
+                .modifier(Parpadeo(activo: r.automix && r.mezclando != nil))
             }
             .fila(arriba: 14, abajo: 4)
-            Text(r.radioAutomatica ? "Al terminar la cola seguirán canciones parecidas." : "La reproducción se detiene al terminar la cola.")
+            Text((r.radioAutomatica ? "Al terminar la cola seguirán canciones parecidas." : "La reproducción se detiene al terminar la cola.")
+                 + (r.mezclando != nil ? " Mezclando ahora con Automix." : r.automix ? " Automix: las canciones se mezclan como un DJ." : ""))
                 .font(.footnote).foregroundStyle(.white.opacity(0.55))
                 .fila(arriba: 0, abajo: 10)
 
@@ -1127,17 +1133,27 @@ struct ColaVista: View {
         }
     }
 
-    private func modo(_ nombre: String, icono: String, activo: Bool, accion: @escaping () -> Void) -> some View {
+    private func modo(_ nombre: String, icono: String, activo: Bool, color: Color? = nil, accion: @escaping () -> Void) -> some View {
         Button(action: accion) {
             Image(systemName: icono)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(activo ? Color.black : .white)
+                .foregroundStyle(activo ? (color == nil ? Color.black : .white) : .white)
                 .frame(maxWidth: .infinity, minHeight: 36)
-                .background(Capsule().fill(activo ? Color.white.opacity(0.85) : .white.opacity(0.12)))
+                .background(Capsule().fill(activo ? (color ?? Color.white.opacity(0.85)) : .white.opacity(0.12)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(nombre)
         .accessibilityAddTraits(activo ? .isSelected : [])
+    }
+}
+
+/// Parpadeo suave (Automix mezclando).
+struct Parpadeo: ViewModifier {
+    let activo: Bool
+    func body(content: Content) -> some View {
+        if activo {
+            content.phaseAnimator([1.0, 0.35]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 0.55) }
+        } else { content }
     }
 }
 

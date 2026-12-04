@@ -39,7 +39,7 @@ final class ProcesadorAudio {
     }
 
     /// El Automix también necesita el procesador (cada canción lleva su «plato» de DJ).
-    var necesitaTap: Bool { ecualizador || visualizador || Reproductor.compartido.automix }
+    var necesitaTap: Bool { ecualizador || visualizador || Reproductor.compartido.mezclaActiva }
 
     func aplicarPreset(_ g: [Double]) { ganancias = g }
 

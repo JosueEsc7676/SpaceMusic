@@ -42,6 +42,9 @@ final class RadioIA {
     var vocesDJ: [VozRadio] = []
     var vozDJ = "supertonic-f3"
     var avisoGemini: String?
+    /// Voz cuya muestra se está preparando / sonando (para el botón «Escuchar» de cada voz).
+    var vozPreparando: String?
+    var vozSonando: String?
     @ObservationIgnored private var bloques: [Int: BloqueDJ] = [:]
     /// Bloques de la sesión que suena (para «Tu sesión» en la pantalla del DJ)
     var sesionBloques: [BloqueDJ] = []
@@ -86,9 +89,13 @@ final class RadioIA {
         }
     }
 
+    /// Elige la voz al instante (se ve marcada enseguida) y la guarda en el servidor; si falla, vuelve a la anterior.
     func cambiarVozDJ(_ v: String) async {
         struct R: Decodable { let actual: String }
-        if let r: R = try? await API.enviar("PUT", "/api/dj/voz", ["voz": v]) { vozDJ = r.actual }
+        let antes = vozDJ
+        vozDJ = v
+        do { let r: R = try await API.enviar("PUT", "/api/dj/voz", ["voz": v]); vozDJ = r.actual }
+        catch { if vozDJ == v { vozDJ = antes }; Avisos.compartido.error(error) }
     }
 
     /// Empieza la sesión de Nova: bloques elegidos por la IA con lo que más escuchas, y la voz antes de cada bloque.
@@ -244,29 +251,46 @@ final class RadioIA {
 
     func probarVozTelefono() async {
         turnoPreparacion = UUID(); let turno = turnoPreparacion
-        await leerConTelefono("Hola, soy Nova. Así sueno con la voz de tu iPhone.", cancionId: nil, contexto: nil, turno: turno)
+        vozSonando = "telefono"; defer { if vozSonando == "telefono" { vozSonando = nil } }
+        await leerConTelefono("Hola, soy Nova, tu DJ. Así suena esta voz.", cancionId: nil, contexto: nil, turno: turno)
     }
 
     /// Prueba la voz Supertonic del iPhone con el estilo elegido.
     func probarVozLocal() async {
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         Reproductor.compartido.pausar()
+        vozPreparando = "local"; defer { if vozPreparando == "local" { vozPreparando = nil }; if vozSonando == "local" { vozSonando = nil } }
         do {
             let d = try await VozNovaLocal.compartida.generar("Hola, soy Nova. Esta voz se genera en tu iPhone, sin usar el servidor.")
+            vozPreparando = nil; vozSonando = "local"
             await leer(d, texto: "Muestra de la voz de Nova en tu iPhone", cancionId: nil, contexto: nil, turno: turno)
         } catch { Avisos.compartido.error(error) }
     }
 
-    func probarVozDJ() async {
+    /// Muestra corta de una voz (sin tener que elegirla). Tocar otra vez la detiene.
+    func probarVozDJ(_ id: String? = nil) async {
+        let v = id ?? vozDJ
+        if vozPreparando == v || vozSonando == v { detenerMuestra(); return }
+        if v == "telefono" { await probarVozTelefono(); return }
         cancelarPreparacionDJ()
         turnoPreparacion = UUID(); let turno = turnoPreparacion
         Reproductor.compartido.pausar(); voz?.stop()
-        guard let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(vozDJ), espera: 35) else {
+        vozSonando = nil; vozPreparando = v
+        let d = await traerAudio("/api/dj/muestra?voz=" + API.segmento(v), espera: 160, esperarPreparacion: true)
+        guard turnoPreparacion == turno else { if vozPreparando == v { vozPreparando = nil }; return }
+        vozPreparando = nil
+        guard let d else {
             await cargarDJ()
-            Avisos.compartido.mostrar(vozDJ.hasPrefix("gemini-") ? (avisoGemini ?? "La voz de Gemini no respondió. Inténtalo en un minuto.") : "No se pudo preparar la muestra de esta voz")
+            Avisos.compartido.mostrar(v.hasPrefix("gemini-") ? (avisoGemini ?? "La voz de Gemini no respondió. Inténtalo en un minuto.") : "No se pudo preparar la muestra. Inténtalo de nuevo en un momento.")
             return
         }
+        vozSonando = v
         await leer(d, texto: "Muestra de voz de Nova", cancionId: nil, contexto: nil, turno: turno)
+        if vozSonando == v { vozSonando = nil }
+    }
+
+    func detenerMuestra() {
+        omitirLocucion(); vozPreparando = nil; vozSonando = nil
     }
 
     private func precargar(_ ruta: String) async {

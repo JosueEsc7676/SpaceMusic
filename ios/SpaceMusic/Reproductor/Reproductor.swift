@@ -36,7 +36,7 @@ final class Reproductor {
     var automix = false {
         didSet {
             UserDefaults.standard.set(automix, forKey: "automix")
-            if automix { prepararAutomix() } else { cortarMezcla() }
+            if mezclaActiva { prepararAutomix() } else { cortarMezcla() }
             reconectarProcesador()
         }
     }
@@ -1077,24 +1077,39 @@ final class Reproductor {
     @ObservationIgnored var ultimaPlaylistVista: Int?
     @ObservationIgnored private(set) var playlistMezcla: Int?
     @ObservationIgnored private var transiciones: [Int: [String: TransicionMezcla]] = [:]
+    /// Playlists con el Mix activado (como Spotify: esa playlist siempre suena mezclada).
+    private(set) var mixActivo: [Int: Bool] = [:]
+    /// ¿Mezclar ahora? Con el Automix encendido o si la playlist que suena tiene el Mix activado.
+    var mezclaActiva: Bool { automix || (playlistMezcla.map { mixActivo[$0] == true } ?? false) }
 
     func analisis(_ id: Int) -> AnalisisMezcla? { analisisMezcla[id] }
     func guardarAnalisis(_ id: Int, _ a: AnalisisMezcla) { analisisMezcla[id] = a }
     /// El mezclador guardó cambios: se usan de inmediato.
-    func fijarTransiciones(_ playlist: Int, _ t: [String: TransicionMezcla]) { transiciones[playlist] = t }
+    func fijarTransiciones(_ playlist: Int, _ t: [String: TransicionMezcla], activo: Bool? = nil) {
+        transiciones[playlist] = t
+        if let activo, mixActivo[playlist] != activo {
+            mixActivo[playlist] = activo
+            if playlist == playlistMezcla { if mezclaActiva { prepararAutomix() } else { cortarMezcla() }; reconectarProcesador() }
+        }
+    }
 
-    private struct RespuestaTransiciones: Decodable { let transiciones: [String: TransicionMezcla]? }
+    private struct RespuestaTransiciones: Decodable { let transiciones: [String: TransicionMezcla]?; let activo: Bool? }
+
+    /// Transiciones y estado del Mix de la playlist que empieza a sonar (aunque el Automix esté apagado).
+    private func cargarTransiciones(_ pid: Int) {
+        guard transiciones[pid] == nil else { return }
+        transiciones[pid] = [:]
+        Task { @MainActor [weak self] in
+            guard let r: RespuestaTransiciones = try? await API.get("/api/playlists/\(pid)/mezcla") else { self?.transiciones[pid] = nil; return }
+            self?.fijarTransiciones(pid, r.transiciones ?? [:], activo: r.activo ?? false)
+        }
+    }
 
     private func prepararAutomix() {
-        guard automix, remoto == nil, let c = actual else { return }
+        if let pid = playlistMezcla { cargarTransiciones(pid) }
+        guard mezclaActiva, remoto == nil, let c = actual else { return }
         cargarMezcla(c.id)
         if let j = indiceSiguiente ?? calcularSiguiente(manual: false), j < cola.count { cargarMezcla(cola[j].id) }
-        if let pid = playlistMezcla, transiciones[pid] == nil {
-            transiciones[pid] = [:]
-            Task { @MainActor [weak self] in
-                if let r: RespuestaTransiciones = try? await API.get("/api/playlists/\(pid)/mezcla") { self?.transiciones[pid] = r.transiciones ?? [:] }
-            }
-        }
     }
 
     private func cargarMezcla(_ id: Int) {
@@ -1102,7 +1117,7 @@ final class Reproductor {
         pidiendoMezcla.insert(id)
         Task { @MainActor [weak self] in
             for _ in 0..<30 {
-                guard let self, self.automix else { break }
+                guard let self, self.mezclaActiva else { break }
                 guard let a: AnalisisMezcla = try? await API.get("/api/canciones/\(id)/mezcla") else { break }
                 if a.preparando != true { self.analisisMezcla[id] = a; break }
                 if a.disponible == false { break }
@@ -1113,7 +1128,7 @@ final class Reproductor {
     }
 
     private func revisarAutomix(_ t: Double) {
-        guard automix, remoto == nil, tareaMezcla == nil, sonando, intencionSonar, !locutorActivo, repetir != .una, !dormirAlTerminar,
+        guard mezclaActiva, remoto == nil, tareaMezcla == nil, sonando, intencionSonar, !locutorActivo, repetir != .una, !dormirAlTerminar,
               contexto != "juntos-oyente", contexto != "radio-ia", contexto != "dj",
               let item = itemActual, item === jugador.currentItem, mezclaPara !== item,
               let sig = itemSiguiente, let j = indiceSiguiente, j < cola.count, let c = actual, duracion >= 40 else { return }
@@ -1184,7 +1199,7 @@ final class Reproductor {
     private func mezclar(saliente c: Cancion, entra cB: Cancion, item: AVPlayerItem, siguiente sig: AVPlayerItem,
                          plan p: AutomixPlan.Plan, previo: Double) async {
         let antes: () -> Bool = { [unowned self] in
-            !Task.isCancelled && self.automix && self.intencionSonar && self.itemActual === item && self.jugador.currentItem === item && self.itemSiguiente === sig
+            !Task.isCancelled && self.mezclaActiva && self.intencionSonar && self.itemActual === item && self.jugador.currentItem === item && self.itemSiguiente === sig
         }
         // Platos de las tres: la actual (para la «subida»), su copia en el mezclador y la siguiente
         let platoA = PlatoDJ.de(item)
@@ -1256,7 +1271,7 @@ final class Reproductor {
             if s >= largo { break }
             let k = max(0, min(1, s / largo))
             var a = platoCopia.leer(), b = platoB.leer()
-            Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, A: &a, B: &b)
+            Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b)
             platoCopia.fijar { $0 = a }
             platoB.fijar { $0 = b }
             if !platoCopia.enUso { mezclador.volume = Float(volumen) * a.ganancia }
@@ -1270,21 +1285,25 @@ final class Reproductor {
     }
 
     /// Curvas de cada estilo (mismas que la web): `k` de 0 a 1 en la mezcla, `s` segundos desde el tiempo fuerte.
-    static func curvas(_ estilo: String, k: Double, s: Double, beat: Double, barra: Double, A: inout PlatoDJ.Valores, B: inout PlatoDJ.Valores) {
+    static func curvas(_ estilo: String, k: Double, s: Double, beat: Double, barra: Double, largo: Double = 30, tempoOk: Bool = true, A: inout PlatoDJ.Valores, B: inout PlatoDJ.Valores) {
         let sube = { (x: Double) in Float(sin(x * .pi / 2)) }, baja = { (x: Double) in Float(cos(x * .pi / 2)) }
         switch estilo {
-        case "mezcla": // cambio de graves en el compás central
-            B.ganancia = sube(min(1, k * 2))
-            B.graves = k < 0.5 ? -30 : 0
-            B.agudos = k < 0.5 ? Float(-6 * (1 - k * 2)) : 0
-            A.graves = k < 0.5 ? 0 : -30
-            A.ganancia = k < 0.5 ? 1 : baja((k - 0.5) * 2)
-            A.agudos = k < 0.5 ? 0 : Float(-10 * (k - 0.5) * 2)
+        case "mezcla": // la nueva entra sin graves, el bajo se cambia a lo largo de un compás y la otra se va despacio
+            let L = max(0.1, largo)
+            let cambio = max(barra, min(2 * barra, L * 0.08)) / L
+            let kc = min(1, max(0, (k - (0.5 - cambio / 2)) / cambio))
+            B.ganancia = sube(min(1, k / 0.35))
+            B.graves = Float(-26 * (1 - Double(sube(kc))))
+            B.agudos = k < 0.5 ? Float(-5 * (1 - k * 2)) : 0
+            A.graves = Float(-26 * Double(sube(kc)))
+            let ka = (k - (0.5 + cambio / 2)) / max(0.01, 0.5 - cambio / 2)
+            A.ganancia = ka <= 0 ? 1 : baja(min(1, ka))
+            A.agudos = k < 0.5 ? 0 : Float(-9 * (k - 0.5) * 2)
         case "filtro":
-            A.pasaBajos = Float(20_000 * pow(280.0 / 20_000, k))
-            A.ganancia = k < 0.6 ? 1 : Float(max(0, 1 - (k - 0.6) / 0.4))
-            B.pasaAltos = Float(1400 * pow(20.0 / 1400, k))
-            B.ganancia = sube(min(1, k * 2))
+            A.pasaBajos = Float(20_000 * pow(320.0 / 20_000, k))
+            A.ganancia = k < 0.5 ? 1 : baja((k - 0.5) * 2)
+            B.pasaAltos = Float(900 * pow(20.0 / 900, min(1, k / 0.75)))
+            B.ganancia = sube(min(1, k / 0.4))
         case "subida":
             A.pasaAltos = 1600
             A.ganancia = Float(max(0, 1.12 * (1 - s / max(0.05, beat))))
@@ -1299,9 +1318,13 @@ final class Reproductor {
         case "corte":
             A.ganancia = s < 0.03 ? Float(1 - s / 0.03) : 0
             B.ganancia = 1
-        default: // fundido de igual potencia
+        default: // fundido largo de igual potencia (con bandas separadas si los tempos no coinciden)
             A.ganancia = baja(k)
             B.ganancia = sube(k)
+            if !tempoOk {
+                A.pasaBajos = Float(20_000 * pow(700.0 / 20_000, k))
+                B.pasaAltos = Float(380 * pow(20.0 / 380, min(1, k / 0.6)))
+            }
         }
     }
 
