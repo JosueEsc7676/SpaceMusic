@@ -160,6 +160,13 @@ struct AjustesAppVista: View {
         Form {
             Section {
                 Toggle("Al terminar, seguir con canciones parecidas", isOn: $reproductor.radioAutomatica).tint(Tema.celeste)
+                Toggle(isOn: $reproductor.automix) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automix")
+                        Text("Mezcla las canciones como un DJ: en el compás y con el tempo igualado")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.tint(Tema.celeste)
                 AjustesReproduccion()
             } footer: {
                 Text("La calidad, las descargas automáticas y el ecualizador se aplican solo en este iPhone.")
