@@ -34,7 +34,11 @@ final class Reproductor {
     }
     /// Automix (como en la web): las canciones se mezclan como un DJ, en el compás y con el tempo igualado.
     var automix = false {
-        didSet { UserDefaults.standard.set(automix, forKey: "automix"); if automix { prepararAutomix() } else { cortarMezcla() } }
+        didSet {
+            UserDefaults.standard.set(automix, forKey: "automix")
+            if automix { prepararAutomix() } else { cortarMezcla() }
+            reconectarProcesador()
+        }
     }
     private(set) var contexto = "otro"
     var quiereReproducir: Bool { intencionSonar }
@@ -103,7 +107,8 @@ final class Reproductor {
 
     private init() {
         radioAutomatica = UserDefaults.standard.object(forKey: "radioAutomatica") as? Bool ?? true
-        automix = UserDefaults.standard.bool(forKey: "automix")
+        // Activado por defecto, como en Apple Music
+        automix = UserDefaults.standard.object(forKey: "automix") as? Bool ?? true
         ArteBloqueo.ajustarPantalla()
         ArteBloqueo.lado = EstiloBloqueo.guardado.pantallaCompleta ? 2048 : 1500
         jugador.actionAtItemEnd = .pause
@@ -634,6 +639,7 @@ final class Reproductor {
         marcarInicio()
         registrarEscucha()
         self.contexto = contexto
+        playlistMezcla = contexto == "playlist" ? ultimaPlaylistVista : nil
         versionCola = UUID()
         let vigentes = canciones.map { CancionesEditadas.compartidas.actual($0) }
         ordenOriginal = vigentes
@@ -854,6 +860,7 @@ final class Reproductor {
         }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]))
         item.preferredForwardBufferDuration = bufferAmplio ? 30 : 1
+        item.audioTimePitchAlgorithm = .spectral   // el Automix cambia el tempo sin cambiar el tono
         return item
     }
 
@@ -1049,31 +1056,45 @@ final class Reproductor {
     }
 
     // MARK: - Automix
-    // El servidor analiza cada canción (GET /api/canciones/{id}/mezcla): BPM, periodo del tiempo, «entrada» (primer compás
-    // con música) y «salida» (inicio del outro). Al llegar a la salida, la que sale sigue sonando en un segundo AVPlayer
-    // (`mezclador`) desde el mismo punto, sincronizado por reloj; la nueva entra en su compás de entrada con el tempo de
-    // la que sale (sin cambiar el tono) y con curvas de DJ. Después su tempo vuelve poco a poco a 1.
+    // Como el AutoMix de Apple Music y las transiciones de Spotify (igual que la web, player.js): el servidor analiza
+    // cada canción (BPM, compases, graves por compás, tonalidad, frases) y AutomixPlan elige el estilo. Aquí:
+    //  1. Ocho compases antes, la que suena lleva su tempo al de la siguiente (sin cambiar el tono).
+    //  2. Un poco antes de la salida, la que suena pasa al segundo reproductor (`mezclador`) sincronizado por el reloj
+    //     del sistema, y la siguiente se prepara en su compás de entrada.
+    //  3. La nueva arranca en el tiempo fuerte exacto (`setRate(_:time:atHostTime:)`) y cada canción tiene su «plato»
+    //     (PlatoDJ en el procesador de audio): cambio de graves, filtros, eco y volumen con las curvas del estilo.
 
-    struct AnalisisMezcla: Decodable {
-        let valido: Bool?
-        let bpm: Double?
-        let periodo: Double?
-        let entrada: Double?
-        let salida: Double?
-        let preparando: Bool?
-        let disponible: Bool?
-    }
+    struct MezclaEnCurso { let estilo: String; let cancion: Cancion }
+    /// Mientras mezcla (para la interfaz).
+    private(set) var mezclando: MezclaEnCurso?
     @ObservationIgnored private var analisisMezcla: [Int: AnalisisMezcla] = [:]
     @ObservationIgnored private var pidiendoMezcla: Set<Int> = []
     @ObservationIgnored private let mezclador = AVPlayer()
     @ObservationIgnored private var tareaMezcla: Task<Void, Never>?
     @ObservationIgnored private var tareaTempo: Task<Void, Never>?
     @ObservationIgnored private weak var mezclaPara: AVPlayerItem?
+    /// La última playlist abierta: al reproducirla se usan las transiciones de su mezclador.
+    @ObservationIgnored var ultimaPlaylistVista: Int?
+    @ObservationIgnored private(set) var playlistMezcla: Int?
+    @ObservationIgnored private var transiciones: [Int: [String: TransicionMezcla]] = [:]
+
+    func analisis(_ id: Int) -> AnalisisMezcla? { analisisMezcla[id] }
+    func guardarAnalisis(_ id: Int, _ a: AnalisisMezcla) { analisisMezcla[id] = a }
+    /// El mezclador guardó cambios: se usan de inmediato.
+    func fijarTransiciones(_ playlist: Int, _ t: [String: TransicionMezcla]) { transiciones[playlist] = t }
+
+    private struct RespuestaTransiciones: Decodable { let transiciones: [String: TransicionMezcla]? }
 
     private func prepararAutomix() {
         guard automix, remoto == nil, let c = actual else { return }
         cargarMezcla(c.id)
         if let j = indiceSiguiente ?? calcularSiguiente(manual: false), j < cola.count { cargarMezcla(cola[j].id) }
+        if let pid = playlistMezcla, transiciones[pid] == nil {
+            transiciones[pid] = [:]
+            Task { @MainActor [weak self] in
+                if let r: RespuestaTransiciones = try? await API.get("/api/playlists/\(pid)/mezcla") { self?.transiciones[pid] = r.transiciones ?? [:] }
+            }
+        }
     }
 
     private func cargarMezcla(_ id: Int) {
@@ -1096,23 +1117,27 @@ final class Reproductor {
               contexto != "juntos-oyente", contexto != "radio-ia", contexto != "dj",
               let item = itemActual, item === jugador.currentItem, mezclaPara !== item,
               let sig = itemSiguiente, let j = indiceSiguiente, j < cola.count, let c = actual, duracion >= 40 else { return }
-        let A = analisisMezcla[c.id], B = analisisMezcla[cola[j].id]
-        var largo = 8.0, punto = duracion - 8.5
-        if let A, A.valido == true, let s = A.salida, let p = A.periodo, p > 0 {
-            largo = min(16, max(8, p * 4 * 8))
-            punto = s
-            if duracion - punto < largo * 0.75 { punto = max(duracion * 0.6, duracion - largo - 0.5) }
-        } else if A == nil || B == nil {
-            prepararAutomix()
+        let siguienteC = cola[j]
+        var plan: AutomixPlan.Plan
+        var previo = 0.0
+        if let A = analisisMezcla[c.id], let B = analisisMezcla[siguienteC.id], A.esValido, B.esValido {
+            let o = playlistMezcla.flatMap { transiciones[$0]?["\(c.id)-\(siguienteC.id)"] } ?? TransicionMezcla()
+            plan = AutomixPlan.planear(A, B, o, duracionA: duracion)
+            let barraA = (A.periodo ?? 0.5) * 4
+            previo = max(plan.ritmo != 1 ? 8 * barraA : 0, plan.estilo == "subida" ? Double(plan.compases) * barraA : 0)
+        } else {
+            if analisisMezcla[c.id] == nil || analisisMezcla[siguienteC.id] == nil { prepararAutomix() }
+            // Sin análisis: fundido de 8 s al final (como respaldo)
+            plan = AutomixPlan.Plan(estilo: "fundido", compases: 4, salida: duracion - 9, entrada: 0, ritmo: 1, barra: 2,
+                                    tempoOk: false, tono: 0.5, auto: true)
         }
-        let ritmoActual = Double(max(0.5, jugador.rate))
-        let falta = (punto - t) / ritmoActual
-        guard falta < 2.5, falta > -2 else { return }
+        let r = Double(max(0.5, jugador.rate))
+        guard (plan.salida - previo - t) / r < 6, (plan.salida - t) / r > 2.2 else { return }
         mezclaPara = item
-        let saliente = c
+        let p = plan, pr = previo
         tareaMezcla = Task { @MainActor [weak self] in
-            await self?.mezclar(saliente: saliente, item: item, siguiente: sig, A: A, B: B, punto: punto, largo: largo)
-            self?.tareaMezcla = nil
+            await self?.mezclar(saliente: c, entra: siguienteC, item: item, siguiente: sig, plan: p, previo: pr)
+            self?.terminarMezcla()
         }
     }
 
@@ -1133,64 +1158,171 @@ final class Reproductor {
         }
     }
 
-    private func mezclar(saliente c: Cancion, item: AVPlayerItem, siguiente sig: AVPlayerItem,
-                         A: AnalisisMezcla?, B: AnalisisMezcla?, punto: Double, largo: Double) async {
-        // 1. La que sale se prepara en el segundo reproductor, en el punto de salida (o un poco después si ya pasó)
-        guard let copia = elemento(para: c) else { return }
-        copia.audioTimePitchAlgorithm = .spectral
-        copia.preferredForwardBufferDuration = 20
-        mezclador.automaticallyWaitsToMinimizeStalling = false
-        mezclador.volume = 0
-        mezclador.replaceCurrentItem(with: copia)
-        let ritmoA = jugador.rate > 0 ? jugador.rate : 1
-        guard await esperarListo(copia, segundos: 4), valida(item, sig) else { soltarMezclador(); return }
-        let desde = max(punto, jugador.currentTime().seconds + 0.6)
-        guard desde < duracion - 3, await buscarExacto(copia, desde), valida(item, sig) else { soltarMezclador(); return }
-        // La nueva espera en su compás de entrada (si el análisis es bueno)
-        var ritmo: Double = 1
-        if let a = A?.bpm, let b = B?.bpm, a > 0, b > 0, A?.valido == true, B?.valido == true {
-            ritmo = a / b
-            if ritmo > 1.9 { ritmo /= 2 } else if ritmo < 0.53 { ritmo *= 2 }
-            if ritmo < 0.92 || ritmo > 1.08 { ritmo = 1 }
+    private func conPlato(_ item: AVPlayerItem) async -> PlatoDJ {
+        let plato = PlatoDJ.de(item)
+        if !plato.enUso, let pista = try? await item.asset.loadTracks(withMediaType: .audio).first,
+           let mezcla = ParametrosTap.crearMezcla(pista, plato: plato) {
+            item.audioMix = mezcla
         }
-        sig.audioTimePitchAlgorithm = .spectral
-        if B?.valido == true, let e = B?.entrada, e > 0.3, e < Double(cola[indiceSiguiente ?? indice].duracionSegundos) * 0.4 {
-            _ = await buscarExacto(sig, e)
-        }
-        guard valida(item, sig) else { soltarMezclador(); return }
-        // 2. El segundo reproductor arranca justo cuando el principal llega a `desde` (mismo reloj del sistema)
-        let falta = (desde - jugador.currentTime().seconds) / Double(ritmoA)
-        guard falta > 0.05 else { soltarMezclador(); return }
-        let reloj = CMClockGetHostTimeClock()
-        let cuando = CMTimeAdd(CMClockGetTime(reloj), CMTime(seconds: falta, preferredTimescale: 1_000_000_000))
-        mezclador.volume = jugador.volume
-        mezclador.setRate(ritmoA, time: CMTime(seconds: desde, preferredTimescale: 44_100), atHostTime: cuando)
-        try? await Task.sleep(for: .seconds(falta))
-        guard valida(item, sig) else { soltarMezclador(); return }
-        // 3. Pasa a la siguiente: entra en silencio y sube en la primera mitad; la que sale baja en la segunda
-        jugador.volume = 0
-        jugador.advanceToNextItem()
-        jugador.playImmediately(atRate: Float(ritmo))
-        let inicio = Date()
-        while !Task.isCancelled {
-            guard itemActual === sig || jugador.currentItem === sig else { break }
-            if !intencionSonar { break }
-            let k = min(1, Date().timeIntervalSince(inicio) / largo)
-            let entra = sin(min(1, k * 2) * .pi / 2)
-            let sale = cos(max(0, (k - 0.5) * 2) * .pi / 2)
-            let v = locutorActivo ? 0 : volumen
-            jugador.volume = Float(v * entra)
-            mezclador.volume = Float(v * sale)
-            if k >= 1 { break }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        soltarMezclador()
-        if !locutorActivo { jugador.volume = Float(volumen) }
-        if jugador.currentItem === sig { volverAlTempo(desde: ritmo, item: sig, periodo: B?.periodo) }
+        return plato
     }
 
-    private func valida(_ item: AVPlayerItem, _ sig: AVPlayerItem) -> Bool {
-        !Task.isCancelled && automix && intencionSonar && itemActual === item && jugador.currentItem === item && itemSiguiente === sig
+    private func ahoraHost() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+    /// Espera hasta que la canción del reproductor principal llegue al segundo `x` (false si algo cambió).
+    private func esperarPosicion(_ x: Double, _ sigue: () -> Bool) async -> Bool {
+        while sigue() {
+            let t = jugador.currentTime().seconds
+            let r = Double(max(0.25, jugador.rate))
+            let falta = (x - t) / r
+            if falta <= 0.01 { return true }
+            try? await Task.sleep(for: .milliseconds(Int(min(150, max(5, falta * 1000 - 5)))))
+        }
+        return false
+    }
+
+    private func mezclar(saliente c: Cancion, entra cB: Cancion, item: AVPlayerItem, siguiente sig: AVPlayerItem,
+                         plan p: AutomixPlan.Plan, previo: Double) async {
+        let antes: () -> Bool = { [unowned self] in
+            !Task.isCancelled && self.automix && self.intencionSonar && self.itemActual === item && self.jugador.currentItem === item && self.itemSiguiente === sig
+        }
+        // Platos de las tres: la actual (para la «subida»), su copia en el mezclador y la siguiente
+        let platoA = PlatoDJ.de(item)
+        guard let copia = elemento(para: c) else { return }
+        copia.preferredForwardBufferDuration = 20
+        let platoCopia = await conPlato(copia)
+        let platoB = await conPlato(sig)
+        platoB.neutro()
+        mezclador.automaticallyWaitsToMinimizeStalling = false
+        mezclador.volume = Float(volumen)
+        mezclador.replaceCurrentItem(with: copia)
+        guard await esperarListo(copia, segundos: 6), antes() else { return }
+        // Relevo un poco antes de la salida (lo justo para preparar la nueva en su compás)
+        let barraA = p.barra * p.ritmo
+        let desde = max(jugador.currentTime().seconds + 1.0, p.salida - max(1.6, barraA))
+        guard desde < p.salida - 0.8, await buscarExacto(copia, desde), antes() else { return }
+        // 1. Previo: tempo hacia el de la siguiente y, en «subida», el filtro que sube la tensión
+        if previo > 0, await esperarPosicion(p.salida - previo, antes) {
+            let r0 = Double(jugador.rate > 0 ? jugador.rate : 1)
+            let seg = max(1, (desde - jugador.currentTime().seconds) / r0)
+            if p.ritmo != 1 { rampaTempo(desde: r0, hasta: p.ritmo, segundos: seg * 0.9, item: item) }
+            if p.estilo == "subida" {
+                let t0 = Date()
+                tareaTempoSubida(platoA, desde: t0, segundos: (p.salida - jugador.currentTime().seconds) / r0)
+            }
+        }
+        guard antes() else { return }
+        // 2. La que suena sigue en el mezclador, en el mismo punto y al mismo reloj
+        let rA = jugador.rate > 0 ? jugador.rate : 1
+        let faltaDesde = (desde - jugador.currentTime().seconds) / Double(rA)
+        guard faltaDesde > 0.05 else { return }
+        let hDesde = ahoraHost() + faltaDesde
+        platoCopia.fijar { $0 = platoA.leer() }
+        mezclador.setRate(rA, time: CMTime(seconds: desde, preferredTimescale: 44_100),
+                          atHostTime: CMTime(seconds: hDesde, preferredTimescale: 1_000_000_000))
+        try? await Task.sleep(for: .seconds(max(0, hDesde - ahoraHost())))
+        guard antes() else { soltarMezclador(); return }
+        tareaTempo?.cancel(); tareaTempo = nil
+        jugador.volume = 0
+        jugador.pause()
+        platoA.neutro()
+        let hSalida = hDesde + (p.salida - desde) / Double(rA)
+        // 3. La siguiente, en su compás de entrada, arranca justo en el tiempo fuerte de salida
+        jugador.automaticallyWaitsToMinimizeStalling = false
+        let ganInicial: Float = ["mezcla": 0, "filtro": 0, "fundido": 0][p.estilo] ?? 1
+        platoB.fijar { $0.ganancia = ganInicial; if p.estilo == "mezcla" { $0.graves = -30; $0.agudos = -6 } else if p.estilo == "filtro" { $0.pasaAltos = 1400 } else if p.estilo == "eco" { $0.graves = -30 } }
+        jugador.advanceToNextItem()
+        guard jugador.currentItem === sig else { soltarMezclador(); return }
+        jugador.rate = 0
+        if p.entrada > 0.3, p.entrada < Double(cB.duracionSegundos) * 0.5 { _ = await buscarExacto(sig, p.entrada) }
+        mezclando = MezclaEnCurso(estilo: p.estilo, cancion: cB)
+        let entradaReal = p.entrada > 0.3 && p.entrada < Double(cB.duracionSegundos) * 0.5 ? p.entrada : 0
+        if hSalida - ahoraHost() > 0.03 {
+            jugador.setRate(1, time: CMTime(seconds: entradaReal, preferredTimescale: 44_100),
+                            atHostTime: CMTime(seconds: hSalida, preferredTimescale: 1_000_000_000))
+        } else {
+            // Llegó tarde: entra en la posición que le corresponde ahora
+            let tarde = ahoraHost() - hSalida
+            _ = await buscarExacto(sig, entradaReal + tarde + 0.05)
+            jugador.playImmediately(atRate: 1)
+        }
+        jugador.volume = platoB.enUso ? Float(volumen) : Float(volumen) * ganInicial
+        // 4. Curvas del estilo (en el reloj del sistema)
+        let largo = max(0.2, Double(p.compases) * p.barra)
+        let beat = p.barra / 4
+        while !Task.isCancelled {
+            guard intencionSonar, jugador.currentItem === sig else { break }
+            let s = ahoraHost() - hSalida
+            if s >= largo { break }
+            let k = max(0, min(1, s / largo))
+            var a = platoCopia.leer(), b = platoB.leer()
+            Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, A: &a, B: &b)
+            platoCopia.fijar { $0 = a }
+            platoB.fijar { $0 = b }
+            if !platoCopia.enUso { mezclador.volume = Float(volumen) * a.ganancia }
+            if !platoB.enUso { jugador.volume = Float(volumen) * b.ganancia } else if !locutorActivo { jugador.volume = Float(volumen) }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        // El eco necesita unos compases más para apagarse
+        if p.estilo == "eco", !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(min(6, p.barra * 2)))
+        }
+    }
+
+    /// Curvas de cada estilo (mismas que la web): `k` de 0 a 1 en la mezcla, `s` segundos desde el tiempo fuerte.
+    static func curvas(_ estilo: String, k: Double, s: Double, beat: Double, barra: Double, A: inout PlatoDJ.Valores, B: inout PlatoDJ.Valores) {
+        let sube = { (x: Double) in Float(sin(x * .pi / 2)) }, baja = { (x: Double) in Float(cos(x * .pi / 2)) }
+        switch estilo {
+        case "mezcla": // cambio de graves en el compás central
+            B.ganancia = sube(min(1, k * 2))
+            B.graves = k < 0.5 ? -30 : 0
+            B.agudos = k < 0.5 ? Float(-6 * (1 - k * 2)) : 0
+            A.graves = k < 0.5 ? 0 : -30
+            A.ganancia = k < 0.5 ? 1 : baja((k - 0.5) * 2)
+            A.agudos = k < 0.5 ? 0 : Float(-10 * (k - 0.5) * 2)
+        case "filtro":
+            A.pasaBajos = Float(20_000 * pow(280.0 / 20_000, k))
+            A.ganancia = k < 0.6 ? 1 : Float(max(0, 1 - (k - 0.6) / 0.4))
+            B.pasaAltos = Float(1400 * pow(20.0 / 1400, k))
+            B.ganancia = sube(min(1, k * 2))
+        case "subida":
+            A.pasaAltos = 1600
+            A.ganancia = Float(max(0, 1.12 * (1 - s / max(0.05, beat))))
+            B.ganancia = 1
+        case "eco":
+            A.retardo = Float(beat * 0.75)
+            A.retro = 0.55
+            A.envio = s < beat ? 0.9 : 0
+            A.ganancia = Float(max(0, 1 - s / max(0.05, beat * 0.5)))
+            B.ganancia = 1
+            B.graves = s < barra ? -30 : 0
+        case "corte":
+            A.ganancia = s < 0.03 ? Float(1 - s / 0.03) : 0
+            B.ganancia = 1
+        default: // fundido de igual potencia
+            A.ganancia = baja(k)
+            B.ganancia = sube(k)
+        }
+    }
+
+    private func tareaTempoSubida(_ plato: PlatoDJ, desde t0: Date, segundos: Double) {
+        Task { @MainActor [weak self] in
+            while let self, self.tareaMezcla != nil, !Task.isCancelled {
+                let k = min(1, Date().timeIntervalSince(t0) / max(0.5, segundos))
+                plato.fijar { $0.pasaAltos = Float(20 * pow(1600.0 / 20, k)); $0.ganancia = Float(1 + 0.12 * k) }
+                if k >= 1 || self.mezclando != nil { return }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
+    private func terminarMezcla() {
+        tareaMezcla = nil
+        soltarMezclador()
+        jugador.automaticallyWaitsToMinimizeStalling = true
+        if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
+        if !locutorActivo { jugador.volume = Float(volumen) }
+        mezclando = nil
     }
 
     private func soltarMezclador() {
@@ -1203,22 +1335,23 @@ final class Reproductor {
         tareaMezcla?.cancel(); tareaMezcla = nil
         tareaTempo?.cancel(); tareaTempo = nil
         soltarMezclador()
+        jugador.automaticallyWaitsToMinimizeStalling = true
+        if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
         if jugador.rate > 0, jugador.rate != 1 { jugador.rate = 1 }
+        mezclando = nil
     }
 
-    /// Tras la mezcla, el tempo vuelve a 1 poco a poco (8 compases), sin que se note.
-    private func volverAlTempo(desde: Double, item: AVPlayerItem, periodo: Double?) {
+    /// Lleva el tempo de la canción actual hacia el de la siguiente, poco a poco (sin cambiar el tono).
+    private func rampaTempo(desde: Double, hasta: Double, segundos: Double, item: AVPlayerItem) {
         tareaTempo?.cancel()
-        guard abs(desde - 1) > 0.005 else { return }
-        let largo = max(8, (periodo ?? 0.5) * 4 * 8)
         tareaTempo = Task { @MainActor [weak self] in
             let inicio = Date()
             while !Task.isCancelled {
                 guard let self, self.jugador.currentItem === item else { return }
-                let k = min(1, Date().timeIntervalSince(inicio) / largo)
-                if self.jugador.timeControlStatus == .playing { self.jugador.rate = Float(desde + (1 - desde) * k) }
+                let k = min(1, Date().timeIntervalSince(inicio) / max(1, segundos))
+                if self.jugador.timeControlStatus == .playing { self.jugador.rate = Float(desde + (hasta - desde) * k) }
                 if k >= 1 { return }
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
     }

@@ -497,6 +497,7 @@ struct PlaylistVista: View {
         do {
             let nueva: Playlist = try await API.get("/api/playlists/\(id)")
             playlist = nueva
+            Reproductor.compartido.ultimaPlaylistVista = nueva.id
             error = nil
             if nueva.propia, let semilla = nueva.canciones.last {
                 let excluir = nueva.canciones.map { String($0.id) }.joined(separator: ",")
@@ -525,6 +526,13 @@ struct PlaylistVista: View {
                         }
                     }
                     BotonDescargarLista(canciones: p.canciones)
+                    if p.canciones.count > 1 {
+                        NavigationLink { MezcladorVista(playlistId: p.id) } label: {
+                            Text("Mix").font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)))
+                        }
+                    }
                     menu(p)
                 }
                 if let d = p.descripcion, !d.isEmpty {

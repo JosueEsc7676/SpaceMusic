@@ -61,6 +61,10 @@ struct MiniReproductorCristal: View {
                             if !compacto {
                                 if let d = r.remoto {
                                     Label("En \(d.nombre)", systemImage: "hifispeaker.fill").font(.caption).lineLimit(1)
+                                } else if let m = r.mezclando {
+                                    // Automix: mientras mezcla lo dice, como Apple Music
+                                    Label("Automix · \(AutomixPlan.nombre(m.estilo))", systemImage: "shuffle")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.pink).lineLimit(1)
                                 } else {
                                     Text(c.artista).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
