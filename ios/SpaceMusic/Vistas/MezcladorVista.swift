@@ -123,7 +123,7 @@ final class MixPlaylist {
         guard i + 1 < canciones.count, let A = analisis[canciones[i].id], let B = analisis[canciones[i + 1].id] else { return }
         let p = AutomixPlan.planear(A, B, t)
         let previo = (p.estilo == "subida" || p.ritmo != 1) ? 8 * (A.periodo ?? 0.5) * 4 : 0
-        let desde = max(0, p.salida - previo - 6)
+        let desde = max(0, p.salida - previo - 12)
         let r = Reproductor.compartido
         r.ultimaPlaylistVista = playlistId
         if !activo { activo = true; Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: true) }
@@ -134,6 +134,7 @@ final class MixPlaylist {
             r.reproducir(canciones, desde: i, contexto: "playlist")
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(900))
+                guard r.actual?.id == canciones[i].id, r.playlistMezcla == playlistId, r.quiereReproducir else { return }
                 r.buscar(desde)
             }
         }
@@ -195,6 +196,7 @@ struct BarraMix: View {
 
 /// La transición entre dos canciones de la lista (una pastilla, como en Spotify).
 struct TransicionMixFila: View {
+    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
     let mix: MixPlaylist
     let a: Cancion, b: Cancion
     let abrir: () -> Void
@@ -205,7 +207,7 @@ struct TransicionMixFila: View {
                 if let p = mix.plan(a, b), let A = mix.analisis[a.id], let B = mix.analisis[b.id] {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.triangle.merge").foregroundStyle(.mint)
-                .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && Reproductor.compartido.mezclando != nil)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && Reproductor.compartido.mezclando?.cancion.id == b.id)
                         Text("\(AutomixPlan.nombre(p.estilo)) · \(Int((Double(p.compases) * p.barra).rounded())) s").fontWeight(.semibold)
                         Text("\(Int((A.bpm ?? 0).rounded()))→\(Int((B.bpm ?? 0).rounded())) · \(A.camelot ?? "")→\(B.camelot ?? "")")
                             .foregroundStyle(p.tono >= 0.85 ? .green : p.tono >= 0.6 ? .yellow : .red)
