@@ -327,9 +327,14 @@ struct EditorTransicion: View {
                             Text("Ajusta cada canción por separado. Tu música no se interrumpe al editar.")
                                 .font(.caption).foregroundStyle(Tema.secundario)
                             HStack { Text("Salida"); Spacer(); Text(Formato.duracion(Int(p.salida))).monospacedDigit() }
-                            Slider(value: Binding(get: { t.salida ?? p.salida }, set: { t.salida = $0; cambio() }), in: 0...max(1, (A.duracion ?? 1) - 4)).disabled(!mix.editable)
+                            Slider(value: Binding(get: { t.salida ?? p.salida }, set: { t.salida = $0 }), in: 0...max(1, (A.duracion ?? 1) - 4), onEditingChanged: { editando in
+                                // Al soltar: al compás más cercano y se guarda una sola vez
+                                if !editando, let x = t.salida { t.salida = AutomixPlan.alCompas(A, x); cambio() }
+                            }).disabled(!mix.editable)
                             HStack { Text("Entrada"); Spacer(); Text(Formato.duracion(Int(p.entrada))).monospacedDigit() }
-                            Slider(value: Binding(get: { t.entrada ?? p.entrada }, set: { t.entrada = $0; cambio() }), in: 0...max(1, (B.duracion ?? 2) * 0.49)).disabled(!mix.editable)
+                            Slider(value: Binding(get: { t.entrada ?? p.entrada }, set: { t.entrada = $0 }), in: 0...max(1, (B.duracion ?? 2) * 0.49), onEditingChanged: { editando in
+                                if !editando, let x = t.entrada { t.entrada = AutomixPlan.alCompas(B, x); cambio() }
+                            }).disabled(!mix.editable)
                             HStack {
                                 ForEach([4, 8, 16, 32], id: \.self) { n in
                                     Button("\(n) comp.") { t.compases = n; compasesVista = Double(n); cambio() }

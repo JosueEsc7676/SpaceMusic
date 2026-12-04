@@ -11,30 +11,14 @@ struct RadioIAVista: View {
     @State private var verAjustes = false
 
     private let sugerencias = ["Bad Bunny", "Drake", "Reguetón", "Para entrenar", "Románticas", "Salsa", "Corridos", "Para estudiar", "Fiesta", "De los 80"]
-    private let columnas = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 djHero
                 respuestasDJ
-                vocesVisibles
-                VozEnIphoneSeccion()
-                NavigationLink("Mejorar pronunciación", destination: PronunciacionNovaVista())
-                cabecera
-                Text("Tus estaciones").font(.title2.weight(.heavy))
-                if radio.estaciones.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 40))
-                        Text("Crea tu primera estación").font(.headline)
-                        Text("Escribe arriba un artista o elige una sugerencia.").font(.subheadline).foregroundStyle(Tema.secundario)
-                    }
-                    .frame(maxWidth: .infinity).padding(.vertical, 30)
-                } else {
-                    LazyVGrid(columns: columnas, spacing: 18) {
-                        ForEach(radio.estaciones) { e in tarjeta(e) }
-                    }
-                }
+                filaVoz
+                estaciones
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 120)
@@ -98,19 +82,61 @@ struct RadioIAVista: View {
         .sheet(isPresented: $verAjustes) { AjustesDJHoja() }
     }
 
-    /// Voces de Nova: un toque en la tarjeta la elige (se marca al instante); «Escuchar» pone una muestra corta.
-    private var vocesVisibles: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Voz de Nova").font(.title2.weight(.bold))
-            Text("Toca una voz para elegirla. «Escuchar» pone una muestra.").font(.footnote).foregroundStyle(Tema.secundario)
-            if let a = radio.avisoGemini { Label(a, systemImage: "clock").font(.footnote).foregroundStyle(.yellow) }
-            if radio.vocesDJ.isEmpty {
-                HStack { ProgressView(); Text("Cargando voces…").font(.subheadline).foregroundStyle(Tema.secundario) }
+    /// Una sola fila con la voz actual: abre «Voz de Nova» (voces, voz en el iPhone y pronunciación).
+    private var filaVoz: some View {
+        let actual = radio.vocesDJ.first { $0.id == radio.vozDJ }?.nombre.components(separatedBy: " · ").first ?? "Elegir"
+        return NavigationLink { VocesNovaVista() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "waveform").font(.headline).foregroundStyle(Tema.nova)
+                    .frame(width: 40, height: 40).background(Circle().fill(Tema.novaOscuro))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Voz de Nova").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    Text(actual).font(.caption).foregroundStyle(Tema.secundario)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Tema.secundario)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
-                ForEach(radio.vocesDJ) { v in TarjetaVozNova(voz: v) }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.superficieNova))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Estaciones: crear (campo + ideas) y tus estaciones en una fila que se desliza.
+    private var estaciones: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Estaciones").font(.title2.weight(.bold))
+            HStack(spacing: 8) {
+                TextField("", text: $semilla, prompt: Text("Artista, género o ánimo").foregroundStyle(.white.opacity(0.45)))
+                    .submitLabel(.go).onSubmit { crear(semilla) }
+                    .padding(.horizontal, 14).frame(height: 46)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.superficieNova))
+                Button { crear(semilla) } label: {
+                    Image(systemName: creando ? "hourglass" : "plus").font(.headline)
+                        .foregroundStyle(Color(red: 0.02, green: 0.13, blue: 0.11))
+                        .frame(width: 46, height: 46).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.nova))
+                }.buttonStyle(.plain).disabled(creando).accessibilityLabel("Crear estación")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(sugerencias, id: \.self) { s in
+                        Button(s) { crear(s) }.font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .overlay(Capsule().stroke(.white.opacity(0.15)))
+                    }
+                }
+            }
+            if radio.estaciones.isEmpty {
+                Text("Todavía no tienes estaciones. Escribe un artista o toca una idea.").font(.footnote).foregroundStyle(Tema.secundario)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(radio.estaciones) { e in tarjeta(e).frame(width: 140) }
+                    }
+                }
             }
         }
+        .buttonStyle(.plain)
     }
 
     private var respuestasDJ: some View {
@@ -147,12 +173,6 @@ struct RadioIAVista: View {
                         }.padding(.bottom, 8)
                     }
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Toca y escucha: una sesión con lo que escuchas, a qué hora y lo que buscas.", systemImage: "play.fill")
-                    Label("Cambia de onda con el botón DJ del reproductor.", systemImage: "shuffle")
-                    Label("Pídele algo: «algo para entrenar», «corridos tristes».", systemImage: "mic.fill")
-                }.font(.subheadline).foregroundStyle(Tema.secundario)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -186,53 +206,6 @@ struct RadioIAVista: View {
                 }
             }
         }
-    }
-
-    private var cabecera: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Estaciones").font(.system(size: 30, weight: .heavy))
-            Text("Una estación de un artista, género o ánimo, con un locutor que presenta cada canción.")
-                .font(.subheadline).foregroundStyle(.white.opacity(0.82))
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.7))
-                TextField("", text: $semilla, prompt: Text("Drake, salsa, para entrenar…").foregroundStyle(.white.opacity(0.55)))
-                    .submitLabel(.go)
-                    .onSubmit { crear(semilla) }
-            }
-            .padding(.horizontal, 14).frame(height: 50)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.14)))
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(radio.voces) { v in Button(v.nombre) { voz = v.id } }
-                } label: {
-                    Label(radio.voces.first { $0.id == voz }?.nombre ?? "Voz", systemImage: "mic.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.1)))
-                }
-                Button { crear(semilla) } label: {
-                    Label(creando ? "Creando…" : "Crear y escuchar", systemImage: "play.fill")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(Color(red: 0.02, green: 0.13, blue: 0.11))
-                        .padding(.horizontal, 16).frame(minHeight: 46)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.nova))
-                }
-                .disabled(creando)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(sugerencias, id: \.self) { s in
-                        Button(s) { crear(s) }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(Capsule().fill(.white.opacity(0.13)))
-                    }
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(20)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Tema.superficieNova))
     }
 
     private func colores(_ texto: String) -> [Color] {
@@ -682,6 +655,39 @@ struct VozEnIphoneSeccion: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.superficieNova))
         }
         .task { if !local.instalada { await local.consultarTamano() } }
+    }
+}
+
+/// «Voz de Nova»: elegir y escuchar cada voz, la voz generada en el iPhone y la pronunciación (antes todo estaba en la página principal).
+struct VocesNovaVista: View {
+    @State private var radio = RadioIA.compartida
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Toca una voz para elegirla. «Escuchar» pone una muestra corta.").font(.footnote).foregroundStyle(Tema.secundario)
+                    if let a = radio.avisoGemini { Label(a, systemImage: "clock").font(.footnote).foregroundStyle(.yellow) }
+                    if radio.vocesDJ.isEmpty { HStack { ProgressView(); Text("Cargando voces…").font(.subheadline).foregroundStyle(Tema.secundario) } }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                        ForEach(radio.vocesDJ) { v in TarjetaVozNova(voz: v) }
+                    }
+                }
+                VozEnIphoneSeccion()
+                NavigationLink { PronunciacionNovaVista() } label: {
+                    HStack {
+                        Label("Mejorar pronunciación", systemImage: "character.bubble").foregroundStyle(.white)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Tema.secundario)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.superficieNova))
+                }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.bottom, 120)
+        }
+        .navigationTitle("Voz de Nova")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await radio.cargarDJ() }
     }
 }
 
