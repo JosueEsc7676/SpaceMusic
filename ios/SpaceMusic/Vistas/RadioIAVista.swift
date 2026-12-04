@@ -1,4 +1,5 @@
 import SwiftUI
+// 3.55: pantalla principal de Nova = sesión, fila «Voz de Nova» (VocesNovaVista) y estaciones en carrusel.
 
 /// Radio con IA (diseño como el de la web): portada animada «Con IA», campo para pedir un artista/género/ánimo,
 /// sugerencias de un toque y las estaciones como tarjetas de colores. Al tocar una suena con su locutor.
