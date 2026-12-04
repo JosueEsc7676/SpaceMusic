@@ -60,9 +60,12 @@ jobs:
           ls Vendor/onnxruntime.xcframework
           # El binario de ONNX Runtime no trae Abseil compilado: se compila la misma versión (lts_20240722) para iPhone
           git clone -q --depth 1 -b 20240722.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/absl"
-          cmake -S "$RUNNER_TEMP/absl" -B "$RUNNER_TEMP/absl-b" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \n            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_CXX_STANDARD=17 -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_BUILD_TYPE=Release \n            -DABSL_BUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON > /dev/null
+          cmake -S "$RUNNER_TEMP/absl" -B "$RUNNER_TEMP/absl-b" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_CXX_STANDARD=17 -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_BUILD_TYPE=Release \
+            -DABSL_BUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON > /dev/null
           cmake --build "$RUNNER_TEMP/absl-b" -j 4 > /dev/null
-          libtool -static -o Vendor/libabsl.a $(find "$RUNNER_TEMP/absl-b" -name '*.a')
+          xcrun -sdk iphoneos clang++ -std=c++17 -arch arm64 -miphoneos-version-min=17.0 -O2 -c CI/sustituto-lora.cpp -o "$RUNNER_TEMP/sustituto-lora.o"
+          libtool -static -o Vendor/libabsl.a $(find "$RUNNER_TEMP/absl-b" -name '*.a') "$RUNNER_TEMP/sustituto-lora.o"
           ls -la Vendor/libabsl.a
 
       - name: Compilar (sin firmar)
