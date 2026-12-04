@@ -472,7 +472,7 @@ struct ListaCanciones: View {
 
     var body: some View {
         LazyVStack(spacing: 10) {
-            if canciones.count > 15 {
+            if canciones.count > 15 && contexto != "album" {
                 TextField("Filtrar canciones de esta lista", text: $filtro)
                     .textFieldStyle(.roundedBorder).autocorrectionDisabled()
             }

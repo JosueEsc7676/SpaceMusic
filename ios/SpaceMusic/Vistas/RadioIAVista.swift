@@ -20,6 +20,7 @@ struct RadioIAVista: View {
                 respuestasDJ
                 vocesVisibles
                 VozEnIphoneSeccion()
+                NavigationLink("Mejorar pronunciación", destination: PronunciacionNovaVista())
                 cabecera
                 Text("Tus estaciones").font(.title2.weight(.heavy))
                 if radio.estaciones.isEmpty {
@@ -41,7 +42,6 @@ struct RadioIAVista: View {
         .navigationTitle("Nova")
         .navigationBarTitleDisplayMode(.inline)
         .task { await radio.cargar(); await radio.cargarDJ() }
-        .overlay(alignment: .top) { if radio.alAire { AlAire(nombre: radio.sonando?.nombre ?? "Nova", texto: radio.djTexto) } }
         .animation(.spring(duration: 0.45), value: radio.alAire)
     }
 
@@ -682,5 +682,34 @@ struct VozEnIphoneSeccion: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.superficieNova))
         }
         .task { if !local.instalada { await local.consultarTamano() } }
+    }
+}
+
+/// Correcciones personales: no modifica pesos ni descarga otro modelo.
+struct PronunciacionNovaVista: View {
+    @State private var palabra = ""
+    @State private var sonido = ""
+    @State private var reglas = UserDefaults.standard.dictionary(forKey: "novaPronunciaciones") as? [String: String] ?? [:]
+    var body: some View {
+        Form {
+            Section("Enséñale cómo pronunciar") {
+                Text("Guarda cómo debe leer tu nombre, un artista o una palabra. Se aplicará a las próximas intervenciones de la voz descargada.").font(.footnote)
+                TextField("Palabra o nombre", text: $palabra).autocorrectionDisabled()
+                TextField("Cómo debe sonar", text: $sonido).autocorrectionDisabled()
+                Button("Guardar pronunciación") {
+                    let p = palabra.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let s = sonido.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !p.isEmpty, !s.isEmpty, reglas.count < 100 || reglas[p] != nil else { return }
+                    reglas[p] = s; UserDefaults.standard.set(reglas, forKey: "novaPronunciaciones")
+                    palabra = ""; sonido = ""
+                }.disabled(palabra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sonido.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || palabra.count > 80 || sonido.count > 120)
+            }
+            Section("Tus correcciones") {
+                if reglas.isEmpty { Text("Todavía no hay correcciones").foregroundStyle(.secondary) }
+                ForEach(reglas.keys.sorted(), id: \.self) { p in
+                    HStack { VStack(alignment: .leading) { Text(p); Text(reglas[p] ?? "").foregroundStyle(.secondary) }; Spacer(); Button(role: .destructive) { reglas.removeValue(forKey: p); UserDefaults.standard.set(reglas, forKey: "novaPronunciaciones") } label: { Image(systemName: "trash") }.accessibilityLabel("Eliminar corrección de " + p) }
+                }
+            }
+        }.navigationTitle("Pronunciación")
     }
 }

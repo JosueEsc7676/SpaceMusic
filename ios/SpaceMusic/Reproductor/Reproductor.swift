@@ -994,6 +994,7 @@ final class Reproductor {
         guard jugador.currentItem != nil, let j = calcularSiguiente(manual: false),
               let item = elemento(para: cola[j]) else { return }
         jugador.insert(item, after: jugador.currentItem)
+        item.preferredForwardBufferDuration = mezclaActiva ? 30 : (bufferAmplio ? 30 : 5)
         itemSiguiente = item
         indiceSiguiente = j
     }
@@ -1066,6 +1067,7 @@ final class Reproductor {
 
     struct MezclaEnCurso { let estilo: String; let cancion: Cancion }
     /// Mientras mezcla (para la interfaz).
+    private(set) var progresoMezcla: Double = 0
     private(set) var mezclando: MezclaEnCurso?
     @ObservationIgnored private var analisisMezcla: [Int: AnalisisMezcla] = [:]
     @ObservationIgnored private var pidiendoMezcla: Set<Int> = []
@@ -1147,7 +1149,7 @@ final class Reproductor {
                                     tempoOk: false, tono: 0.5, auto: true)
         }
         let r = Double(max(0.5, jugador.rate))
-        guard (plan.salida - previo - t) / r < 6, (plan.salida - t) / r > 2.2 else { return }
+        guard (plan.salida - previo - t) / r < 22, (plan.salida - t) / r > 2.2 else { return }
         mezclaPara = item
         let p = plan, pr = previo
         tareaMezcla = Task { @MainActor [weak self] in
@@ -1209,13 +1211,20 @@ final class Reproductor {
         let platoB = await conPlato(sig)
         platoB.neutro()
         mezclador.automaticallyWaitsToMinimizeStalling = false
-        mezclador.volume = Float(volumen)
+        mezclador.volume = 0
         mezclador.replaceCurrentItem(with: copia)
         guard await esperarListo(copia, segundos: 6), antes() else { return }
         // Relevo un poco antes de la salida (lo justo para preparar la nueva en su compás)
         let barraA = p.barra * p.ritmo
         let desde = max(jugador.currentTime().seconds + 1.0, p.salida - max(1.6, barraA))
         guard desde < p.salida - 0.8, await buscarExacto(copia, desde), antes() else { return }
+        // Decodifica la copia antes del relevo; la canción principal sigue sonando.
+        mezclador.preroll(atRate: max(0.5, jugador.rate)) { _ in }
+        let limiteBuffer = Date().addingTimeInterval(6)
+        while !copia.isPlaybackLikelyToKeepUp && Date() < limiteBuffer && antes() {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard antes(), !copia.isPlaybackBufferEmpty, sig.status == .readyToPlay, !sig.isPlaybackBufferEmpty else { return }
         // 1. Previo: tempo hacia el de la siguiente y, en «subida», el filtro que sube la tensión
         if previo > 0, await esperarPosicion(p.salida - previo, antes) {
             let r0 = Double(jugador.rate > 0 ? jugador.rate : 1)
@@ -1237,6 +1246,12 @@ final class Reproductor {
                           atHostTime: CMTime(seconds: hDesde, preferredTimescale: 1_000_000_000))
         try? await Task.sleep(for: .seconds(max(0, hDesde - ahoraHost())))
         guard antes() else { soltarMezclador(); return }
+        let limiteArranque = Date().addingTimeInterval(0.3)
+        while mezclador.timeControlStatus != .playing && Date() < limiteArranque && antes() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard antes(), mezclador.timeControlStatus == .playing else { soltarMezclador(); return }
+        mezclador.volume = Float(volumen)
         tareaTempo?.cancel(); tareaTempo = nil
         jugador.volume = 0
         jugador.pause()
@@ -1270,6 +1285,7 @@ final class Reproductor {
             let s = ahoraHost() - hSalida
             if s >= largo { break }
             let k = max(0, min(1, s / largo))
+            if abs(progresoMezcla - k) >= 0.01 { progresoMezcla = k }
             var a = platoCopia.leer(), b = platoB.leer()
             Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b)
             platoCopia.fijar { $0 = a }
@@ -1345,6 +1361,7 @@ final class Reproductor {
         jugador.automaticallyWaitsToMinimizeStalling = true
         if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
         if !locutorActivo { jugador.volume = Float(volumen) }
+        progresoMezcla = 0
         mezclando = nil
     }
 
@@ -1361,6 +1378,7 @@ final class Reproductor {
         jugador.automaticallyWaitsToMinimizeStalling = true
         if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
         if jugador.rate > 0, jugador.rate != 1 { jugador.rate = 1 }
+        progresoMezcla = 0
         mezclando = nil
     }
 

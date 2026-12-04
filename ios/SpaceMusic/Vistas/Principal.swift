@@ -20,6 +20,7 @@ struct Principal: View {
         .sheet(isPresented: $nav.verActualizacion) { ActualizacionVista() }
         .hojasGlobales(activas: !nav.reproductorAbierto)
         .task { await arrancar() }
+        .onChange(of: RadioIA.compartida.alAire) { _, habla in if habla { nav.reproductorAbierto = true } }
     }
 
     /// Liquid Glass (iOS 26): barra de pestañas de vidrio con el mini reproductor sobre ella.

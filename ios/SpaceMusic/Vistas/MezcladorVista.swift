@@ -13,6 +13,8 @@ final class MixPlaylist {
     var transiciones: [String: TransicionMezcla] = [:]
     var analisis: [Int: AnalisisMezcla] = [:]
     var cargado = false
+    @ObservationIgnored private var guardado: Task<Void, Never>?
+    @ObservationIgnored private var revision = 0
     @ObservationIgnored private var sondeo: Task<Void, Never>?
 
     private struct Lote: Decodable { let analisis: [String: AnalisisMezcla]? }
@@ -91,7 +93,13 @@ final class MixPlaylist {
             if let tm = v.tempo { x["tempo"] = tm }
             cuerpo[k] = x
         }
-        Task { do { try await enviar(["transiciones": cuerpo]) } catch { Avisos.compartido.mostrar("No se pudo guardar el Mix") } }
+        revision += 1
+        let numero = revision, anterior = guardado, cambios = cuerpo
+        guardado = Task {
+            await anterior?.value
+            guard numero == revision else { return }
+            do { try await enviar(["transiciones": cambios]) } catch { Avisos.compartido.mostrar("No se pudo guardar el Mix. Vuelve a aplicar el cambio.") }
+        }
     }
 
     private func enviar(_ cuerpo: [String: Any]) async throws {
@@ -143,7 +151,7 @@ struct BotonMix: View {
                 .foregroundStyle(mix.activo ? .white : Tema.texto)
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background {
-                    if mix.activo { Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)) }
+                    if mix.activo { Capsule().fill(LinearGradient(colors: [.mint, .teal], startPoint: .leading, endPoint: .trailing)) }
                     else { Capsule().stroke(.white.opacity(0.3)) }
                 }
         }
@@ -160,10 +168,12 @@ struct BarraMix: View {
     let canciones: [Cancion]
     let alOrdenar: ([Cancion]) -> Void
     @State private var preguntar = false
+    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
     var body: some View {
         let analizadas = canciones.filter { mix.analisis[$0.id]?.esValido == true }.count
         HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.merge").foregroundStyle(.pink)
+            Image(systemName: "arrow.triangle.merge").foregroundStyle(.mint)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && Reproductor.compartido.mezclando != nil)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Mix activado").font(.subheadline.weight(.bold))
                 Text(analizadas < canciones.count ? "Analizando \(analizadas)/\(canciones.count) canciones…" : "Las canciones se mezclan como un DJ")
@@ -172,11 +182,11 @@ struct BarraMix: View {
             Spacer()
             if mix.editable && canciones.count > 2 {
                 Button { preguntar = true } label: { Label("Ordenar", systemImage: "wand.and.stars").font(.footnote.weight(.semibold)) }
-                    .buttonStyle(.bordered).tint(.pink)
+                    .buttonStyle(.bordered).tint(.mint)
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [.pink.opacity(0.16), .purple.opacity(0.16)], startPoint: .leading, endPoint: .trailing)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [.mint.opacity(0.16), .teal.opacity(0.16)], startPoint: .leading, endPoint: .trailing)))
         .confirmationDialog("¿Reordenar por tempo y tonalidad para que mezclen mejor?", isPresented: $preguntar, titleVisibility: .visible) {
             Button("Orden inteligente") { Task { if let n = await mix.ordenar(canciones) { alOrdenar(n) } } }
         }
@@ -194,15 +204,16 @@ struct TransicionMixFila: View {
                 linea
                 if let p = mix.plan(a, b), let A = mix.analisis[a.id], let B = mix.analisis[b.id] {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.merge").foregroundStyle(.pink)
+                        Image(systemName: "arrow.triangle.merge").foregroundStyle(.mint)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && Reproductor.compartido.mezclando != nil)
                         Text("\(AutomixPlan.nombre(p.estilo)) · \(Int((Double(p.compases) * p.barra).rounded())) s").fontWeight(.semibold)
                         Text("\(Int((A.bpm ?? 0).rounded()))→\(Int((B.bpm ?? 0).rounded())) · \(A.camelot ?? "")→\(B.camelot ?? "")")
                             .foregroundStyle(p.tono >= 0.85 ? .green : p.tono >= 0.6 ? .yellow : .red)
                     }
                     .font(.caption).lineLimit(1)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(p.auto ? Color.white.opacity(0.07) : Color.pink.opacity(0.2)))
-                    .overlay(Capsule().stroke(Color.pink.opacity(0.35)))
+                    .background(Capsule().fill(p.auto ? Color.white.opacity(0.07) : Color.mint.opacity(0.2)))
+                    .overlay(Capsule().stroke(Color.mint.opacity(0.35)))
                 } else {
                     Text("Analizando la transición…").font(.caption).foregroundStyle(Tema.secundario)
                         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -216,7 +227,7 @@ struct TransicionMixFila: View {
         .accessibilityLabel("Transición de \(a.nombre) a \(b.nombre)")
     }
     private var linea: some View {
-        Rectangle().fill(LinearGradient(colors: [.clear, .pink.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 1)
+        Rectangle().fill(LinearGradient(colors: [.clear, .mint.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 1)
     }
 }
 
@@ -230,7 +241,8 @@ struct EditorTransicion: View {
     @State private var compasesVista: Double
     @State private var arrastre: Double?
     @State private var tareaOir: Task<Void, Never>?
-    @AppStorage("mixEscucharAlCambiar") private var alCambiar = true
+    @AppStorage("mixEscucharAlCambiarV2") private var alCambiar = false
+    @State private var anterior: TransicionMezcla?
     @Environment(\.dismiss) private var cerrar
 
     init(mix: MixPlaylist, canciones: [Cancion], i: Int) {
@@ -265,7 +277,7 @@ struct EditorTransicion: View {
                                     if let x = arrastre { t.salida = x; arrastre = nil; cambio() }
                                 })
                         HStack {
-                            Label("Sale en \(Formato.duracion(Int(p.salida)))", systemImage: "circle.fill").foregroundStyle(.pink)
+                            Label("Sale en \(Formato.duracion(Int(p.salida)))", systemImage: "circle.fill").foregroundStyle(.mint)
                             Spacer()
                             Label("Entra en \(Formato.duracion(Int(p.entrada)))", systemImage: "circle.fill").foregroundStyle(.blue)
                         }.font(.caption).labelStyle(PuntoEtiqueta())
@@ -287,8 +299,8 @@ struct EditorTransicion: View {
                                                 .font(.caption2).foregroundStyle(Tema.secundario).lineLimit(2).multilineTextAlignment(.leading)
                                         }
                                         .frame(width: 124, alignment: .leading).padding(10)
-                                        .background(RoundedRectangle(cornerRadius: 12).fill(elegido ? Color.pink.opacity(0.18) : Tema.tarjeta))
-                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(elegido ? Color.pink : Tema.linea, lineWidth: 1.5))
+                                        .background(RoundedRectangle(cornerRadius: 12).fill(elegido ? Color.mint.opacity(0.18) : Tema.tarjeta))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(elegido ? Color.mint : Tema.linea, lineWidth: 1.5))
                                     }
                                     .buttonStyle(.plain).disabled(!mix.editable)
                                 }
@@ -305,8 +317,27 @@ struct EditorTransicion: View {
                             Slider(value: $compasesVista, in: 1...32, step: 1, onEditingChanged: { editando in
                                 if !editando { t.compases = Int(compasesVista); cambio() }
                             })
-                            .tint(.pink).disabled(!mix.editable)
+                            .tint(.mint).disabled(!mix.editable)
                         }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Puntos de mezcla").font(.headline)
+                            Text("Ajusta cada canción por separado. Tu música no se interrumpe al editar.")
+                                .font(.caption).foregroundStyle(Tema.secundario)
+                            HStack { Text("Salida"); Spacer(); Text(Formato.duracion(Int(p.salida))).monospacedDigit() }
+                            Slider(value: Binding(get: { t.salida ?? p.salida }, set: { t.salida = $0; cambio() }), in: 0...max(1, (A.duracion ?? 1) - 4)).disabled(!mix.editable)
+                            HStack { Text("Entrada"); Spacer(); Text(Formato.duracion(Int(p.entrada))).monospacedDigit() }
+                            Slider(value: Binding(get: { t.entrada ?? p.entrada }, set: { t.entrada = $0; cambio() }), in: 0...max(1, (B.duracion ?? 2) * 0.49)).disabled(!mix.editable)
+                            HStack {
+                                ForEach([4, 8, 16, 32], id: \.self) { n in
+                                    Button("\(n) comp.") { t.compases = n; compasesVista = Double(n); cambio() }
+                                        .buttonStyle(.bordered).disabled(!mix.editable)
+                                }
+                            }
+                            if let anterior {
+                                Button("Deshacer último ajuste") { let actual = t; t = anterior; self.anterior = actual; compasesVista = Double(t.compases ?? 16); mix.cambiar(a, b, t) }
+                            }
+                        }.padding(16).background(Tema.tarjeta, in: RoundedRectangle(cornerRadius: 18)).tint(.mint)
 
                         Toggle(isOn: Binding(get: { t.tempo != false && p.tempoOk }, set: { t.tempo = $0; cambio() })) {
                             VStack(alignment: .leading) {
@@ -315,19 +346,19 @@ struct EditorTransicion: View {
                                     .font(.caption).foregroundStyle(Tema.secundario)
                             }
                         }
-                        .disabled(!p.tempoOk || !mix.editable).tint(.pink)
+                        .disabled(!p.tempoOk || !mix.editable).tint(.mint)
 
                         Toggle(isOn: $alCambiar) {
                             VStack(alignment: .leading) {
                                 Text("Escuchar al cambiar")
                                 Text("Cada cambio suena al momento").font(.caption).foregroundStyle(Tema.secundario)
                             }
-                        }.tint(.pink)
+                        }.tint(.mint)
 
                         Button { mix.escuchar(canciones, i, t) } label: {
                             Label("Escuchar la transición", systemImage: "play.fill").font(.headline).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 48)
-                                .background(Capsule().fill(LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)))
+                                .background(Capsule().fill(LinearGradient(colors: [.mint, .teal], startPoint: .leading, endPoint: .trailing)))
                         }.buttonStyle(.plain)
                         if mix.editable {
                             Button("Restablecer (automático)") {
@@ -348,12 +379,14 @@ struct EditorTransicion: View {
                 Text("Esta transición aún no tiene análisis").foregroundStyle(Tema.secundario)
             }
         }
-        .presentationDetents([.medium, .large])
+        .onDisappear { tareaOir?.cancel() }
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
 
     /// Guarda y, si se pidió, suena al momento (con una pequeña espera por si sigue cambiando).
     private func cambio() {
+        anterior = mix.transiciones["\(a.id)-\(b.id)"] ?? TransicionMezcla()
         mix.cambiar(a, b, t)
         guard alCambiar else { return }
         tareaOir?.cancel()

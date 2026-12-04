@@ -45,9 +45,16 @@ struct ReproductorVista: View {
             }
             .frame(width: espacio.size.width, height: espacio.size.height, alignment: .top)
             .overlay { if radio.alAire { presentacionDJ } }
+            .overlay(alignment: .top) {
+                if let mezcla = r.mezclando, !radio.alAire {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("Automix · " + mezcla.cancion.nombre, systemImage: "waveform.path").font(.caption.weight(.semibold)).lineLimit(1)
+                        ProgressView(value: r.progresoMezcla).tint(.mint)
+                    }.padding(12).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 24).padding(.top, 34).allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .top) { agarradera }
             // Sonando con el DJ: la pastilla «DJ · Nova» queda arriba (tocar = cambiar de onda; mantener = pedirle algo)
-            .overlay(alignment: .top) { if r.contexto == "dj" && !radio.alAire { pastillaDJ.padding(.top, 26) } }
             .background(alignment: .top) {
                 fondo(ancho: espacio.size.width, alto: altoPantalla, ocupadoAbajo: ocupadoAbajo, horizontal: espacio.size.width > espacio.size.height)
             }

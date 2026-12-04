@@ -161,11 +161,19 @@ final class VozNovaLocal {
 
     /// Como en el servidor: sin paréntesis, «feat.» → «con», «x»/«&» → «y».
     static func paraVoz(_ t: String) -> String {
-        var s = t.replacingOccurrences(of: "\\s*[(\\[][^)\\]]*[)\\]]", with: "", options: .regularExpression)
+        var preparado = t.precomposedStringWithCanonicalMapping
+        let correcciones = UserDefaults.standard.dictionary(forKey: "novaPronunciaciones") as? [String: String] ?? [:]
+        for (palabra, sonido) in correcciones.sorted(by: { $0.key.count > $1.key.count }) where !palabra.isEmpty && !sonido.isEmpty {
+            preparado = preparado.replacingOccurrences(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: palabra) + "(?![\\p{L}\\p{N}])", with: NSRegularExpression.escapedTemplate(for: sonido), options: [.regularExpression, .caseInsensitive])
+        }
+        var s = preparado.replacingOccurrences(of: "\\s*[(\\[][^)\\]]*[)\\]]", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?i)\\s+(feat\\.?|ft\\.?|featuring)\\s+", with: " con ", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\s+[xX×]\\s+", with: " y ", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\s*&\\s*", with: " y ", options: .regularExpression)
         s = s.replacingOccurrences(of: "[\"«»“”*_#]", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\bDJ\\b", with: "di yey", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\bBPM\\b", with: "pulsos por minuto", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if let u = s.last, !".!?".contains(u) { s += "." }
         return s
