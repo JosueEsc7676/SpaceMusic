@@ -138,6 +138,9 @@ struct ArtistaVista: View {
     @State private var verInfo = false
     @State private var todasTop = false
     @State private var fijado = false
+    /// Biblioteca + YouTube Music: canciones del artista que aún no están en el servidor (solo administradores).
+    @State private var deYouTube: [Cancion] = []
+    @State private var guardadasYT: Set<Int> = []
 
     var body: some View {
         Cargador(cargar: { () async throws -> ArtistaDetalle in try await API.get("/api/artistas/\(API.segmento(nombre))") }) { a, recargar in
@@ -204,6 +207,7 @@ struct ArtistaVista: View {
                                 }
                             }
                         }
+                        if !deYouTube.isEmpty { seccionYouTube(a.nombre) }
                         let imp = imprescindibles(a)
                         if !imp.isEmpty {
                             VStack(alignment: .leading, spacing: 0) {
@@ -286,6 +290,50 @@ struct ArtistaVista: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) }
+        .task(id: nombre) {
+            guard Sesion.compartida.esAdmin else { return }
+            let r: ArtistaEnYouTube? = try? await API.get("/api/externo/artista?nombre=\(API.codificar(nombre))", tiempo: 45)
+            deYouTube = r?.canciones ?? []
+        }
+    }
+
+    private func seccionYouTube(_ artista: String) -> some View {
+            VStack(alignment: .leading, spacing: 4) {
+                encabezado("Más en YouTube Music")
+                Text("Canciones de \(artista) que aún no están en el servidor. Tócalas para escucharlas o guárdalas con ＋.")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.55)).padding(.bottom, 4)
+                let lista = Array(deYouTube.prefix(10))
+                ForEach(Array(lista.enumerated()), id: \.offset) { i, c in
+                    HStack(spacing: 14) {
+                        Button { Reproductor.compartido.reproducir(deYouTube, desde: i, contexto: "artista") } label: {
+                            HStack(spacing: 14) {
+                                Portada(ruta: c.portadaUrl, tamano: 52, radio: 4)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.nombre).font(.body).lineLimit(1)
+                                    Text("\(c.album == "Single" ? "Sencillo" : c.album) · YouTube Music")
+                                        .font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Button { Task { await guardarDeYouTube(c) } } label: {
+                            Image(systemName: guardadasYT.contains(c.id) ? "checkmark.circle.fill" : "plus.circle")
+                                .font(.title3).foregroundStyle(.white.opacity(0.85)).frame(width: 34, height: 40)
+                        }
+                        .buttonStyle(.plain).disabled(guardadasYT.contains(c.id))
+                        .accessibilityLabel(guardadasYT.contains(c.id) ? "Guardada en el servidor" : "Guardar en el servidor")
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { if i < lista.count - 1 { Divider().padding(.leading, 66) } }
+                }
+            }
+    }
+
+    private func guardarDeYouTube(_ c: Cancion) async {
+        do {
+            try await API.hacer("POST", "/api/externo/\(c.id)/guardar")
+            guardadasYT.insert(c.id)
+        } catch {}
     }
 
     private func fondoPagina(_ c: Color) -> Color { Color(uiColor: UIColor(c).mezclado(con: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), 0.62)) }
@@ -1135,4 +1183,9 @@ struct Colaboradores: View {
             .padding(.horizontal)
         }
     }
+}
+
+/// Respuesta de /api/externo/artista (canciones del artista en YouTube Music que no están en el servidor).
+struct ArtistaEnYouTube: Decodable {
+    var canciones: [Cancion]
 }

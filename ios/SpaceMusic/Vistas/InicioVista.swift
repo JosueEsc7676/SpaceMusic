@@ -29,7 +29,12 @@ struct InicioVista: View {
                 }
             }
         }
-        .task { if inicio == nil { await cargar() } }
+        .task {
+            guard inicio == nil else { return }
+            // Al abrir: lo último guardado aparece al instante y se actualiza en cuanto responde el servidor
+            if let copia: Inicio = API.copiaGuardada("/api/inicio") { inicio = copia }
+            await cargar()
+        }
         .onChange(of: conexion.disponible) { _, conectada in if conectada { Task { await cargar() } } }
     }
 

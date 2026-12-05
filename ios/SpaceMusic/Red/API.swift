@@ -24,8 +24,24 @@ enum API {
         c.timeoutIntervalForRequest = 25
         c.waitsForConnectivity = false
         c.urlCache = URLCache(memoryCapacity: 20 << 20, diskCapacity: 200 << 20)
+        // Más conexiones a la vez con el servidor: portadas, listas y audio no se esperan unas a otras
+        c.httpMaximumConnectionsPerHost = 8
         return URLSession(configuration: c)
     }()
+
+    /// Abre la conexión (TLS) con el servidor antes de que haga falta: al volver a la app la primera
+    /// pantalla no espera el saludo con el servidor.
+    static func calentar() async {
+        guard let r = try? peticion("/api/auth/estado", tiempo: 8) else { return }
+        _ = try? await sesionURL.data(for: Respaldo.redirigir(r))
+    }
+
+    /// La última respuesta guardada en el iPhone (para pintar la pantalla al instante mientras llega la nueva).
+    static func copiaGuardada<T: Decodable>(_ ruta: String) -> T? {
+        guard let u = url(ruta), CopiaLocal.admite(u.path), let f = CopiaLocal.archivo(u.absoluteString),
+              let d = try? Data(contentsOf: f) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
+    }
 
     static let decodificador = JSONDecoder()
 
@@ -141,7 +157,16 @@ enum API {
             return valor
         }
         do {
-            let (datos, resp) = try await traerConRespaldo(r)
+            let (datos, resp): (Data, URLResponse)
+            if r.httpMethod == "GET" {
+                // Dos pantallas que piden lo mismo a la vez comparten una sola petición
+                (datos, resp) = try await MemoriaGET.compartida.traer(r, reutilizar: CopiaLocal.admite(ruta) && !ruta.hasPrefix("/api/mensajes")) {
+                    try await traerConRespaldo(r)
+                }
+            } else {
+                (datos, resp) = try await traerConRespaldo(r)
+                await MemoriaGET.compartida.vaciar()
+            }
             let valor: T = try interpretar(datos, resp, ruta: ruta, tokenPeticion: r.value(forHTTPHeaderField: "Authorization"))
             CopiaLocal.guardar(datos, en: copia)
             return valor
@@ -219,4 +244,30 @@ enum API {
             throw ErrorAPI(mensaje: "Respuesta inesperada del servidor", estado: estado)
         }
     }
+}
+
+/// Une las peticiones GET iguales que salen a la vez (una sola va al servidor) y, para el contenido de la
+/// biblioteca, reutiliza la respuesta durante 10 s (ir y volver entre pantallas no vuelve a esperar a la red).
+/// Cualquier cambio (POST/PUT/DELETE) la vacía para no enseñar datos viejos.
+actor MemoriaGET {
+    static let compartida = MemoriaGET()
+    private var recientes: [String: (cuando: Date, datos: Data, resp: URLResponse)] = [:]
+    private var enCurso: [String: Task<(Data, URLResponse), Error>] = [:]
+
+    func traer(_ r: URLRequest, reutilizar: Bool, _ f: @escaping @Sendable () async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+        let clave = (r.url?.absoluteString ?? "") + "|" + (r.value(forHTTPHeaderField: "Authorization") ?? "")
+        if reutilizar, let x = recientes[clave], Date().timeIntervalSince(x.cuando) < 10 { return (x.datos, x.resp) }
+        if let t = enCurso[clave] { return try await t.value }
+        let t = Task { try await f() }
+        enCurso[clave] = t
+        defer { enCurso[clave] = nil }
+        let x = try await t.value
+        if reutilizar, (x.1 as? HTTPURLResponse)?.statusCode == 200 {
+            if recientes.count > 80 { recientes = recientes.filter { Date().timeIntervalSince($0.value.cuando) < 10 } }
+            recientes[clave] = (Date(), x.0, x.1)
+        }
+        return x
+    }
+
+    func vaciar() { recientes.removeAll() }
 }

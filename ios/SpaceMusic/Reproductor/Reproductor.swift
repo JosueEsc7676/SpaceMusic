@@ -1055,6 +1055,55 @@ final class Reproductor {
         guardarEstado()
         prepararAutomix()
         precargarSiguienteExterna()
+        precargarPortadas()
+    }
+
+    /// Portadas de las 3 siguientes de la cola ya en memoria: al pasar de canción la portada aparece al instante.
+    private func precargarPortadas() {
+        let rutas = cola.dropFirst(indice + 1).prefix(3).compactMap(\.portadaUrl)
+        guard !rutas.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for r in rutas { _ = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(r, pixeles: 640)) }
+        }
+    }
+
+    // MARK: - Fin real de canciones de internet
+    // Algunas canciones de YouTube traen minutos de silencio después de terminar. El servidor las guarda en su
+    // caché recortadas y corrige la duración; aquí se le pregunta unas veces mientras suena y, si el audio que
+    // llegó dura más que el sonido real, la barra muestra la duración real y se pasa a la siguiente al llegar ahí.
+    @ObservationIgnored private var finReal: (item: AVPlayerItem, fin: Double)?
+    @ObservationIgnored private var preguntasFin: (item: AVPlayerItem, n: Int, enCurso: Bool)?
+    private static let momentosPreguntaFin: [Double] = [12, 30, 60, 100]
+    private struct DuracionReal: Decodable { let listo: Bool; let duracion: Int? }
+
+    private func revisarFinReal(_ t: Double) {
+        guard remoto == nil, let item = jugador.currentItem, item === itemActual, let c = actual, c.id < 0 else { return }
+        if let f = finReal, f.item === item {
+            if t >= f.fin, sonando, mezclando == nil {
+                finReal = nil
+                terminoNormalmente(item)
+            }
+            return
+        }
+        if preguntasFin?.item !== item { preguntasFin = (item, 0, false) }
+        guard var p = preguntasFin, !p.enCurso, p.n < Self.momentosPreguntaFin.count, t >= Self.momentosPreguntaFin[p.n] else { return }
+        p.n += 1
+        p.enCurso = true
+        preguntasFin = p
+        let id = c.id
+        Task { @MainActor [weak self] in
+            let r: DuracionReal? = try? await API.get("/api/externo/\(id)/duracion", tiempo: 10)
+            guard let self, self.preguntasFin?.item === item else { return }
+            self.preguntasFin?.enCurso = false
+            guard let r, r.listo, let d = r.duracion, d > 0 else { return }
+            self.preguntasFin?.n = Self.momentosPreguntaFin.count
+            let total = item.duration.seconds
+            if total.isFinite, total - Double(d) > 3, self.jugador.currentItem === item {
+                self.finReal = (item, Double(d) + 0.5)
+                self.duracion = Double(d) + 0.5
+                self.actualizarNowPlaying()
+            }
+        }
     }
 
     /// Siguiente canción de internet (id negativo): el servidor saca ya su audio y empieza a guardarla en su caché,
@@ -1064,7 +1113,8 @@ final class Reproductor {
         let j = indiceSiguiente ?? (indice + 1)
         guard cola.indices.contains(j) else { return }
         let id = cola[j].id
-        guard id < 0, precargadaExterna != id else { return }
+        // Si ya está descargada en el iPhone suena desde aquí: no hace falta pedirle nada al servidor
+        guard id < 0, precargadaExterna != id, !Descargas.compartido.disponibleSinConexion(id) else { return }
         precargadaExterna = id
         Task.detached(priority: .utility) { try? await API.hacer("POST", "/api/externo/\(id)/precargar") }
     }
@@ -1596,7 +1646,9 @@ final class Reproductor {
         tiempo = t
         if sonando, t > 1, !bufferAmplio, let item = jugador.currentItem,
            item.preferredForwardBufferDuration < 5 { item.preferredForwardBufferDuration = 5 }
-        if let d = jugador.currentItem?.duration.seconds, d.isFinite, d > 0 { duracion = d }
+        if let f = finReal, f.item === jugador.currentItem { duracion = f.fin }
+        else if let d = jugador.currentItem?.duration.seconds, d.isFinite, d > 0 { duracion = d }
+        revisarFinReal(t)
         if sonando, t > ultimoTick, t - ultimoTick < 2.5 { escuchado += t - ultimoTick }
         ultimoTick = t
         let umbral = duracion > 0 ? min(30, duracion * 0.5) : 30

@@ -35,7 +35,11 @@ struct SoporteTecnicoVista: View {
                 fila(.seguridad)
                 NavigationLink { GoogleClavesVista() } label: { Label("Iniciar sesión con Google", systemImage: "person.badge.key") }
             }
-            grupo("Herramientas", [.mantenimiento, .informes])
+            Section("Herramientas") {
+                NavigationLink { AlmacenamientoVista() } label: { Label("Almacenamiento", systemImage: "internaldrive") }
+                fila(.mantenimiento)
+                fila(.informes)
+            }
         }
         .navigationTitle("Soporte técnico")
         .navigationBarTitleDisplayMode(.inline)
@@ -805,5 +809,125 @@ struct FrecuenciaAviso: View {
         }
         .pickerStyle(.menu)
         .onChange(of: valor) { _, v in guardar(v) }
+    }
+}
+
+/// Panel de almacenamiento (igual que la web): qué ocupa el disco, limpieza y canciones repetidas o frías.
+/// Nunca borra canciones originales.
+struct AlmacenamientoVista: View {
+    struct Estado: Decodable {
+        struct Disco: Decodable { let totalGb: Double; let libreGb: Double; let usoPct: Double }
+        struct Parte: Decodable, Identifiable { var id: String { nombre }; let nombre: String; let gb: Double; let limiteGb: Double?; let detalle: String? }
+        struct Copia: Decodable { let album: String?; let formato: String?; let mb: Double; let reproducciones: Int }
+        struct Grupo: Decodable { let titulo: String; let artista: String; let copias: [Copia] }
+        struct Duplicados: Decodable { let grupos: Int; let sobraGb: Double; let lista: [Grupo] }
+        struct Frias: Decodable { let canciones: Int; let gb: Double; let criterio: String }
+        let disco: Disco
+        let partes: [Parte]
+        let duplicados: Duplicados
+        let frias: Frias
+    }
+    private struct Liberado: Decodable { let liberadoMb: Int }
+
+    @State private var estado: Estado?
+    @State private var error: String?
+    @State private var trabajando: String?
+    @State private var aviso: String?
+
+    var body: some View {
+        List {
+            if let e = estado {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(format: "%.1f %% usado", e.disco.usoPct)).font(.headline)
+                        ProgressView(value: min(1, e.disco.usoPct / 100))
+                            .tint(e.disco.usoPct >= 80 ? Tema.peligro : e.disco.usoPct >= 65 ? .orange : .green)
+                        Text(String(format: "%.0f GB libres de %.0f GB", e.disco.libreGb, e.disco.totalGb))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } footer: {
+                    Text("Si pasa del 80 % se limpia solo: caché de internet, copias de inicio rápido y versiones viejas del servidor. Tu música original nunca se borra sola.")
+                }
+                Section("Qué ocupa") {
+                    ForEach(e.partes) { p in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(p.nombre)
+                                Spacer()
+                                Text(p.limiteGb.map { String(format: "%.2f de %.0f GB", p.gb, $0) } ?? String(format: "%.2f GB", p.gb))
+                                    .foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            if let d = p.detalle, !d.isEmpty { Text(d).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                Section {
+                    boton("Recortar copias de inicio rápido", "inicio")
+                    boton("Recortar caché de internet", "cache")
+                    boton("Borrar versiones viejas del servidor", "jars")
+                } header: { Text("Limpiar") } footer: { if let aviso { Text(aviso) } }
+                Section {
+                    if e.duplicados.lista.isEmpty { Text("No se encontraron repetidas").foregroundStyle(.secondary) }
+                    ForEach(Array(e.duplicados.lista.enumerated()), id: \.offset) { _, g in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(g.titulo).font(.subheadline.weight(.semibold))
+                            Text(g.artista).font(.caption).foregroundStyle(.secondary)
+                            ForEach(Array(g.copias.enumerated()), id: \.offset) { _, c in
+                                Text("\(c.album ?? "Sin álbum") · \((c.formato ?? "").uppercased()) · \(String(format: "%.1f", c.mb)) MB · \(c.reproducciones) repr.")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("\(e.duplicados.grupos) posiblemente repetidas" + (e.duplicados.sobraGb > 0 ? String(format: " · sobran ~%.1f GB", e.duplicados.sobraGb) : ""))
+                } footer: {
+                    Text("Mismo título y artista con casi la misma duración. Revisa y decide tú cuál conservar: no se borra nada desde aquí.")
+                }
+                Section {
+                    Text("\(e.frias.canciones) canciones · " + String(format: "%.1f GB", e.frias.gb))
+                } header: { Text("Canciones frías") } footer: {
+                    Text("\(e.frias.criterio). Tus archivos ya pesan poco (~3,7 MB por canción): comprimirlas apenas ahorraría; si algún día falta espacio, conviene pasarlas a un disco externo.")
+                }
+            } else if let error {
+                Text(error).foregroundStyle(Tema.peligro)
+            } else {
+                HStack { Spacer(); ProgressView("Calculando…"); Spacer() }
+            }
+        }
+        .navigationTitle("Almacenamiento")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await cargar(false) }
+        .refreshable { await cargar(true) }
+    }
+
+    private func boton(_ titulo: String, _ cual: String) -> some View {
+        Button {
+            Task { await limpiar(cual) }
+        } label: {
+            HStack { Text(titulo); Spacer(); if trabajando == cual { ProgressView() } }
+        }
+        .disabled(trabajando != nil)
+    }
+
+    private func cargar(_ recalcular: Bool) async {
+        do {
+            estado = try await API.get("/api/admin/soporte/almacenamiento" + (recalcular ? "?recalcular=true" : ""), tiempo: 120)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func limpiar(_ cual: String) async {
+        trabajando = cual
+        defer { trabajando = nil }
+        do {
+            let r: Liberado = try await API.enviar("POST", "/api/admin/soporte/almacenamiento/limpiar?cual=\(cual)")
+            aviso = "Listo: \(r.liberadoMb) MB liberados"
+            await cargar(true)
+        } catch {
+            aviso = error.localizedDescription
+        }
     }
 }

@@ -46,13 +46,20 @@ struct BuscarVista: View {
             if Task.isCancelled { return }
             defer { if !Task.isCancelled { buscando = false } }
             do {
+                // La de internet arranca a la vez que la del servidor (antes esperaba a que terminara)
+                let admin = Sesion.compartida.esAdmin
+                async let deInternet = Self.buscarEnInternet(q, admin: admin)
                 let r: Busqueda = try await API.get("/api/buscar?q=\(API.codificar(q))")
                 if !Task.isCancelled { resultado = r; error = nil }
-                // Después de los resultados del servidor, lo que hay gratis en internet (si está activado)
-                if Sesion.compartida.esAdmin, !Task.isCancelled {
+                if admin, !Task.isCancelled {
                     buscando = false
-                    let x: BusquedaExterna? = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45)
+                    let x = await deInternet
                     if !Task.isCancelled { externas = x }
+                    // YouTube Music llega primero; SoundCloud (más lenta) se agrega cuando el servidor la termina
+                    if let x, !x.pendientes.isEmpty, !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(9))
+                        if !Task.isCancelled, let y = await Self.buscarEnInternet(q, admin: admin) { externas = y }
+                    }
                 }
             } catch is CancellationError {
             } catch {
@@ -62,6 +69,11 @@ struct BuscarVista: View {
             }
         }
         .task { if generos.isEmpty { generos = (try? await API.get("/api/generos")) ?? [] } }
+    }
+
+    private static func buscarEnInternet(_ q: String, admin: Bool) async -> BusquedaExterna? {
+        guard admin else { return nil }
+        return try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45)
     }
 
     private var explorar: some View {
@@ -470,8 +482,10 @@ struct BusquedaExterna: Decodable {
     var canciones: [Cancion]
     var radios: [Cancion]
     var meta: [Meta]
+    /// Fuentes que el servidor aún está consultando (se vuelve a preguntar en unos segundos).
+    var pendientes: [String]
 
-    private enum Claves: String, CodingKey { case disponible, canciones, radios }
+    private enum Claves: String, CodingKey { case disponible, canciones, radios, pendientes }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Claves.self)
@@ -479,5 +493,6 @@ struct BusquedaExterna: Decodable {
         canciones = (try? c.decode([Cancion].self, forKey: .canciones)) ?? []
         radios = (try? c.decode([Cancion].self, forKey: .radios)) ?? []
         meta = (try? c.decode([Meta].self, forKey: .canciones)) ?? []
+        pendientes = (try? c.decode([String].self, forKey: .pendientes)) ?? []
     }
 }

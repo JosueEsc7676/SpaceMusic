@@ -28,6 +28,7 @@ struct SpaceMusicApp: App {
             Eventos.compartido.appActiva = nueva == .active
             if nueva == .background { SegundoPlano.programar() }
             if nueva == .active {
+                Task.detached(priority: .userInitiated) { await API.calentar() }
                 Despertador.compartido.vigilar()
                 Task { await Actualizaciones.compartida.revisar(avisar: false) }
                 Eventos.compartido.conectar()
