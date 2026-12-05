@@ -299,8 +299,8 @@ struct ArtistaVista: View {
 
     private func seccionYouTube(_ artista: String) -> some View {
             VStack(alignment: .leading, spacing: 4) {
-                encabezado("Más en YouTube Music")
-                Text("Canciones de \(artista) que aún no están en el servidor. Tócalas para escucharlas o guárdalas con ＋.")
+                encabezado("Más canciones de \(artista)")
+                Text("Aún no están en el servidor. Tócalas para escucharlas, dales Me gusta o guárdalas con ＋.")
                     .font(.footnote).foregroundStyle(.white.opacity(0.55)).padding(.bottom, 4)
                 let lista = Array(deYouTube.prefix(10))
                 ForEach(Array(lista.enumerated()), id: \.offset) { i, c in
@@ -310,12 +310,19 @@ struct ArtistaVista: View {
                                 Portada(ruta: c.portadaUrl, tamano: 52, radio: 4)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.nombre).font(.body).lineLimit(1)
-                                    Text("\(c.album == "Single" ? "Sencillo" : c.album) · YouTube Music")
+                                    Text(c.album == "Single" ? "Sencillo" : c.album)
                                         .font(.subheadline).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        Button { Biblioteca.compartida.alternarFavorito(c) } label: {
+                            Image(systemName: Biblioteca.compartida.esFavorita(c.id) ? "heart.fill" : "heart")
+                                .font(.title3).foregroundStyle(Biblioteca.compartida.esFavorita(c.id) ? Tema.celeste : .white.opacity(0.85))
+                                .frame(width: 34, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Biblioteca.compartida.esFavorita(c.id) ? "Quitar de Me gusta" : "Me gusta")
                         Button { Task { await guardarDeYouTube(c) } } label: {
                             Image(systemName: guardadasYT.contains(c.id) ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.title3).foregroundStyle(.white.opacity(0.85)).frame(width: 34, height: 40)

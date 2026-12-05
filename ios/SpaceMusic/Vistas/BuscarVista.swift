@@ -11,6 +11,9 @@ struct BuscarVista: View {
     /// Música de internet (YouTube Music, no oficial) solo para administradores.
     @State private var externas: BusquedaExterna?
     @State private var guardadas: Set<Int> = []
+    /// Registro en el servidor de lo que el iPhone encontró por su cuenta (para reproducirlo y darle «Me gusta»).
+    @State private var registro: Task<Void, Never>?
+    @State private var biblioteca = Biblioteca.compartida
     @AppStorage("busquedasRecientes") private var recientesGuardadas = ""
 
     private var recientes: [String] { recientesGuardadas.split(separator: "\n").map(String.init) }
@@ -39,6 +42,7 @@ struct BuscarVista: View {
             let q = texto.trimmingCharacters(in: .whitespaces)
             resultado = nil
             externas = nil
+            registro = nil
             error = nil
             buscando = !q.isEmpty
             guard !q.isEmpty else { return }
@@ -54,11 +58,14 @@ struct BuscarVista: View {
                 if admin, !Task.isCancelled {
                     buscando = false
                     let x = await deInternet
-                    if !Task.isCancelled { externas = x }
-                    // YouTube Music llega primero; SoundCloud (más lenta) se agrega cuando el servidor la termina
-                    if let x, !x.pendientes.isEmpty, !Task.isCancelled {
+                    if !Task.isCancelled { externas = x?.busqueda }
+                    if let directa = x, let pagina = directa.pagina, !Task.isCancelled {
+                        // Encontrada por el iPhone: se registra en el servidor (solo datos, ~0,1 s) y se piden más páginas
+                        await registrarYAmpliar(q, pagina)
+                    } else if let y = x?.busqueda, !y.pendientes.isEmpty, !Task.isCancelled {
+                        // Respaldo por el servidor: las fuentes lentas se agregan cuando termina
                         try? await Task.sleep(for: .seconds(9))
-                        if !Task.isCancelled, let y = await Self.buscarEnInternet(q, admin: admin) { externas = y }
+                        if !Task.isCancelled, let z: BusquedaExterna = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45) { externas = z }
                     }
                 }
             } catch is CancellationError {
@@ -71,9 +78,39 @@ struct BuscarVista: View {
         .task { if generos.isEmpty { generos = (try? await API.get("/api/generos")) ?? [] } }
     }
 
-    private static func buscarEnInternet(_ q: String, admin: Bool) async -> BusquedaExterna? {
-        guard admin else { return nil }
-        return try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45)
+    /// Primero busca el propio iPhone (directo, ~1 s, sin esperar al servidor); si falla, la búsqueda del servidor.
+    private static func buscarEnInternet(_ q: String, admin: Bool) async -> (busqueda: BusquedaExterna, pagina: BusquedaDirecta.Pagina?)? {
+        guard admin, await BusquedaDirecta.disponible() else { return nil }
+        if let p = try? await BusquedaDirecta.buscar(q), !p.canciones.isEmpty, let b = BusquedaDirecta.comoBusqueda(p.canciones) {
+            return (b, p)
+        }
+        guard let b: BusquedaExterna = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45) else { return nil }
+        return (b, nil)
+    }
+
+    /// Registra lo encontrado (el servidor devuelve lo mismo con «ya lo tienes») y trae 2 páginas más (hasta ~60).
+    private func registrarYAmpliar(_ q: String, _ primera: BusquedaDirecta.Pagina) async {
+        var pagina = primera
+        for vuelta in 0..<3 {
+            let lote = pagina.canciones
+            let t = Task<BusquedaExterna?, Never> {
+                let r: BusquedaExterna? = try? await API.enviarLista("/api/externo/registrar", lote)
+                return r
+            }
+            registro = Task { _ = await t.value }
+            if let r = await t.value, !Task.isCancelled, r.disponible, !r.canciones.isEmpty {
+                externas = vuelta == 0 ? r : (externas.map { $0.agregando(r) } ?? r)
+            }
+            guard vuelta < 2, !Task.isCancelled, let sig = pagina.siguiente,
+                  let mas = try? await BusquedaDirecta.buscar(q, continuacion: sig), !mas.canciones.isEmpty else { return }
+            pagina = mas
+        }
+    }
+
+    /// Espera a que el servidor conozca la canción (si se toca justo al aparecer) y luego hace la acción.
+    private func trasRegistro(_ accion: @escaping @MainActor () -> Void) {
+        let r = registro
+        Task { @MainActor in _ = await r?.value; accion() }
     }
 
     private var explorar: some View {
@@ -174,7 +211,7 @@ struct BuscarVista: View {
             ForEach(Array(x.canciones.enumerated()), id: \.offset) { i, c in
                 let meta = x.meta.indices.contains(i) ? x.meta[i] : nil
                 HStack(spacing: 4) {
-                    FilaCancion(cancion: c, detalle: meta?.fuenteNombre) {
+                    FilaCancion(cancion: c, detalle: meta?.fuenteNombre == "Internet" ? nil : meta?.fuenteNombre) {
                         // Ya está en la biblioteca: suena la tuya (con letra y portada)
                         if let id = meta?.enBiblioteca {
                             Task {
@@ -182,7 +219,7 @@ struct BuscarVista: View {
                                 else { Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo") }
                             }
                         } else {
-                            Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo")
+                            trasRegistro { Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo") }
                         }
                     }
                     .overlay(alignment: .topLeading) {
@@ -194,8 +231,16 @@ struct BuscarVista: View {
                                 .accessibilityLabel("Ya está en tu biblioteca")
                         }
                     }
+                    // «Me gusta» sin descargarla al servidor
+                    Button { trasRegistro { Biblioteca.compartida.alternarFavorito(c) } } label: {
+                        Image(systemName: biblioteca.esFavorita(c.id) ? "heart.fill" : "heart")
+                            .font(.title3).foregroundStyle(biblioteca.esFavorita(c.id) ? Tema.celeste : .primary)
+                            .frame(width: 36, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(biblioteca.esFavorita(c.id) ? "Quitar de Me gusta" : "Me gusta")
                     if meta?.guardable == true {
-                        Button { Task { await guardar(c.id) } } label: {
+                        Button { trasRegistro { Task { await guardar(c.id) } } } label: {
                             Image(systemName: guardadas.contains(c.id) ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.title3).frame(width: 40, height: 44)
                         }
@@ -487,6 +532,21 @@ struct BusquedaExterna: Decodable {
 
     private enum Claves: String, CodingKey { case disponible, canciones, radios, pendientes }
 
+    init(disponible: Bool, canciones: [Cancion], radios: [Cancion], meta: [Meta], pendientes: [String]) {
+        self.disponible = disponible; self.canciones = canciones; self.radios = radios; self.meta = meta; self.pendientes = pendientes
+    }
+
+    /// Une otra página al final (sin repetir canciones).
+    func agregando(_ otra: BusquedaExterna) -> BusquedaExterna {
+        var b = self
+        let ya = Set(canciones.map(\.id))
+        for (i, c) in otra.canciones.enumerated() where !ya.contains(c.id) {
+            b.canciones.append(c)
+            b.meta.append(otra.meta.indices.contains(i) ? otra.meta[i] : Meta(fuenteNombre: nil, guardable: true, enBiblioteca: nil))
+        }
+        return b
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Claves.self)
         disponible = (try? c.decode(Bool.self, forKey: .disponible)) ?? false
@@ -494,5 +554,134 @@ struct BusquedaExterna: Decodable {
         radios = (try? c.decode([Cancion].self, forKey: .radios)) ?? []
         meta = (try? c.decode([Meta].self, forKey: .canciones)) ?? []
         pendientes = (try? c.decode([String].self, forKey: .pendientes)) ?? []
+    }
+}
+
+/// Búsqueda de música de internet hecha por el propio iPhone, directo a YouTube Music (la misma consulta que hace
+/// su página web), sin esperar al servidor: ~1 s por página de 20 canciones. Lo encontrado se registra después en
+/// el servidor (`/api/externo/registrar`), que es quien saca el audio. Si algo falla se usa la búsqueda del servidor.
+enum BusquedaDirecta {
+    struct Pagina { var canciones: [[String: Any]]; var siguiente: String? }
+
+    private static let version = "1.20241127.01.00"
+    /// Sin cookies ni caché: cada búsqueda es anónima.
+    private static let sesion: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 8
+        return URLSession(configuration: c)
+    }()
+    @MainActor private static var estado: (cuando: Date, disponible: Bool)?
+
+    /// La música de internet está activada en el servidor para esta cuenta (se pregunta como mucho cada 10 min).
+    @MainActor static func disponible() async -> Bool {
+        if let e = estado, Date().timeIntervalSince(e.cuando) < 600 { return e.disponible }
+        struct Estado: Decodable { var disponible: Bool? }
+        let r: Estado? = try? await API.get("/api/externo/estado", tiempo: 10)
+        let d = r?.disponible ?? false
+        if r != nil { estado = (Date(), d) }
+        return d
+    }
+
+    /// Una página de canciones; con `continuacion` trae la siguiente.
+    static func buscar(_ q: String, continuacion: String? = nil) async throws -> Pagina {
+        var direccion = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+        var cuerpo: [String: Any] = [:]
+        if let continuacion {
+            direccion += "&ctoken=\(continuacion)&continuation=\(continuacion)&type=next"
+        } else {
+            cuerpo["query"] = q
+            cuerpo["params"] = "EgWKAQIIAWoMEA4QChADEAQQCRAF" // solo canciones
+        }
+        cuerpo["context"] = ["client": ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "es",
+                                        "gl": Locale.current.region?.identifier ?? "US"]]
+        guard let url = URL(string: direccion) else { throw URLError(.badURL) }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+        r.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
+        r.setValue(version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        r.httpBody = try JSONSerialization.data(withJSONObject: cuerpo)
+        let (datos, resp) = try await sesion.data(for: r)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let json = try JSONSerialization.jsonObject(with: datos)
+        var estantes: [[String: Any]] = []
+        buscarEstantes(json, &estantes)
+        var pagina = Pagina(canciones: [], siguiente: nil)
+        for s in estantes {
+            for it in s["contents"] as? [Any] ?? [] { if let f = fila(it) { pagina.canciones.append(f) } }
+            for c in s["continuations"] as? [[String: Any]] ?? [] {
+                if let t = (c["nextContinuationData"] as? [String: Any])?["continuation"] as? String { pagina.siguiente = t }
+            }
+        }
+        return pagina
+    }
+
+    private static func buscarEstantes(_ o: Any, _ r: inout [[String: Any]]) {
+        if let d = o as? [String: Any] {
+            for (k, v) in d {
+                if k == "musicShelfRenderer" || k == "musicShelfContinuation", let s = v as? [String: Any] { r.append(s) }
+                else { buscarEstantes(v, &r) }
+            }
+        } else if let a = o as? [Any] {
+            for v in a { buscarEstantes(v, &r) }
+        }
+    }
+
+    /// Una fila de resultados → {videoId, titulo, artista, album, duracion, portada}.
+    private static func fila(_ it: Any) -> [String: Any]? {
+        guard let r = (it as? [String: Any])?["musicResponsiveListItemRenderer"] as? [String: Any] else { return nil }
+        let columnas: [[[String: Any]]] = (r["flexColumns"] as? [[String: Any]] ?? []).map {
+            (($0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+        }
+        guard let primera = columnas.first, !primera.isEmpty else { return nil }
+        let vid = ((r["playlistItemData"] as? [String: Any])?["videoId"] as? String)
+            ?? (((primera[0]["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String)
+        guard let vid, vid.count == 11 else { return nil }
+        let titulo = primera.compactMap { $0["text"] as? String }.joined()
+        // Segunda columna: «Artista • Álbum • 3:25» (sin sesión no trae enlaces: se separa por «•»)
+        var grupos: [String] = [""]
+        for run in columnas.count > 1 ? columnas[1] : [] {
+            let t = run["text"] as? String ?? ""
+            if t.trimmingCharacters(in: .whitespaces) == "•" { grupos.append("") } else { grupos[grupos.count - 1] += t }
+        }
+        var partes = grupos.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var duracion = 0
+        if let u = partes.last, let s = segundos(u) { duracion = s; partes.removeLast() }
+        let miniaturas = (((r["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+        let portada = (miniaturas?.last?["url"] as? String)?.replacingOccurrences(of: #"=w\d+-h\d+"#, with: "=w544-h544", options: .regularExpression)
+        var m: [String: Any] = ["videoId": vid, "titulo": titulo, "artista": partes.first ?? "", "duracion": duracion]
+        if partes.count > 1 { m["album"] = partes[1] }
+        if let portada { m["portada"] = portada }
+        return m
+    }
+
+    private static func segundos(_ t: String) -> Int? {
+        guard t.range(of: #"^\d+(:\d{2}){1,2}$"#, options: .regularExpression) != nil else { return nil }
+        return t.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+    }
+
+    /// El mismo id negativo que calcula el servidor (FNV-1a de «youtube:<videoId>», 50 bits).
+    static func idExterno(_ clave: String) -> Int {
+        var h: UInt64 = 1469598103934665603
+        for b in clave.utf8 { h ^= UInt64(b); h = h &* 1099511628211 }
+        return -Int((h & ((1 << 50) - 1)) + 1)
+    }
+
+    /// Lo encontrado con el formato de la búsqueda del servidor (para mostrarlo al instante).
+    static func comoBusqueda(_ l: [[String: Any]]) -> BusquedaExterna? {
+        let canciones: [[String: Any]] = l.compactMap { m in
+            guard let vid = m["videoId"] as? String else { return nil }
+            let artista = (m["artista"] as? String) ?? ""
+            var c: [String: Any] = ["id": idExterno("youtube:" + vid), "nombre": m["titulo"] as? String ?? "",
+                                    "artista": artista.isEmpty ? "Artista desconocido" : artista,
+                                    "album": m["album"] as? String ?? "Single", "genero": "",
+                                    "duracionSegundos": m["duracion"] as? Int ?? 0, "formato": "m4a",
+                                    "fuente": "youtube", "fuenteNombre": "Internet", "guardable": true]
+            if let p = m["portada"] { c["portadaUrl"] = p }
+            return c
+        }
+        guard let d = try? JSONSerialization.data(withJSONObject: ["disponible": true, "canciones": canciones]) else { return nil }
+        return try? JSONDecoder().decode(BusquedaExterna.self, from: d)
     }
 }
