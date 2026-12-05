@@ -1054,6 +1054,19 @@ final class Reproductor {
         Letras.compartido.cargar(c)
         guardarEstado()
         prepararAutomix()
+        precargarSiguienteExterna()
+    }
+
+    /// Siguiente canción de internet (id negativo): el servidor saca ya su audio y empieza a guardarla en su caché,
+    /// así el cambio y la mezcla del Automix no esperan a YouTube (idea tomada de Harmoni: resolver antes de sonar).
+    @ObservationIgnored private var precargadaExterna: Int?
+    private func precargarSiguienteExterna() {
+        let j = indiceSiguiente ?? (indice + 1)
+        guard cola.indices.contains(j) else { return }
+        let id = cola[j].id
+        guard id < 0, precargadaExterna != id else { return }
+        precargadaExterna = id
+        Task.detached(priority: .utility) { try? await API.hacer("POST", "/api/externo/\(id)/precargar") }
     }
 
     // MARK: - Automix
