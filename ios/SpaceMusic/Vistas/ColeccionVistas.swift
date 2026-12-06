@@ -291,7 +291,7 @@ struct ArtistaVista: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) }
         .task(id: nombre) {
-            guard Sesion.compartida.esAdmin else { return }
+            guard await BusquedaDirecta.estadoActual().disponible else { return }
             let r: ArtistaEnYouTube? = try? await API.get("/api/externo/artista?nombre=\(API.codificar(nombre))", tiempo: 45)
             deYouTube = r?.canciones ?? []
         }

@@ -8,10 +8,16 @@ struct InicioVista: View {
     @State private var sesion = Sesion.compartida
     @State private var conexion = Conexion.compartida
     @State private var actualizaciones = Actualizaciones.compartida
+    /// Música de internet: el modo (mixto o solo internet) y las filas hechas para ti.
+    @State private var net = EstadoInternet.guardado
+    @State private var paraTi: ParaTiInternet?
+    @State private var paraTiTermino = false
 
     var body: some View {
         ScrollView {
-            if let inicio {
+            if net.disponible && net.soloInternet {
+                inicioInternet
+            } else if let inicio {
                 contenido(inicio)
             } else if let error {
                 EstadoVista(icono: "wifi.exclamationmark", titulo: "No se pudo cargar", texto: error) { Task { await cargar() } }
@@ -19,7 +25,7 @@ struct InicioVista: View {
                 Cargando()
             }
         }
-        .refreshable { await cargar() }
+        .refreshable { await cargar(); await cargarParaTi() }
         .navigationTitle(saludo)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -35,6 +41,7 @@ struct InicioVista: View {
             if let copia: Inicio = API.copiaGuardada("/api/inicio") { inicio = copia }
             await cargar()
         }
+        .task { await cargarParaTi() }
         .onChange(of: conexion.disponible) { _, conectada in if conectada { Task { await cargar() } } }
     }
 
@@ -45,6 +52,10 @@ struct InicioVista: View {
     }
 
     private func cargar() async {
+        let e = await BusquedaDirecta.estadoActual()
+        net = e
+        // Solo internet: no se pide el inicio de la biblioteca (más rápido)
+        if e.disponible && e.soloInternet { error = nil; return }
         do {
             async let a: [Actividad]? = try? API.get("/api/amigos/actividad")
             let i: Inicio = try await API.get("/api/inicio", tiempo: 20)
@@ -55,6 +66,58 @@ struct InicioVista: View {
         } catch {
             if inicio == nil { self.error = error.localizedDescription }
         }
+    }
+
+    /// Filas de internet según lo que te gusta. La primera vez el servidor las prepara aparte (~10 s): se vuelve a preguntar.
+    private func cargarParaTi() async {
+        guard await BusquedaDirecta.estadoActual().disponible else { paraTi = nil; paraTiTermino = true; return }
+        paraTiTermino = false
+        defer { if !Task.isCancelled { paraTiTermino = true } }
+        for _ in 0..<9 {
+            let r: ParaTiInternet? = try? await API.get("/api/externo/para-ti", tiempo: 30)
+            if Task.isCancelled { return }
+            if let r, r.listo { paraTi = r; return }
+            try? await Task.sleep(for: .seconds(6))
+            if Task.isCancelled { return }
+        }
+    }
+
+    /// Inicio en «solo internet»: tus accesos y la música de internet hecha para ti.
+    private var inicioInternet: some View {
+        LazyVStack(alignment: .leading, spacing: 30) {
+            HStack(spacing: 10) {
+                accesoInternet("Me gusta", icono: "heart.fill", destino: .favoritos)
+                accesoInternet("Descargas", icono: "arrow.down.circle.fill", destino: .descargas)
+            }
+            .padding(.horizontal)
+            if let f = paraTi?.filas, !f.isEmpty {
+                FilasParaTi(filas: f)
+            } else if !paraTiTermino {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Preparando música para ti…").font(.subheadline).foregroundStyle(Tema.secundario)
+                }
+                .padding(.horizontal)
+            } else {
+                EstadoVista(icono: "sparkles", titulo: "Busca y dale «Me gusta» a tus canciones",
+                            texto: "Con lo que te gusta armamos mixes, lanzamientos y artistas para ti.")
+            }
+        }
+        .padding(.vertical)
+    }
+
+    private func accesoInternet(_ titulo: String, icono: String, destino: Destino) -> some View {
+        NavigationLink(value: destino) {
+            HStack(spacing: 10) {
+                Image(systemName: icono).font(.headline).foregroundStyle(Tema.celeste).frame(width: 34, height: 34)
+                Text(titulo).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity)
+            .fondoCristal(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     /// Mezcla del día (`/api/shuffle/diario`) y aleatorio de toda la biblioteca (`/api/shuffle/cola`).
@@ -116,6 +179,7 @@ struct InicioVista: View {
             if !i.recientes.isEmpty { BannerResumen() }
             AccesosExperiencias()
             mezclasRapidas
+            if let f = paraTi?.filas, !f.isEmpty { FilasParaTi(filas: f) }
 
             if !amigos.isEmpty {
                 Carrusel(titulo: "Lo que escuchan tus amigos") {

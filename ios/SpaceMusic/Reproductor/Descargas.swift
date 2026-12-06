@@ -136,8 +136,9 @@ final class Descargas {
 
     func descargar(_ lista: [Cancion]) {
         // Canciones de internet (id negativo): primero se guardan en el servidor y se descarga la canción real
+        // (Con «descargar solo en el celular» se bajan directo, sin guardarlas en el servidor)
         let externas = lista.filter { $0.id < 0 }
-        if !externas.isEmpty {
+        if !externas.isEmpty && !BusquedaDirecta.actual.descargasCelular {
             Task { @MainActor in
                 var reales: [Cancion] = []
                 for c in externas {
@@ -180,7 +181,7 @@ final class Descargas {
     func reintentar() { descargar(Array(fallidas.values)) }
 
     private func bajar(_ c: Cancion, version: UUID) async {
-        guard let origen = API.descargaURL(c.id), let destino = ruta(de: c) else {
+        guard let origen = c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id), let destino = ruta(de: c) else {
             enCurso[c.id] = nil
             return
         }

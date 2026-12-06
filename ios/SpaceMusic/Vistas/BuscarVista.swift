@@ -6,9 +6,13 @@ struct BuscarVista: View {
     @State private var resultado: Busqueda?
     @State private var generos: [Genero] = []
     @State private var buscando = false
+    /// Búsquedas de internet en curso (canciones / artistas, álbumes y playlists).
+    @State private var buscandoNet = false
+    @State private var buscandoCol = false
+    @State private var colecciones: ColeccionesInternet?
     @State private var error: String?
     @State private var pestana: PestanaBusqueda = .todo
-    /// Música de internet (YouTube Music, no oficial) solo para administradores.
+    /// Canciones de internet (para las cuentas que la tienen activada).
     @State private var externas: BusquedaExterna?
     @State private var guardadas: Set<Int> = []
     /// Registro en el servidor de lo que el iPhone encontró por su cuenta (para reproducirlo y darle «Me gusta»).
@@ -18,16 +22,23 @@ struct BuscarVista: View {
 
     private var recientes: [String] { recientesGuardadas.split(separator: "\n").map(String.init) }
 
+    private var consulta: String { texto.trimmingCharacters(in: .whitespaces) }
+    private var clave: String { texto + "\n" + String(intento) }
+    /// Algo de internet ya está en pantalla (canciones, artistas, álbumes o playlists).
+    private var hayInternet: Bool { (externas?.canciones.isEmpty == false) || (colecciones?.vacia == false) }
+    private var cargandoAlgo: Bool { buscando || buscandoNet || buscandoCol }
+    private static var sinResultados: Busqueda { try! JSONDecoder().decode(Busqueda.self, from: Data("{}".utf8)) }
+
     var body: some View {
         ScrollView {
-            if texto.trimmingCharacters(in: .whitespaces).isEmpty {
+            if consulta.isEmpty {
                 explorar
-            } else if buscando {
-                Cargando()
-            } else if let r = resultado {
+            } else if let r = resultado ?? (hayInternet ? Self.sinResultados : nil) {
                 resultados(r)
-            } else if let error {
+            } else if let error, !buscandoNet, !buscandoCol {
                 EstadoVista(icono: "wifi.exclamationmark", titulo: "No se pudo buscar", texto: error) { intento += 1 }
+            } else if !cargandoAlgo {
+                resultados(Self.sinResultados)
             } else {
                 Cargando()
             }
@@ -38,11 +49,10 @@ struct BuscarVista: View {
                     prompt: "Canciones, artistas, géneros o ánimo")
         .onSubmit(of: .search) { guardarReciente(texto) }
         .onChange(of: texto) { _, _ in pestana = .todo }
-        .task(id: texto + "\n" + String(intento)) {
-            let q = texto.trimmingCharacters(in: .whitespaces)
+        // 1) Tu biblioteca del servidor (en «solo internet» sus canciones, artistas y álbumes quedan ocultos)
+        .task(id: clave) {
+            let q = consulta
             resultado = nil
-            externas = nil
-            registro = nil
             error = nil
             buscando = !q.isEmpty
             guard !q.isEmpty else { return }
@@ -50,24 +60,11 @@ struct BuscarVista: View {
             if Task.isCancelled { return }
             defer { if !Task.isCancelled { buscando = false } }
             do {
-                // La de internet arranca a la vez que la del servidor (antes esperaba a que terminara)
-                let admin = Sesion.compartida.esAdmin
-                async let deInternet = Self.buscarEnInternet(q, admin: admin)
-                let r: Busqueda = try await API.get("/api/buscar?q=\(API.codificar(q))")
+                async let est = BusquedaDirecta.estadoActual()
+                var r: Busqueda = try await API.get("/api/buscar?q=\(API.codificar(q))")
+                let e = await est
+                if e.disponible && e.soloInternet { r.canciones = []; r.artistas = []; r.albumes = []; r.estilo = nil }
                 if !Task.isCancelled { resultado = r; error = nil }
-                if admin, !Task.isCancelled {
-                    buscando = false
-                    let x = await deInternet
-                    if !Task.isCancelled { externas = x?.busqueda }
-                    if let directa = x, let pagina = directa.pagina, !Task.isCancelled {
-                        // Encontrada por el iPhone: se registra en el servidor (solo datos, ~0,1 s) y se piden más páginas
-                        await registrarYAmpliar(q, pagina)
-                    } else if let y = x?.busqueda, !y.pendientes.isEmpty, !Task.isCancelled {
-                        // Respaldo por el servidor: las fuentes lentas se agregan cuando termina
-                        try? await Task.sleep(for: .seconds(9))
-                        if !Task.isCancelled, let z: BusquedaExterna = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45) { externas = z }
-                    }
-                }
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
@@ -75,12 +72,48 @@ struct BuscarVista: View {
                 resultado = nil
             }
         }
+        // 2) Canciones de internet: las busca el propio iPhone (~1 s), sin esperar al servidor
+        .task(id: clave) {
+            let q = consulta
+            externas = nil
+            registro = nil
+            buscandoNet = !q.isEmpty
+            guard !q.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(280))
+            if Task.isCancelled { return }
+            guard await BusquedaDirecta.estadoActual().disponible, !Task.isCancelled else { buscandoNet = false; return }
+            let x = await Self.buscarEnInternet(q)
+            if Task.isCancelled { return }
+            externas = x?.busqueda
+            buscandoNet = false
+            if let directa = x, let pagina = directa.pagina {
+                // Encontrada por el iPhone: se registra en el servidor (solo datos, ~0,1 s) y se piden más páginas
+                await registrarYAmpliar(q, pagina)
+            } else if let y = x?.busqueda, !y.pendientes.isEmpty {
+                // Respaldo por el servidor: las fuentes lentas se agregan cuando termina
+                try? await Task.sleep(for: .seconds(9))
+                if !Task.isCancelled, let z: BusquedaExterna = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 45) { externas = z }
+            }
+        }
+        // 3) Artistas, álbumes y playlists de internet (también directo desde el iPhone)
+        .task(id: clave) {
+            let q = consulta
+            colecciones = nil
+            buscandoCol = !q.isEmpty
+            guard !q.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(280))
+            if Task.isCancelled { return }
+            guard await BusquedaDirecta.estadoActual().disponible, !Task.isCancelled else { buscandoCol = false; return }
+            let c = await ColeccionesInternet.buscar(q)
+            if Task.isCancelled { return }
+            colecciones = c
+            buscandoCol = false
+        }
         .task { if generos.isEmpty { generos = (try? await API.get("/api/generos")) ?? [] } }
     }
 
     /// Primero busca el propio iPhone (directo, ~1 s, sin esperar al servidor); si falla, la búsqueda del servidor.
-    private static func buscarEnInternet(_ q: String, admin: Bool) async -> (busqueda: BusquedaExterna, pagina: BusquedaDirecta.Pagina?)? {
-        guard admin, await BusquedaDirecta.disponible() else { return nil }
+    private static func buscarEnInternet(_ q: String) async -> (busqueda: BusquedaExterna, pagina: BusquedaDirecta.Pagina?)? {
         if let p = try? await BusquedaDirecta.buscar(q), !p.canciones.isEmpty, let b = BusquedaDirecta.comoBusqueda(p.canciones) {
             return (b, p)
         }
@@ -169,30 +202,40 @@ struct BuscarVista: View {
                 }
                 .padding(.horizontal)
             }
-            if r.vacia {
-                EstadoVista(icono: "magnifyingglass", titulo: "Sin resultados para “\(texto)”", texto: "Revisa la ortografía o prueba con menos palabras.")
+            let net = colecciones ?? ColeccionesInternet()
+            let internetCanciones: BusquedaExterna? = externas.flatMap { $0.disponible && !($0.canciones.isEmpty && $0.radios.isEmpty) ? $0 : nil }
+            if r.vacia && !hayInternet {
+                if cargandoAlgo { Cargando() }
+                else { EstadoVista(icono: "magnifyingglass", titulo: "Sin resultados para “\(texto)”", texto: "Revisa la ortografía o prueba con menos palabras.") }
             } else {
                 switch pestana {
-                case .todo: todo(r)
+                case .todo:
+                    todo(r)
+                    if let x = internetCanciones { seccionExterna(x) }
+                    coleccionesTodo(net, r)
                 case .canciones:
-                    if r.canciones.isEmpty { EstadoVista(icono: "music.note", titulo: "No hay canciones") }
-                    else { ListaCanciones(canciones: r.canciones, contexto: "buscar") }
+                    if !r.canciones.isEmpty { ListaCanciones(canciones: r.canciones, contexto: "buscar") }
+                    if let x = internetCanciones { seccionExterna(x) }
+                    else if r.canciones.isEmpty { vacio("music.note", "No hay canciones") }
                 case .artistas:
-                    if r.artistas.isEmpty { EstadoVista(icono: "music.mic", titulo: "No hay artistas") }
-                    else { cuadricula(minimo: 110) { ForEach(r.artistas) { TarjetaArtista(artista: $0, ancho: 105) } } }
+                    if !r.artistas.isEmpty { cuadricula(minimo: 110) { ForEach(r.artistas) { TarjetaArtista(artista: $0, ancho: 105) } } }
+                    if !net.artistas.isEmpty { cuadricula(minimo: 110) { ForEach(net.artistas) { TarjetaInternet(item: $0, tipo: .artista, ancho: 105) } } }
+                    if r.artistas.isEmpty && net.artistas.isEmpty { vacio("music.mic", "No hay artistas") }
                 case .albumes:
-                    if r.albumes.isEmpty { EstadoVista(icono: "square.stack", titulo: "No hay álbumes") }
-                    else { cuadricula(minimo: 150) { ForEach(r.albumes) { TarjetaAlbum(album: $0, ancho: 156) } } }
+                    if !r.albumes.isEmpty { cuadricula(minimo: 150) { ForEach(r.albumes) { TarjetaAlbum(album: $0, ancho: 156) } } }
+                    if !net.albumes.isEmpty { cuadricula(minimo: 150) { ForEach(net.albumes) { TarjetaInternet(item: $0, tipo: .album, ancho: 156) } } }
+                    if r.albumes.isEmpty && net.albumes.isEmpty { vacio("square.stack", "No hay álbumes") }
                 case .playlists:
-                    if r.playlists.isEmpty { EstadoVista(icono: "music.note.list", titulo: "No hay playlists") }
-                    else { cuadricula(minimo: 150) { ForEach(r.playlists) { TarjetaPlaylist(playlist: $0, ancho: 156) } } }
+                    if !r.playlists.isEmpty { cuadricula(minimo: 150) { ForEach(r.playlists) { TarjetaPlaylist(playlist: $0, ancho: 156) } } }
+                    if !net.playlists.isEmpty { cuadricula(minimo: 150) { ForEach(net.playlists) { TarjetaInternet(item: $0, tipo: .playlist, ancho: 156) } } }
+                    if r.playlists.isEmpty && net.playlists.isEmpty { vacio("music.note.list", "No hay playlists") }
                 case .personas:
-                    if r.usuarios.isEmpty { EstadoVista(icono: "person.2", titulo: "No encontramos a nadie con ese nombre") }
+                    if r.usuarios.isEmpty { vacio("person.2", "No encontramos a nadie con ese nombre") }
                     else { VStack(spacing: 12) { ForEach(r.usuarios) { FilaPersona(persona: $0) } }.padding(.horizontal) }
                 }
-            }
-            if pestana == .todo || pestana == .canciones, let x = externas, x.disponible, !(x.canciones.isEmpty && x.radios.isEmpty) {
-                seccionExterna(x)
+                if buscando && resultado == nil {
+                    Label("Buscando en tu biblioteca…", systemImage: "hourglass").font(.footnote).foregroundStyle(Tema.secundario).padding(.horizontal)
+                }
             }
         }
         .padding(.vertical)
@@ -272,6 +315,35 @@ struct BuscarVista: View {
                         }
                     }
                     .padding(.horizontal)
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    /// Sin resultados todavía: si algo sigue buscando se espera; si no, el aviso.
+    @ViewBuilder
+    private func vacio(_ icono: String, _ titulo: String) -> some View {
+        if cargandoAlgo { Cargando() } else { EstadoVista(icono: icono, titulo: titulo) }
+    }
+
+    /// Pestaña «Todo»: artistas, álbumes y playlists de internet (con sus canciones, sencillos y portadas al entrar).
+    @ViewBuilder
+    private func coleccionesTodo(_ n: ColeccionesInternet, _ r: Busqueda) -> some View {
+        LazyVStack(alignment: .leading, spacing: 28) {
+            if !n.artistas.isEmpty {
+                Carrusel(titulo: r.artistas.isEmpty ? "Artistas" : "Más artistas") {
+                    ForEach(Array(n.artistas.prefix(10))) { TarjetaInternet(item: $0, tipo: .artista, ancho: 120) }
+                }
+            }
+            if !n.albumes.isEmpty {
+                Carrusel(titulo: r.albumes.isEmpty ? "Álbumes y sencillos" : "Más álbumes y sencillos") {
+                    ForEach(Array(n.albumes.prefix(10))) { TarjetaInternet(item: $0, tipo: .album) }
+                }
+            }
+            if !n.playlists.isEmpty {
+                Carrusel(titulo: r.playlists.isEmpty ? "Playlists" : "Más playlists") {
+                    ForEach(Array(n.playlists.prefix(10))) { TarjetaInternet(item: $0, tipo: .playlist) }
                 }
             }
         }
@@ -570,27 +642,111 @@ enum BusquedaDirecta {
         c.timeoutIntervalForRequest = 8
         return URLSession(configuration: c)
     }()
-    @MainActor private static var estado: (cuando: Date, disponible: Bool)?
+    @MainActor private static var estado: (cuando: Date, valor: EstadoInternet)?
 
-    /// La música de internet está activada en el servidor para esta cuenta (se pregunta como mucho cada 10 min).
-    @MainActor static func disponible() async -> Bool {
-        if let e = estado, Date().timeIntervalSince(e.cuando) < 600 { return e.disponible }
-        struct Estado: Decodable { var disponible: Bool? }
-        let r: Estado? = try? await API.get("/api/externo/estado", tiempo: 10)
-        let d = r?.disponible ?? false
-        if r != nil { estado = (Date(), d) }
-        return d
+    /// Lo último que se supo del estado (sin esperar; al abrir la app, lo guardado la vez anterior).
+    @MainActor static var actual: EstadoInternet { estado?.valor ?? EstadoInternet.guardado }
+
+    /// Estado de la música de internet para esta cuenta (se pregunta como mucho cada 10 min, o al momento con `renovar`).
+    @MainActor static func estadoActual(renovar: Bool = false) async -> EstadoInternet {
+        if !renovar, let e = estado, Date().timeIntervalSince(e.cuando) < 600 { return e.valor }
+        if let r: EstadoInternet = try? await API.get("/api/externo/estado", tiempo: 10) {
+            estado = (Date(), r)
+            r.guardar()
+            return r
+        }
+        return actual
     }
+
+    /// La música de internet está activada en el servidor para esta cuenta.
+    @MainActor static func disponible() async -> Bool { await estadoActual().disponible }
 
     /// Una página de canciones; con `continuacion` trae la siguiente.
     static func buscar(_ q: String, continuacion: String? = nil) async throws -> Pagina {
+        let json: Any
+        if let continuacion {
+            json = try await pedir([:], continuacion: continuacion)
+        } else {
+            json = try await pedir(["query": q, "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"]) // solo canciones
+        }
+        var estantes: [[String: Any]] = []
+        buscarEstantes(json, &estantes)
+        var pagina = Pagina(canciones: [], siguiente: nil)
+        for s in estantes {
+            for it in s["contents"] as? [Any] ?? [] { if let f = fila(it) { pagina.canciones.append(f) } }
+            for c in s["continuations"] as? [[String: Any]] ?? [] {
+                if let t = (c["nextContinuationData"] as? [String: Any])?["continuation"] as? String { pagina.siguiente = t }
+            }
+        }
+        return pagina
+    }
+
+    /// Filtros de la búsqueda de YouTube Music por tipo.
+    private static let filtros = ["artistas": "EgWKAQIgAWoMEA4QChADEAQQCRAF",
+                                  "albumes": "EgWKAQIYAWoMEA4QChADEAQQCRAF",
+                                  "playlists": "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU="]
+
+    /// Artistas, álbumes y playlists a la vez (3 consultas en paralelo, ~1 s).
+    static func colecciones(_ q: String) async -> ColeccionesInternet {
+        async let a = coleccionesDe(q, "artistas")
+        async let b = coleccionesDe(q, "albumes")
+        async let p = coleccionesDe(q, "playlists")
+        return ColeccionesInternet(artistas: await a, albumes: await b, playlists: await p)
+    }
+
+    private static func coleccionesDe(_ q: String, _ tipo: String) async -> [ItemInternet] {
+        guard let params = filtros[tipo], let json = try? await pedir(["query": q, "params": params]) else { return [] }
+        var estantes: [[String: Any]] = []
+        buscarEstantes(json, &estantes)
+        var r: [ItemInternet] = []
+        var vistos = Set<String>()
+        for s in estantes {
+            for it in s["contents"] as? [Any] ?? [] {
+                if let c = coleccion(it, tipo), vistos.insert(c.id).inserted { r.append(c) }
+            }
+        }
+        return r
+    }
+
+    /// Una fila de artista, álbum o playlist → id para abrirlo (browseId), nombre, detalle e imagen.
+    private static func coleccion(_ it: Any, _ tipo: String) -> ItemInternet? {
+        guard let r = (it as? [String: Any])?["musicResponsiveListItemRenderer"] as? [String: Any],
+              let id = ((r["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String else { return nil }
+        let columnas: [[[String: Any]]] = (r["flexColumns"] as? [[String: Any]] ?? []).map {
+            (($0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+        }
+        guard let primera = columnas.first, !primera.isEmpty else { return nil }
+        let nombre = (primera.compactMap { $0["text"] as? String }.joined().components(separatedBy: "\n").first ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        guard !nombre.isEmpty else { return nil }
+        var grupos: [String] = [""]
+        for run in columnas.count > 1 ? columnas[1] : [] {
+            let t = run["text"] as? String ?? ""
+            if t.trimmingCharacters(in: .whitespaces) == "•" { grupos.append("") } else { grupos[grupos.count - 1] += t }
+        }
+        var partes = grupos.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let tipos: Set<String> = ["artista", "artist", "álbum", "album", "sencillo", "single", "ep", "playlist", "lista de reproducción"]
+        var subtipo: String?
+        if let p = partes.first, tipos.contains(p.lowercased()) { subtipo = p; partes.removeFirst() }
+        let detalle: String
+        switch tipo {
+        case "artistas": detalle = "Artista"
+        case "albumes": detalle = ([subtipo ?? "Álbum"] + partes).joined(separator: " • ")
+        default: detalle = partes.joined(separator: " • ")
+        }
+        let miniaturas = (((r["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+        let imagen = (miniaturas?.last?["url"] as? String)?.replacingOccurrences(of: #"=w\d+-h\d+"#, with: "=w544-h544", options: .regularExpression)
+            .replacingOccurrences(of: #"=s\d+$"#, with: "=s544", options: .regularExpression)
+        let limpio = tipo == "playlists" && id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+        return ItemInternet(id: limpio, nombre: nombre, detalle: detalle, imagen: imagen)
+    }
+
+    /// Una consulta a la búsqueda de YouTube Music (la misma que usa su página web).
+    private static func pedir(_ datos: [String: Any], continuacion: String? = nil) async throws -> Any {
         var direccion = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
-        var cuerpo: [String: Any] = [:]
+        var cuerpo = datos
         if let continuacion {
             direccion += "&ctoken=\(continuacion)&continuation=\(continuacion)&type=next"
-        } else {
-            cuerpo["query"] = q
-            cuerpo["params"] = "EgWKAQIIAWoMEA4QChADEAQQCRAF" // solo canciones
         }
         cuerpo["context"] = ["client": ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "es",
                                         "gl": Locale.current.region?.identifier ?? "US"]]
@@ -602,19 +758,9 @@ enum BusquedaDirecta {
         r.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
         r.setValue(version, forHTTPHeaderField: "X-YouTube-Client-Version")
         r.httpBody = try JSONSerialization.data(withJSONObject: cuerpo)
-        let (datos, resp) = try await sesion.data(for: r)
+        let (respuesta, resp) = try await sesion.data(for: r)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        let json = try JSONSerialization.jsonObject(with: datos)
-        var estantes: [[String: Any]] = []
-        buscarEstantes(json, &estantes)
-        var pagina = Pagina(canciones: [], siguiente: nil)
-        for s in estantes {
-            for it in s["contents"] as? [Any] ?? [] { if let f = fila(it) { pagina.canciones.append(f) } }
-            for c in s["continuations"] as? [[String: Any]] ?? [] {
-                if let t = (c["nextContinuationData"] as? [String: Any])?["continuation"] as? String { pagina.siguiente = t }
-            }
-        }
-        return pagina
+        return try JSONSerialization.jsonObject(with: respuesta)
     }
 
     private static func buscarEstantes(_ o: Any, _ r: inout [[String: Any]]) {
@@ -683,5 +829,289 @@ enum BusquedaDirecta {
         }
         guard let d = try? JSONSerialization.data(withJSONObject: ["disponible": true, "canciones": canciones]) else { return nil }
         return try? JSONDecoder().decode(BusquedaExterna.self, from: d)
+    }
+}
+
+/// Estado de la música de internet para esta cuenta (lo decide el administrador).
+struct EstadoInternet: Codable {
+    var disponible = false
+    /// Solo música de internet: la del servidor queda oculta (búsqueda, inicio y Me gusta).
+    var soloInternet = false
+    /// Las canciones de internet se descargan solo en el iPhone (no se guardan en el servidor).
+    var descargasCelular = false
+    var paraTodos = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.campos()
+        disponible = c.bool("disponible") ?? false
+        soloInternet = c.bool("soloInternet") ?? false
+        descargasCelular = c.bool("descargasCelular") ?? false
+        paraTodos = c.bool("paraTodos") ?? false
+    }
+
+    /// Lo último guardado (para que el inicio arranque ya en el modo correcto).
+    static var guardado: EstadoInternet {
+        guard let d = UserDefaults.standard.data(forKey: "estadoInternet"),
+              let e = try? JSONDecoder().decode(EstadoInternet.self, from: d) else { return EstadoInternet() }
+        return e
+    }
+
+    func guardar() {
+        if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "estadoInternet") }
+    }
+}
+
+/// Artista, álbum o playlist de internet (se abre con su id y se escucha en streaming, sin guardarlo en el servidor).
+struct ItemInternet: Decodable, Identifiable, Hashable {
+    var id: String
+    var nombre: String
+    var detalle: String
+    var imagen: String?
+
+    init(id: String, nombre: String, detalle: String, imagen: String?) {
+        self.id = id; self.nombre = nombre; self.detalle = detalle; self.imagen = imagen
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.campos()
+        id = c.texto("id") ?? ""
+        nombre = c.texto("nombre") ?? ""
+        imagen = c.texto("portada") ?? c.texto("foto")
+        var partes: [String] = []
+        if let s = c.texto("subtipo"), !s.isEmpty, s != "Álbum" { partes.append(s) }
+        for k in ["anio", "artista", "autor"] { if let s = c.texto(k), !s.isEmpty { partes.append(s) } }
+        if let n = c.entero("cantidad"), n > 0 { partes.append(Formato.canciones(n)) }
+        detalle = partes.joined(separator: " • ")
+    }
+}
+
+enum TipoInternet: String { case artista, album, playlist }
+
+/// Artistas, álbumes y playlists de internet de una búsqueda.
+struct ColeccionesInternet: Decodable {
+    var artistas: [ItemInternet] = []
+    var albumes: [ItemInternet] = []
+    var playlists: [ItemInternet] = []
+    var vacia: Bool { artistas.isEmpty && albumes.isEmpty && playlists.isEmpty }
+
+    init() {}
+    init(artistas: [ItemInternet], albumes: [ItemInternet], playlists: [ItemInternet]) {
+        self.artistas = artistas; self.albumes = albumes; self.playlists = playlists
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.campos()
+        artistas = c.lista("artistas"); albumes = c.lista("albumes"); playlists = c.lista("playlists")
+    }
+
+    /// Directo desde el iPhone; si no responde, la búsqueda del servidor.
+    @MainActor static func buscar(_ q: String) async -> ColeccionesInternet {
+        let d = await BusquedaDirecta.colecciones(q)
+        if !d.vacia { return d }
+        let r: ColeccionesInternet? = try? await API.get("/api/externo/colecciones?q=\(API.codificar(q))", tiempo: 45)
+        return r ?? ColeccionesInternet()
+    }
+}
+
+/// Tarjeta de artista (redonda), álbum o playlist de internet.
+struct TarjetaInternet: View {
+    let item: ItemInternet
+    let tipo: TipoInternet
+    var ancho: CGFloat = 150
+
+    private var destino: Destino {
+        switch tipo {
+        case .artista: return .artistaInternet(item.id)
+        case .album: return .albumInternet(item.id)
+        case .playlist: return .playlistInternet(item.id)
+        }
+    }
+
+    var body: some View {
+        NavigationLink(value: destino) {
+            if tipo == .artista {
+                VStack(spacing: 8) {
+                    ImagenRemota(ruta: item.imagen, icono: "music.mic", redonda: true).frame(width: ancho, height: ancho)
+                    Text(item.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("Artista").font(.caption).foregroundStyle(Tema.secundario)
+                }
+                .frame(width: ancho)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Portada(ruta: item.imagen, tamano: ancho, radio: 10, icono: tipo == .album ? "square.stack" : "music.note.list")
+                    Text(item.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(item.detalle.isEmpty ? (tipo == .album ? "Álbum" : "Playlist") : item.detalle)
+                        .font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
+                }
+                .frame(width: ancho, alignment: .leading)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Página de un artista, álbum o playlist de internet (`/api/externo/yt/...`).
+struct PaginaInternet: Decodable {
+    var nombre: String
+    var imagen: String?
+    var detalle: String
+    var descripcion: String?
+    var canciones: [Cancion]
+    var albumes: [ItemInternet]
+    var sencillos: [ItemInternet]
+    var relacionados: [ItemInternet]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.campos()
+        nombre = c.texto("nombre") ?? ""
+        imagen = c.texto("portada") ?? c.texto("foto")
+        descripcion = c.texto("descripcion")
+        canciones = c.lista("canciones")
+        albumes = c.lista("albumes")
+        sencillos = c.lista("sencillos")
+        relacionados = c.lista("relacionados")
+        var partes = ["artista", "autor", "anio"].compactMap { c.texto($0) }.filter { !$0.isEmpty }
+        if !canciones.isEmpty { partes.append(Formato.canciones(canciones.count)) }
+        detalle = partes.joined(separator: " • ")
+    }
+}
+
+/// Artista (populares, álbumes, sencillos y parecidos), álbum o playlist de internet, como los de tu biblioteca.
+struct PaginaInternetVista: View {
+    let tipo: TipoInternet
+    let id: String
+    @State private var pagina: PaginaInternet?
+    @State private var error: String?
+    @State private var intento = 0
+    @State private var verDescripcion = false
+
+    var body: some View {
+        ScrollView {
+            if let pagina {
+                contenido(pagina)
+            } else if let error {
+                EstadoVista(icono: "globe", titulo: "No se pudo cargar", texto: error) { intento += 1 }
+            } else {
+                Cargando()
+            }
+        }
+        .navigationTitle(pagina?.nombre ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: intento) {
+            error = nil
+            do {
+                let p: PaginaInternet = try await API.get("/api/externo/yt/\(tipo.rawValue)/\(API.segmento(id))", tiempo: 45)
+                pagina = p
+            } catch is CancellationError {
+            } catch {
+                if pagina == nil { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func contenido(_ p: PaginaInternet) -> some View {
+        LazyVStack(alignment: .leading, spacing: 26) {
+            VStack(spacing: 12) {
+                if tipo == .artista {
+                    ImagenRemota(ruta: p.imagen, icono: "music.mic", redonda: true).frame(width: 190, height: 190)
+                } else {
+                    Portada(ruta: p.imagen, tamano: 220, radio: 14, icono: tipo == .album ? "square.stack" : "music.note.list")
+                }
+                Text(p.nombre).font(.system(.title2, design: .rounded).weight(.heavy)).multilineTextAlignment(.center)
+                if tipo != .artista, !p.detalle.isEmpty {
+                    Text(p.detalle).font(.subheadline).foregroundStyle(Tema.secundario).multilineTextAlignment(.center)
+                }
+                if let d = p.descripcion, !d.isEmpty {
+                    Text(d).font(.footnote).foregroundStyle(Tema.secundario).lineLimit(verDescripcion ? nil : 3)
+                        .multilineTextAlignment(.center)
+                        .onTapGesture { withAnimation(.snappy) { verDescripcion.toggle() } }
+                }
+                if !p.canciones.isEmpty {
+                    HStack(spacing: 10) {
+                        Button { Reproductor.compartido.reproducir(p.canciones, contexto: "externo") } label: {
+                            Label("Reproducir", systemImage: "play.fill")
+                        }.buttonStyle(BotonPrincipal())
+                        Button { Reproductor.compartido.reproducir(p.canciones, contexto: "externo", mezclar: true) } label: {
+                            Label("Aleatorio", systemImage: "shuffle")
+                        }.buttonStyle(BotonSecundario())
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal)
+
+            if !p.canciones.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    if tipo == .artista { Text("Populares").titulo().padding(.horizontal) }
+                    ListaCanciones(canciones: p.canciones, contexto: "externo", numerada: tipo == .album, mostrarPortada: tipo != .album)
+                }
+            } else {
+                EstadoVista(icono: "music.note", titulo: "No hay canciones disponibles")
+            }
+            if !p.albumes.isEmpty {
+                Carrusel(titulo: "Álbumes") { ForEach(p.albumes) { TarjetaInternet(item: $0, tipo: .album) } }
+            }
+            if !p.sencillos.isEmpty {
+                Carrusel(titulo: "Sencillos y EP") { ForEach(p.sencillos) { TarjetaInternet(item: $0, tipo: .album) } }
+            }
+            if !p.relacionados.isEmpty {
+                Carrusel(titulo: "Artistas parecidos") { ForEach(p.relacionados) { TarjetaInternet(item: $0, tipo: .artista, ancho: 120) } }
+            }
+        }
+        .padding(.vertical)
+    }
+}
+
+/// Filas de internet hechas para ti (`/api/externo/para-ti`): mix, más de tus artistas, lanzamientos y parecidos.
+struct ParaTiInternet: Decodable {
+    struct Fila: Decodable {
+        var titulo: String
+        var subtitulo: String?
+        var tipo: String
+        var canciones: [Cancion]
+        var albumes: [ItemInternet]
+        var artistas: [ItemInternet]
+        init(from decoder: Decoder) throws {
+            let c = try decoder.campos()
+            titulo = c.texto("titulo") ?? ""
+            subtitulo = c.texto("subtitulo")
+            tipo = c.texto("tipo") ?? "canciones"
+            canciones = c.lista("canciones")
+            albumes = c.lista("albumes")
+            artistas = c.lista("artistas")
+        }
+    }
+    var listo: Bool
+    var filas: [Fila]
+    init(from decoder: Decoder) throws {
+        let c = try decoder.campos()
+        listo = c.bool("listo") ?? false
+        filas = c.lista("filas")
+    }
+}
+
+/// Las filas «para ti» en el inicio.
+struct FilasParaTi: View {
+    let filas: [ParaTiInternet.Fila]
+    var body: some View {
+        ForEach(Array(filas.enumerated()), id: \.offset) { _, f in
+            switch f.tipo {
+            case "canciones":
+                if !f.canciones.isEmpty {
+                    Carrusel(titulo: f.titulo) { ForEach(f.canciones) { TarjetaCancion(cancion: $0, lista: f.canciones, contexto: "externo") } }
+                }
+            case "albumes":
+                if !f.albumes.isEmpty {
+                    Carrusel(titulo: f.titulo) { ForEach(f.albumes) { TarjetaInternet(item: $0, tipo: .album) } }
+                }
+            default:
+                if !f.artistas.isEmpty {
+                    Carrusel(titulo: f.titulo) { ForEach(f.artistas) { TarjetaInternet(item: $0, tipo: .artista, ancho: 120) } }
+                }
+            }
+        }
     }
 }
