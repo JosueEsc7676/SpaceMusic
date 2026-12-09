@@ -213,7 +213,7 @@ struct DescargasAdminVista: View {
                 Button(role: .destructive) { Task { await accion("/api/admin/descargas/detener", "POST", nil) } } label: { Label("Pausar descargas", systemImage: "pause.fill") }
             }
         } header: { Text("Estado") } footer: {
-            Text("La descarga sigue en el servidor aunque cierres esta pantalla. En pausa no se baja nada (ni listas nuevas) hasta que toques «Reanudar»; lo ya bajado no se repite.
+            Text("La descarga sigue en el servidor aunque cierres esta pantalla. En pausa no se baja nada (ni listas nuevas) hasta que toques «Reanudar»; lo ya bajado no se repite.")
         }
     }
 
