@@ -43,7 +43,6 @@ struct MiPerfilVista: View {
                 NavigationLink(value: Destino.resumen) { Label("Tu resumen", systemImage: "gift") }
             }
             Section("Tu música") {
-                NavigationLink(value: Destino.descargas) { Label("Descargas", systemImage: "arrow.down.circle") }
                 Button { Hojas.compartidas.gustosInicial = false; Hojas.compartidas.gustos = true } label: {
                     Label("Tus gustos", systemImage: "heart.circle")
                 }

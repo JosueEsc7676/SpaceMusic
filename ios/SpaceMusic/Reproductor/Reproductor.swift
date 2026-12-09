@@ -612,21 +612,51 @@ final class Reproductor {
 
     func guardarEstado() {
         guard !restaurando, !cola.isEmpty, remoto == nil else { return }
-        let estado = EstadoGuardado(cola: cola, original: ordenOriginal, indice: indice, tiempo: tiempo,
+        // Un tiempo inválido (canción de internet todavía cargando) hacía fallar el guardado en silencio y al abrir
+        // la app volvía una canción anterior: se guarda siempre un número válido.
+        let estado = EstadoGuardado(cola: cola, original: ordenOriginal, indice: indice, tiempo: tiempo.isFinite ? max(0, tiempo) : 0,
                                     contexto: contexto, aleatorio: aleatorio, repetir: repetir.rawValue)
-        if let datos = try? JSONEncoder().encode(estado) { CopiaLocal.guardar(datos, en: CopiaLocal.archivo("reproductor")) }
+        let codificador = JSONEncoder()
+        codificador.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        if let datos = try? codificador.encode(estado) { CopiaLocal.guardar(datos, en: CopiaLocal.archivo("reproductor")) }
+        anotarUltima()
+    }
+
+    /// La canción que suena, aparte y al instante (pequeño): al abrir la app manda sobre el estado guardado si este
+    /// quedó atrás (pasaba con la música de internet al cerrar la app por completo).
+    private func anotarUltima() {
+        guard let c = actual, let datos = try? JSONEncoder().encode(c) else { return }
+        UserDefaults.standard.set(datos, forKey: "reproductor.ultima")
+        UserDefaults.standard.set(tiempo.isFinite ? max(0, tiempo) : 0, forKey: "reproductor.ultimaTiempo")
     }
 
     func restaurar() {
-        guard cola.isEmpty, let url = CopiaLocal.archivo("reproductor"),
-              let datos = try? Data(contentsOf: url), let estado = try? JSONDecoder().decode(EstadoGuardado.self, from: datos),
-              estado.cola.indices.contains(estado.indice), estado.tiempo.isFinite else { return }
+        guard cola.isEmpty else { return }
+        let decodificador = JSONDecoder()
+        decodificador.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        var estado: EstadoGuardado?
+        if let url = CopiaLocal.archivo("reproductor"), let datos = try? Data(contentsOf: url),
+           let e = try? decodificador.decode(EstadoGuardado.self, from: datos), e.cola.indices.contains(e.indice) { estado = e }
+        let ultima = (UserDefaults.standard.data(forKey: "reproductor.ultima")).flatMap { try? JSONDecoder().decode(Cancion.self, from: $0) }
+        let tiempoUltima = UserDefaults.standard.double(forKey: "reproductor.ultimaTiempo")
+        var nuevaCola = estado?.cola ?? []
+        var nuevoIndice = estado?.indice ?? 0
+        var segundo = estado.map { $0.tiempo.isFinite ? $0.tiempo : 0 } ?? 0
+        // La última que sonó manda: si el estado quedó en otra, se va a ella (o se agrega si no estaba en la cola)
+        if let u = ultima, nuevaCola.indices.contains(nuevoIndice) ? nuevaCola[nuevoIndice].id != u.id : true {
+            if let pos = nuevaCola.firstIndex(where: { $0.id == u.id }) { nuevoIndice = pos }
+            else { nuevaCola.insert(u, at: min(nuevoIndice + 1, nuevaCola.count)); nuevoIndice = min(nuevoIndice + 1, nuevaCola.count - 1) }
+            segundo = tiempoUltima.isFinite ? tiempoUltima : 0
+        }
+        guard nuevaCola.indices.contains(nuevoIndice) else { return }
         restaurando = true
-        cola = estado.cola; ordenOriginal = estado.original; indice = estado.indice
-        contexto = estado.contexto; aleatorio = estado.aleatorio
-        repetir = ModoRepetir(rawValue: estado.repetir) ?? .no
+        cola = nuevaCola; ordenOriginal = estado?.original ?? nuevaCola; indice = nuevoIndice
+        if let estado {
+            contexto = estado.contexto; aleatorio = estado.aleatorio
+            repetir = ModoRepetir(rawValue: estado.repetir) ?? .no
+        }
         cargarActual(reproducir: false)
-        buscar(estado.tiempo)
+        buscar(segundo)
         restaurando = false
     }
 

@@ -10,6 +10,7 @@ struct MusicaExternaVista: View {
     @State private var paraTodos = false
     @State private var soloInternet = false
     @State private var descargasCelular = false
+    @State private var alcance = "todos"
     @State private var error: String?
     @State private var cargado = false
 
@@ -43,11 +44,18 @@ struct MusicaExternaVista: View {
             Section {
                 Toggle("Descargar solo en el celular", isOn: $descargasCelular).tint(Tema.celeste)
                     .onChange(of: descargasCelular) { _, v in if cargado { Task { await guardar(["descargasCelular": v]) } } }
+                if descargasCelular {
+                    Picker("¿Para quién?", selection: $alcance) {
+                        Text("Todas las cuentas").tag("todos")
+                        Text("Solo para mí").tag("admin")
+                    }
+                    .onChange(of: alcance) { _, v in if cargado { Task { await guardar(["descargasCelularAlcance": v]) } } }
+                }
             } header: {
                 Text("Descargas de canciones de internet")
             } footer: {
                 Text(descargasCelular
-                     ? "Se descargan solo en el dispositivo: no ocupan espacio en el servidor (sin «＋» ni guardado automático). Las que agregues a una playlist sí se guardan en el servidor."
+                     ? "Se descargan solo en el dispositivo: no ocupan espacio en el servidor (sin «＋» ni guardado automático). Las que agregues a una playlist sí se guardan en el servidor." + (alcance == "admin" ? " «Solo para mí»: aplica a las cuentas de administrador; las demás siguen guardando en el servidor." : "")
                      : "Al descargarlas o con «＋» se guardan también en el servidor (carpeta «Internet»).")
             }
             if datos?["youtubeInstalado"].verdadero == false {
@@ -74,6 +82,7 @@ struct MusicaExternaVista: View {
         paraTodos = d["paraTodos"].verdadero
         soloInternet = d["soloInternet"].verdadero
         descargasCelular = d["descargasCelular"].verdadero
+        alcance = d["descargasCelularAlcance"].cadena == "admin" ? "admin" : "todos"
         DispatchQueue.main.async { cargado = true }
     }
 

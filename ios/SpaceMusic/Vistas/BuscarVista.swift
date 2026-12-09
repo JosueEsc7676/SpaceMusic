@@ -245,12 +245,6 @@ struct BuscarVista: View {
     @ViewBuilder
     private func seccionExterna(_ x: BusquedaExterna) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Label("En internet", systemImage: "globe").font(.title3.weight(.bold))
-                Spacer()
-                Text("Gratis").font(.caption.weight(.semibold)).foregroundStyle(Tema.secundario)
-            }
-            .padding(.horizontal)
             ForEach(Array(x.canciones.enumerated()), id: \.offset) { i, c in
                 let meta = x.meta.indices.contains(i) ? x.meta[i] : nil
                 HStack(spacing: 4) {

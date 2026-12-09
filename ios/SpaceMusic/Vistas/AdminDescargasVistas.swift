@@ -21,12 +21,12 @@ struct EstadoDescargasAdmin: Decodable {
             entrada = c.texto("entrada"); actual = c.entero("actual") ?? 0; de = c.entero("de") ?? 0; inicio = c.texto("inicio")
         }
     }
-    var instalado: Bool; var nota: String?; var activo: Bool
+    var instalado: Bool; var nota: String?; var activo: Bool; var pausadas: Bool
     var cola: [Lista]; var terminadas: [Lista]; var fallidas: [String]; var registro: [String]
     var progreso: Progreso?; var spotifyConfigurado: Bool; var spotifyLimitadoHasta: String?
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
-        instalado = c.bool("instalado") ?? true; nota = c.texto("nota"); activo = c.bool("activo") ?? false
+        instalado = c.bool("instalado") ?? true; nota = c.texto("nota"); activo = c.bool("activo") ?? false; pausadas = c.bool("pausadas") ?? false
         cola = c.lista("cola"); terminadas = c.lista("terminadas"); fallidas = c.lista("fallidas"); registro = c.lista("registro")
         progreso = c.v("progreso"); spotifyConfigurado = c.bool("spotifyConfigurado") ?? false; spotifyLimitadoHasta = c.texto("spotifyLimitadoHasta")
     }
@@ -190,10 +190,10 @@ struct DescargasAdminVista: View {
     private func seccionEstado(_ e: EstadoDescargasAdmin) -> some View {
         Section {
             HStack {
-                Text(e.activo ? "Descargando" : e.cola.isEmpty ? "Sin descargas pendientes" : "En pausa")
+                Text(e.pausadas ? "En pausa (tú decides cuándo seguir)" : e.activo ? "Descargando" : e.cola.isEmpty ? "Sin descargas pendientes" : "Esperando")
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Capsule().fill((e.activo ? Color.orange : e.cola.isEmpty ? Color.green : Color.gray).opacity(0.2)))
+                    .background(Capsule().fill((e.pausadas ? Color.gray : e.activo ? Color.orange : e.cola.isEmpty ? Color.green : Color.gray).opacity(0.2)))
                 Spacer()
             }
             if e.activo, let p = e.progreso, p.de > 0 {
@@ -207,13 +207,13 @@ struct DescargasAdminVista: View {
                 Label("Spotify limitó tus claves por un tiempo. Mientras tanto se usa el modo sin claves (más lento, pero sigue).", systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.orange)
             }
-            if e.activo {
-                Button("Detener", role: .destructive) { Task { await accion("/api/admin/descargas/detener", "POST", nil) } }
-            } else if !e.cola.isEmpty {
-                Button("Reanudar") { Task { await accion("/api/admin/descargas/reanudar", "POST", nil) } }
+            if e.pausadas {
+                Button { Task { await accion("/api/admin/descargas/reanudar", "POST", nil) } } label: { Label("Reanudar descargas", systemImage: "play.fill") }
+            } else {
+                Button(role: .destructive) { Task { await accion("/api/admin/descargas/detener", "POST", nil) } } label: { Label("Pausar descargas", systemImage: "pause.fill") }
             }
         } header: { Text("Estado") } footer: {
-            Text("La descarga sigue en el servidor aunque cierres esta pantalla. Detener deja la lista en la cola y no repite lo ya bajado.")
+            Text("La descarga sigue en el servidor aunque cierres esta pantalla. En pausa no se baja nada (ni listas nuevas) hasta que toques «Reanudar»; lo ya bajado no se repite.
         }
     }
 

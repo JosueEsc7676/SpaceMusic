@@ -24,7 +24,6 @@ struct BibliotecaVista: View {
             if filtro == .todo {
                 Section {
                     acceso("Tus favoritos", "\(biblioteca.favoritos.count) canciones", "heart.fill", Tema.rosa, .favoritos)
-                    acceso("Descargas", "\(descargas.canciones.count) sin conexión", "arrow.down.circle.fill", Tema.celeste, .descargas)
                     acceso("Historial", "Lo que escuchaste", "clock.fill", Tema.lila, .historial)
                 }
             }

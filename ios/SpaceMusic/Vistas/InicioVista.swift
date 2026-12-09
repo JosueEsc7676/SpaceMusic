@@ -15,9 +15,8 @@ struct InicioVista: View {
 
     var body: some View {
         ScrollView {
-            if net.disponible && net.soloInternet {
-                inicioInternet
-            } else if let inicio {
+            // Con o sin «solo internet» el inicio es el mismo (cada sección se adapta a lo que está activado)
+            if let inicio {
                 contenido(inicio)
             } else if let error {
                 EstadoVista(icono: "wifi.exclamationmark", titulo: "No se pudo cargar", texto: error) { Task { await cargar() } }
@@ -54,8 +53,6 @@ struct InicioVista: View {
     private func cargar() async {
         let e = await BusquedaDirecta.estadoActual()
         net = e
-        // Solo internet: no se pide el inicio de la biblioteca (más rápido)
-        if e.disponible && e.soloInternet { error = nil; return }
         do {
             async let a: [Actividad]? = try? API.get("/api/amigos/actividad")
             let i: Inicio = try await API.get("/api/inicio", tiempo: 20)
@@ -80,44 +77,6 @@ struct InicioVista: View {
             try? await Task.sleep(for: .seconds(6))
             if Task.isCancelled { return }
         }
-    }
-
-    /// Inicio en «solo internet»: tus accesos y la música de internet hecha para ti.
-    private var inicioInternet: some View {
-        LazyVStack(alignment: .leading, spacing: 30) {
-            HStack(spacing: 10) {
-                accesoInternet("Me gusta", icono: "heart.fill", destino: .favoritos)
-                accesoInternet("Descargas", icono: "arrow.down.circle.fill", destino: .descargas)
-            }
-            .padding(.horizontal)
-            if let f = paraTi?.filas, !f.isEmpty {
-                FilasParaTi(filas: f)
-            } else if !paraTiTermino {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Preparando música para ti…").font(.subheadline).foregroundStyle(Tema.secundario)
-                }
-                .padding(.horizontal)
-            } else {
-                EstadoVista(icono: "sparkles", titulo: "Busca y dale «Me gusta» a tus canciones",
-                            texto: "Con lo que te gusta armamos mixes, lanzamientos y artistas para ti.")
-            }
-        }
-        .padding(.vertical)
-    }
-
-    private func accesoInternet(_ titulo: String, icono: String, destino: Destino) -> some View {
-        NavigationLink(value: destino) {
-            HStack(spacing: 10) {
-                Image(systemName: icono).font(.headline).foregroundStyle(Tema.celeste).frame(width: 34, height: 34)
-                Text(titulo).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity)
-            .fondoCristal(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 
     /// Mezcla del día (`/api/shuffle/diario`) y aleatorio de toda la biblioteca (`/api/shuffle/cola`).
@@ -173,7 +132,14 @@ struct InicioVista: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal)
             }
+            if !conexion.disponible, !Descargas.compartido.automaticas.isEmpty {
+                Carrusel(titulo: "Escuchado hace poco") {
+                    let l = Array(Descargas.compartido.automaticas.prefix(30))
+                    ForEach(l) { TarjetaCancion(cancion: $0, lista: l) }
+                }
+            }
             if let m = i.mixes.first { Destacado(mix: m) }
+            TarjetasInicio(inicio: i)
             accesosRapidos(Array(i.recientes.prefix(5)))
             TarjetaDJInicio()
             if !i.recientes.isEmpty { BannerResumen() }
@@ -236,9 +202,11 @@ struct InicioVista: View {
                     .padding(.horizontal)
                 }
             }
-            Text("\(i.totalCanciones) canciones en el servidor")
-                .font(.caption).foregroundStyle(Tema.secundario)
-                .frame(maxWidth: .infinity)
+            if !(net.disponible && net.soloInternet) {
+                Text("\(i.totalCanciones) canciones en el servidor")
+                    .font(.caption).foregroundStyle(Tema.secundario)
+                    .frame(maxWidth: .infinity)
+            }
         }
         .padding(.vertical, 12)
     }

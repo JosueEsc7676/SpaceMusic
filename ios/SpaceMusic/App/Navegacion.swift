@@ -153,9 +153,10 @@ struct VistaDestino: View {
             case .album(let n): AlbumVista(nombre: n)
             case .artista(let n): ArtistaVista(nombre: n)
             case .playlist(let id): PlaylistVista(id: id)
-            case .artistaInternet(let id): PaginaInternetVista(tipo: .artista, id: id)
-            case .albumInternet(let id): PaginaInternetVista(tipo: .album, id: id)
-            case .playlistInternet(let id): PaginaInternetVista(tipo: .playlist, id: id)
+            // Internet: las mismas pantallas de la biblioteca, con sus datos de internet
+            case .artistaInternet(let id): ArtistaVista(nombre: "", internet: id)
+            case .albumInternet(let id): AlbumVista(nombre: "", internet: id)
+            case .playlistInternet(let id): PlaylistVista(id: 0, internet: id)
             case .genero(let n): GeneroVista(nombre: n)
             case .mix(let id, let t): MixVista(id: id, titulo: t)
             case .perfil(let u): PerfilVista(username: u)

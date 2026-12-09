@@ -43,12 +43,17 @@ struct Cargador<T, Contenido: View>: View {
 
 struct AlbumVista: View {
     let nombre: String
+    /// Álbum de internet (id): la misma pantalla con sus datos de internet.
+    var internet: String? = nil
     @State private var biblioteca = Biblioteca.compartida
     @State private var info: AlbumInfoApple?
     @State private var notaCompleta = false
 
     var body: some View {
-        Cargador(cargar: { () async throws -> Album in try await API.get("/api/albumes/detalle?nombre=\(API.codificar(nombre))") }) { a, recargar in
+        Cargador(cargar: { () async throws -> Album in
+            if let internet { return try await API.get("/api/externo/yt/album/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
+            return try await API.get("/api/albumes/detalle?nombre=\(API.codificar(nombre))")
+        }) { a, recargar in
             let fondo = Color(hexCadena: info?.colorFondo ?? "#2c2c2e")
             ScrollView {
                 VStack(spacing: 0) {
@@ -72,10 +77,12 @@ struct AlbumVista: View {
                                 Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
                                     .padding(.horizontal, 36).frame(height: 56).background(.white, in: Capsule())
                             }
-                            Button { biblioteca.alternarAlbum(a.nombre) } label: {
-                                Image(systemName: biblioteca.albumGuardado(a.nombre) ? "checkmark" : "plus").font(.title3.weight(.semibold))
-                                    .frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
-                            }.accessibilityLabel(biblioteca.albumGuardado(a.nombre) ? "Quitar de tu biblioteca" : "Agregar a tu biblioteca")
+                            if internet == nil {
+                                Button { biblioteca.alternarAlbum(a.nombre) } label: {
+                                    Image(systemName: biblioteca.albumGuardado(a.nombre) ? "checkmark" : "plus").font(.title3.weight(.semibold))
+                                        .frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
+                                }.accessibilityLabel(biblioteca.albumGuardado(a.nombre) ? "Quitar de tu biblioteca" : "Agregar a tu biblioteca")
+                            }
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 12)
@@ -134,6 +141,8 @@ struct AlbumVista: View {
 
 struct ArtistaVista: View {
     let nombre: String
+    /// Artista de internet (id): la misma pantalla con sus datos de internet.
+    var internet: String? = nil
     @State private var info: ArtistaInfo?
     @State private var verInfo = false
     @State private var todasTop = false
@@ -143,7 +152,10 @@ struct ArtistaVista: View {
     @State private var guardadasYT: Set<Int> = []
 
     var body: some View {
-        Cargador(cargar: { () async throws -> ArtistaDetalle in try await API.get("/api/artistas/\(API.segmento(nombre))") }) { a, recargar in
+        Cargador(cargar: { () async throws -> ArtistaDetalle in
+            if let internet { return try await API.get("/api/externo/yt/artista/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
+            return try await API.get("/api/artistas/\(API.segmento(nombre))")
+        }) { a, recargar in
             let fondo = Color(hexCadena: info?.colorFondo ?? "#3a3a3c")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -213,7 +225,7 @@ struct ArtistaVista: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("Álbumes imprescindibles").font(.title2.weight(.bold)).padding(.bottom, 8)
                                 ForEach(Array(imp.enumerated()), id: \.offset) { k, x in
-                                    NavigationLink(value: Destino.album(x.0.nombre)) {
+                                    NavigationLink(value: x.0.destino) {
                                         HStack(spacing: 16) {
                                             Portada(ruta: x.0.portadaUrl, tamano: 110, radio: 8, icono: "square.stack")
                                             VStack(alignment: .leading, spacing: 3) {
@@ -229,7 +241,7 @@ struct ArtistaVista: View {
                                 }
                             }
                         }
-                        if !a.albumes.isEmpty { estante("Álbumes") { ForEach(a.albumes) { al in NavigationLink(value: Destino.album(al.nombre)) { tarjeta(al.portadaUrl, al.nombre, al.anio.map(String.init) ?? "") }.buttonStyle(.plain) } } }
+                        if !a.albumes.isEmpty { estante("Álbumes") { ForEach(a.albumes) { al in NavigationLink(value: al.destino) { tarjeta(al.portadaUrl, al.nombre, al.anio.map(String.init) ?? "") }.buttonStyle(.plain) } } }
                         if !a.sencillos.isEmpty {
                             estante("Sencillos y EP") {
                                 ForEach(Array(a.sencillos.enumerated()), id: \.offset) { i, c in
@@ -247,7 +259,7 @@ struct ArtistaVista: View {
                         if !a.relacionados.isEmpty {
                             estante("Artistas similares") {
                                 ForEach(a.relacionados) { r in
-                                    NavigationLink(value: Destino.artista(r.nombre)) {
+                                    NavigationLink(value: r.destino) {
                                         VStack(spacing: 8) {
                                             ImagenRemota(ruta: r.portadaUrl, icono: "music.mic", redonda: true, pixeles: 400).frame(width: 120, height: 120).clipShape(Circle())
                                             Text(r.nombre).font(.footnote.weight(.medium)).lineLimit(1).frame(width: 120)
@@ -287,11 +299,15 @@ struct ArtistaVista: View {
                 }
             }
             .task { await cargarFijado(a.nombre) }
+            .task(id: a.nombre) { if internet != nil, info == nil { info = try? await API.get("/api/artistas/\(API.segmento(a.nombre))/info", tiempo: 45) } }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .task { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) }
+        .task { if internet == nil { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) } }
         .task(id: nombre) {
-            guard await BusquedaDirecta.estadoActual().disponible else { return }
+            // De internet o en «solo internet» la pantalla ya es de internet: sin la sección extra
+            guard internet == nil else { return }
+            let estado = await BusquedaDirecta.estadoActual()
+            guard estado.disponible, !estado.soloInternet else { return }
             let r: ArtistaEnYouTube? = try? await API.get("/api/externo/artista?nombre=\(API.codificar(nombre))", tiempo: 45)
             deYouTube = r?.canciones ?? []
         }
@@ -369,7 +385,7 @@ struct ArtistaVista: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         if let al = album, (al.anio ?? 0) >= (sencillo?.element.anio ?? 0) {
-            return AnyView(NavigationLink(value: Destino.album(al.nombre)) { tarjetaUltimo(al.portadaUrl, al.anio, al.nombre, al.totalCanciones > 0 ? Formato.canciones(al.totalCanciones) : "Álbum") }.buttonStyle(.plain))
+            return AnyView(NavigationLink(value: al.destino) { tarjetaUltimo(al.portadaUrl, al.anio, al.nombre, al.totalCanciones > 0 ? Formato.canciones(al.totalCanciones) : "Álbum") }.buttonStyle(.plain))
         }
         if let s = sencillo {
             return AnyView(Button { Reproductor.compartido.reproducir(a.sencillos, desde: s.offset, contexto: "artista") } label: { tarjetaUltimo(s.element.portadaUrl, s.element.anio, s.element.nombre, "Sencillo") }.buttonStyle(.plain))
@@ -470,6 +486,8 @@ extension UIColor {
 
 struct PlaylistVista: View {
     let id: Int
+    /// Playlist de internet (id): la misma pantalla, solo para escuchar y descargar.
+    var internet: String? = nil
     @State private var playlist: Playlist?
     @State private var error: String?
     @State private var editando = false
@@ -557,10 +575,12 @@ struct PlaylistVista: View {
 
     private func cargar() async {
         do {
-            let nueva: Playlist = try await API.get("/api/playlists/\(id)")
+            let nueva: Playlist
+            if let internet { nueva = try await API.get("/api/externo/yt/playlist/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
+            else { nueva = try await API.get("/api/playlists/\(id)") }
             playlist = nueva
-            Reproductor.compartido.ultimaPlaylistVista = nueva.id
-            if mix == nil { let m = MixPlaylist(playlistId: nueva.id); mix = m; await m.cargar(nueva.canciones) }
+            if internet == nil { Reproductor.compartido.ultimaPlaylistVista = nueva.id }
+            if mix == nil, internet == nil { let m = MixPlaylist(playlistId: nueva.id); mix = m; await m.cargar(nueva.canciones) }
             error = nil
             if nueva.propia, let semilla = nueva.canciones.last {
                 let excluir = nueva.canciones.map { String($0.id) }.joined(separator: ",")
@@ -581,7 +601,7 @@ struct PlaylistVista: View {
                            canciones: p.canciones, contexto: "playlist", conMenu: false) {
                     PortadaPlaylist(playlist: p, radio: 12)
                 } extra: {
-                    if !p.propia {
+                    if !p.propia, internet == nil {
                         Button { biblioteca.alternarPlaylist(p.id) } label: {
                             Image(systemName: biblioteca.playlistGuardada(p.id) ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.title2)
@@ -590,7 +610,7 @@ struct PlaylistVista: View {
                     }
                     BotonDescargarLista(canciones: p.canciones)
                     if p.canciones.count > 1, let mix { BotonMix(mix: mix, canciones: p.canciones) }
-                    menu(p)
+                    if internet == nil { menu(p) }
                 }
                 if let d = p.descripcion, !d.isEmpty {
                     Text(d).font(.subheadline).foregroundStyle(Tema.secundario).frame(maxWidth: .infinity, alignment: .leading)

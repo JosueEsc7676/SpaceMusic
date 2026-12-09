@@ -189,7 +189,7 @@ struct TarjetaAlbum: View {
     let album: Album
     var ancho: CGFloat = 150
     var body: some View {
-        NavigationLink(value: Destino.album(album.nombre)) {
+        NavigationLink(value: album.destino) {
             VStack(alignment: .leading, spacing: 6) {
                 Portada(ruta: album.portadaUrl, tamano: ancho, radio: 10, icono: "square.stack")
                 Text(album.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -206,7 +206,7 @@ struct TarjetaArtista: View {
     let artista: Artista
     var ancho: CGFloat = 120
     var body: some View {
-        NavigationLink(value: Destino.artista(artista.nombre)) {
+        NavigationLink(value: artista.destino) {
             VStack(spacing: 8) {
                 ImagenRemota(ruta: artista.portadaUrl, icono: "music.mic", redonda: true)
                     .frame(width: ancho, height: ancho)

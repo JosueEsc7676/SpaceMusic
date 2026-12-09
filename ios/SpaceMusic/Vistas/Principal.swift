@@ -76,7 +76,7 @@ struct Principal: View {
             Descargas.compartido.cargar()
             Reproductor.compartido.restaurar()
             Despertador.compartido.vigilar()
-            if !conexion.disponible { nav.pestana = .biblioteca; nav.ir(.descargas) }
+            if !conexion.disponible { nav.pestana = .biblioteca }
             await Biblioteca.compartida.renovarSesionSiHaceFalta()
             guard !Task.isCancelled, Sesion.compartida.conectado else { return }
             // Se guarda la dirección de respaldo por si un día la principal no responde
@@ -118,8 +118,8 @@ struct Principal: View {
             VStack(spacing: 8) {
                 if !conexion.disponible || conexion.mostrandoCopia {
                     // Botón (no NavigationLink): la barra queda fuera de la pila de navegación.
-                    Button { Navegacion.compartida.ir(.descargas) } label: {
-                        Label("Sin conexión · Abrir descargas", systemImage: "wifi.slash").font(.caption)
+                    Button { Navegacion.compartida.pestana = .biblioteca } label: {
+                        Label("Sin conexión · Tu música descargada", systemImage: "wifi.slash").font(.caption)
                     }
                 }
                 if let t = avisos.texto {

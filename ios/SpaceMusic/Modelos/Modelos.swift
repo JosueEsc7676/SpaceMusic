@@ -104,6 +104,8 @@ struct Album: Decodable, Identifiable, Hashable {
     var reproducciones: Int
     var portadaUrl: String?
     var canciones: [Cancion]
+    /// Álbum de internet: se abre con la misma pantalla, cargando sus datos de internet.
+    var ytId: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -115,7 +117,14 @@ struct Album: Decodable, Identifiable, Hashable {
         reproducciones = c.entero("reproducciones") ?? 0
         portadaUrl = c.texto("portadaUrl")
         canciones = c.lista("canciones")
+        ytId = c.texto("ytId")
     }
+    init(internet: ItemInternet) {
+        nombre = internet.nombre; artista = internet.detalle; anio = nil; totalCanciones = 0; duracionTotal = 0
+        reproducciones = 0; portadaUrl = internet.imagen; canciones = []; ytId = internet.id
+    }
+    /// A dónde lleva al tocarlo (la misma pantalla de álbum para los de la biblioteca y los de internet).
+    var destino: Destino { ytId.map { .albumInternet($0) } ?? .album(nombre) }
     static func == (a: Album, b: Album) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
@@ -127,6 +136,8 @@ struct Artista: Decodable, Identifiable, Hashable {
     var totalAlbumes: Int
     var totalReproducciones: Int
     var portadaUrl: String?
+    /// Artista de internet: se abre con la misma pantalla, cargando sus datos de internet.
+    var ytId: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -135,7 +146,13 @@ struct Artista: Decodable, Identifiable, Hashable {
         totalAlbumes = c.entero("totalAlbumes") ?? 0
         totalReproducciones = c.entero("totalReproducciones") ?? 0
         portadaUrl = c.texto("portadaUrl")
+        ytId = c.texto("ytId")
     }
+    init(internet: ItemInternet) {
+        nombre = internet.nombre; totalCanciones = 0; totalAlbumes = 0; totalReproducciones = 0
+        portadaUrl = internet.imagen; ytId = internet.id
+    }
+    var destino: Destino { ytId.map { .artistaInternet($0) } ?? .artista(nombre) }
 }
 
 struct ArtistaDetalle: Decodable {
