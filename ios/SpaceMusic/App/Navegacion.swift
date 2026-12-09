@@ -200,3 +200,7 @@ extension View {
         navigationDestination(for: Destino.self) { VistaDestino(destino: $0).toolbarRole(.editor) }
     }
 }
+
+// A dónde lleva cada álbum o artista: la misma pantalla para los de la biblioteca y los de internet (ytId).
+extension Album { var destino: Destino { ytId.map { .albumInternet($0) } ?? .album(nombre) } }
+extension Artista { var destino: Destino { ytId.map { .artistaInternet($0) } ?? .artista(nombre) } }

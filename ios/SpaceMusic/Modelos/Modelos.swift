@@ -119,12 +119,6 @@ struct Album: Decodable, Identifiable, Hashable {
         canciones = c.lista("canciones")
         ytId = c.texto("ytId")
     }
-    init(internet: ItemInternet) {
-        nombre = internet.nombre; artista = internet.detalle; anio = nil; totalCanciones = 0; duracionTotal = 0
-        reproducciones = 0; portadaUrl = internet.imagen; canciones = []; ytId = internet.id
-    }
-    /// A dónde lleva al tocarlo (la misma pantalla de álbum para los de la biblioteca y los de internet).
-    var destino: Destino { ytId.map { .albumInternet($0) } ?? .album(nombre) }
     static func == (a: Album, b: Album) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
@@ -148,11 +142,6 @@ struct Artista: Decodable, Identifiable, Hashable {
         portadaUrl = c.texto("portadaUrl")
         ytId = c.texto("ytId")
     }
-    init(internet: ItemInternet) {
-        nombre = internet.nombre; totalCanciones = 0; totalAlbumes = 0; totalReproducciones = 0
-        portadaUrl = internet.imagen; ytId = internet.id
-    }
-    var destino: Destino { ytId.map { .artistaInternet($0) } ?? .artista(nombre) }
 }
 
 struct ArtistaDetalle: Decodable {
