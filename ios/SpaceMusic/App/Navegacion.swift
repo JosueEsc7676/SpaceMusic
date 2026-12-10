@@ -88,6 +88,17 @@ final class Navegacion {
         case "u": if let v = valor { ir(.perfil(v)) }
         case "playlist": if let v = valor, let id = Int(v) { ir(.playlist(id)) }
         case "album": if let v = valor { ir(.album(v)) }
+        // Internet: #/yt/album/ID, #/yt/artista/ID, #/yt/playlist/ID (p. ej. el aviso de un lanzamiento nuevo)
+        case "yt":
+            if partes.count > 2 {
+                let id = partes[2].removingPercentEncoding ?? partes[2]
+                switch valor {
+                case "album": ir(.albumInternet(id))
+                case "artista": ir(.artistaInternet(id))
+                case "playlist": ir(.playlistInternet(id))
+                default: break
+                }
+            }
         case "artista": if let v = valor { ir(.artista(v)) }
         case "genero": if let v = valor { ir(.genero(v)) }
         case "mensajes":

@@ -158,6 +158,8 @@ struct ArtistaDetalle: Decodable {
     /** Colaboraciones en canciones de otros artistas. */
     var apareceEn: [Cancion]
     var colaboradores: [Artista]
+    /// Artista de internet (también en «solo internet»): se puede seguir.
+    var ytId: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -173,6 +175,7 @@ struct ArtistaDetalle: Decodable {
         relacionados = c.lista("relacionados")
         apareceEn = c.lista("apareceEn")
         colaboradores = c.lista("colaboradores")
+        ytId = c.texto("ytId")
     }
 }
 

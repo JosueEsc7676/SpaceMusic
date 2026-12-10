@@ -101,6 +101,13 @@ final class Descargas {
     /// Hay una canción guardándose para sin conexión (el reproductor espera a que termine para precargar).
     var guardandoAlEscuchar: Bool { !bajandoAutomatica.isEmpty }
 
+    /// Espacio que ocupa lo guardado al escuchar («Escuchado hace poco»), en bytes.
+    func espacioAutomaticas() -> Int64 {
+        guard let dir = carpetaAutomaticas,
+              let archivos = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        return archivos.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
     func borrarAutomaticas() {
         if let dir = carpetaAutomaticas { try? FileManager.default.removeItem(at: dir) }
         automaticas = []

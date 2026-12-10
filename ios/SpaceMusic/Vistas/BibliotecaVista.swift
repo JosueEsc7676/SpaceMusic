@@ -62,6 +62,7 @@ struct BibliotecaVista: View {
                     }
                 }
             }
+            if filtro == .todo { SeccionInternetBiblioteca() }
         }
         .listStyle(.plain)
         .navigationTitle("Biblioteca")

@@ -133,13 +133,15 @@ struct InicioVista: View {
                 .padding(.horizontal)
             }
             if !conexion.disponible, !Descargas.compartido.automaticas.isEmpty {
+                PanelEscuchadas()
                 Carrusel(titulo: "Escuchado hace poco") {
                     let l = Array(Descargas.compartido.automaticas.prefix(30))
                     ForEach(l) { TarjetaCancion(cancion: $0, lista: l) }
                 }
             }
-            if let m = i.mixes.first { Destacado(mix: m) }
-            TarjetasInicio(inicio: i)
+            // Arriba, en el lugar del Mix destacado: las tarjetas que pasan solas (sin suficientes, el Mix destacado)
+            if TarjetasInicio.suficientes(i) { TarjetasInicio(inicio: i) }
+            else if let m = i.mixes.first { Destacado(mix: m) }
             accesosRapidos(Array(i.recientes.prefix(5)))
             TarjetaDJInicio()
             if !i.recientes.isEmpty { BannerResumen() }

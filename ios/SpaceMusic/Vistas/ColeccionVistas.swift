@@ -77,7 +77,9 @@ struct AlbumVista: View {
                                 Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
                                     .padding(.horizontal, 36).frame(height: 56).background(.white, in: Capsule())
                             }
-                            if internet == nil {
+                            if let internet {
+                                BotonGuardarInternet(tipo: "album", ytId: internet, circular: true)
+                            } else {
                                 Button { biblioteca.alternarAlbum(a.nombre) } label: {
                                     Image(systemName: biblioteca.albumGuardado(a.nombre) ? "checkmark" : "plus").font(.title3.weight(.semibold))
                                         .frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle())
@@ -172,6 +174,7 @@ struct ArtistaVista: View {
                         LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: fondoPagina(fondo), location: 1)], startPoint: .top, endPoint: .bottom)
                         VStack(spacing: 18) {
                             Text(a.nombre).font(.system(size: 40, weight: .heavy)).foregroundStyle(.white).multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                            if let yt = internet ?? a.ytId { BotonGuardarInternet(tipo: "artista", ytId: yt).foregroundStyle(.white) }
                             HStack(spacing: 30) {
                                 Button { verInfo = true } label: { Image(systemName: "info").font(.title2.weight(.semibold)).frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle()) }
                                     .accessibilityLabel("Información del artista")
@@ -601,6 +604,7 @@ struct PlaylistVista: View {
                            canciones: p.canciones, contexto: "playlist", conMenu: false) {
                     PortadaPlaylist(playlist: p, radio: 12)
                 } extra: {
+                    if let internet { BotonGuardarInternet(tipo: "playlist", ytId: internet, circular: false) }
                     if !p.propia, internet == nil {
                         Button { biblioteca.alternarPlaylist(p.id) } label: {
                             Image(systemName: biblioteca.playlistGuardada(p.id) ? "checkmark.circle.fill" : "plus.circle")
@@ -952,6 +956,7 @@ struct HistorialVista: View {
     var body: some View {
         Cargador(cargar: { () async throws -> [Cancion] in try await API.get("/api/usuario/recientes?limite=100") }) { cs, recargar in
             ScrollView {
+                PanelEscuchadas().padding(.top, 8)
                 if cs.isEmpty {
                     EstadoVista(icono: "clock", titulo: "Todavía no escuchas nada")
                 }
