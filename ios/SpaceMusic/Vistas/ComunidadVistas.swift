@@ -472,19 +472,27 @@ struct HistoriaVista: View {
     @State private var aparecer = false
     @State private var contador = 0
     private let duracion: Double = 7
+    @State private var opciones: [ResumenEscucha.ArtistaTop] = []
+    @State private var respuesta: String?
 
     private var c1: Color { Color(hexCadena: r.auraColores.first ?? "#7c3aed") }
     private var c2: Color { Color(hexCadena: r.auraColores.last ?? "#ec4899") }
     private var total: Int { diapositivas.count }
 
-    private enum Diapo: Hashable { case intro, minutos, aura, artista, artistas, cancion, canciones, momento, descubrimiento, historia, final }
+    private enum Diapo: Hashable { case intro, minutos, cambio, primera, aura, generos, personalidad, quiz, artista, artistas, cancion, canciones, serie, momento, descubrimiento, historia, final }
     private var diapositivas: [Diapo] {
         var d: [Diapo] = [.intro, .minutos]
+        if let c = r.cambioPorcentaje, abs(c) >= 5 { d.append(.cambio) }
+        if r.primeraCancion != nil, !r.titulo.contains("semana") { d.append(.primera) }
         if r.auraNombre != nil { d.append(.aura) }
+        if r.topGeneros.filter({ $0.porcentaje > 0 }).count >= 2 { d.append(.generos) }
+        d.append(.personalidad)
+        if r.topArtistas.count >= 3 { d.append(.quiz) }
         if !r.topArtistas.isEmpty { d.append(.artista) }
         if r.topArtistas.count > 1 { d.append(.artistas) }
         if !r.topCanciones.isEmpty { d.append(.cancion) }
         if r.topCanciones.count > 1 { d.append(.canciones) }
+        if r.serie.count >= 3 { d.append(.serie) }
         d.append(.momento)
         if r.descubrimiento != nil { d.append(.descubrimiento) }
         d += [.historia, .final]
@@ -494,11 +502,14 @@ struct HistoriaVista: View {
     var body: some View {
         ZStack(alignment: .top) {
             fondo(diapositivas[i]).ignoresSafeArea()
+            FormasVivas(colores: paleta(diapositivas[i])).id("f\(i)").ignoresSafeArea()
+                .opacity(diapositivas[i] == .artista || diapositivas[i] == .descubrimiento ? 0.3 : 1)
+                .transition(.opacity)
             contenido(diapositivas[i])
                 .id(i)
                 .padding(.horizontal, 26)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.asymmetric(insertion: .scale(scale: 1.15).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             // Barras de progreso y cerrar
             VStack(spacing: 10) {
                 HStack(spacing: 4) {
@@ -528,7 +539,7 @@ struct HistoriaVista: View {
                     if g.translation.height > 120 { terminar() }
                     return
                 }
-                if diapositivas[i] == .final { return }
+                if diapositivas[i] == .final || (diapositivas[i] == .quiz && respuesta == nil) { return }
                 if g.location.x < UIScreen.main.bounds.width * 0.3 { ir(i - 1) } else { ir(i + 1) }
             })
         .task { await reloj() }
@@ -544,6 +555,9 @@ struct HistoriaVista: View {
         aparecer = false
         withAnimation(.spring(duration: 0.8).delay(0.15)) { aparecer = true }
         let d = diapositivas[nuevo]
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        if d == .quiz { respuesta = nil; opciones = Array(r.topArtistas.prefix(3)).shuffled() }
+        if d == .primera { sonar(r.primeraCancion) }
         if d == .intro || d == .cancion { sonar(r.topCanciones.first) }
         if d == .canciones { sonar(r.topCanciones.dropFirst().first) }
         if d == .artista, let a = r.topArtistas.first { sonar(r.topCanciones.first { $0.artista.localizedCaseInsensitiveContains(a.nombre) }) }
@@ -606,7 +620,7 @@ struct HistoriaVista: View {
     private func reloj() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
-            guard !pausada, diapositivas[i] != .final else { continue }
+            guard !pausada, diapositivas[i] != .final, !(diapositivas[i] == .quiz && respuesta == nil) else { continue }
             progreso += 0.05 / duracion
             if progreso >= 1 { ir(i + 1) }
         }
@@ -620,6 +634,45 @@ struct HistoriaVista: View {
 
     private func terminar() { Reproductor.compartido.pausar(); cerrar() }
 
+    private func responder(_ nombre: String) {
+        guard respuesta == nil else { return }
+        respuesta = nombre
+        let bien = nombre == r.topArtistas.first?.nombre
+        UINotificationFeedbackGenerator().notificationOccurred(bien ? .success : .error)
+        let actual = i
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.7))
+            if i == actual { ir(i + 1) }
+        }
+    }
+
+    private func etiquetaSerie(_ p: String) -> String {
+        let meses = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+        let partes = p.split(separator: "-")
+        if partes.count == 2, let m = Int(partes[1]), (1...12).contains(m) { return meses[m - 1] }
+        if partes.count == 3, let d = Int(partes[2]) { return String(d) }
+        return String(p.prefix(3))
+    }
+
+    /// Colores vivos de cada diapositiva (como las de Wrapped).
+    private func paleta(_ d: Diapo) -> [Color] {
+        func c(_ h: String) -> Color { Color(hexCadena: h) }
+        switch d {
+        case .intro, .aura, .historia, .final: return [c1, c2, c("#ffd43b")]
+        case .minutos: return [c("#1ed760"), c("#2d46b9"), c("#c4f0ff")]
+        case .cambio: return [c("#ff6437"), c("#7a1fff"), c("#ffe14d")]
+        case .primera: return [c("#ff3d8b"), c("#ffb800"), .white]
+        case .generos: return [c("#00c2a8"), c("#3d1fff"), c("#e8ff59")]
+        case .personalidad: return [c("#ff5c00"), c("#ff2fa8"), c("#ffe600")]
+        case .quiz: return [c("#7cff6b"), c("#00b3ff"), .white]
+        case .artistas: return [c("#ff4fd8"), c("#6b2bff"), c("#ffd43b")]
+        case .canciones: return [c("#1ed760"), c("#0052ff"), c("#ffd43b")]
+        case .serie: return [c("#ffe14d"), c("#ff4f4f"), .white]
+        case .momento: return [c("#ffb000"), c("#ff4500"), c("#ffe14d")]
+        case .artista, .cancion, .descubrimiento: return [c1, c2, .white]
+        }
+    }
+
     // MARK: Diapositivas
 
     @ViewBuilder private func fondo(_ d: Diapo) -> some View {
@@ -629,6 +682,12 @@ struct HistoriaVista: View {
         case .artistas: LinearGradient(colors: [Color(red: 0.12, green: 0.1, blue: 0.3), Color(red: 0.51, green: 0.09, blue: 0.26)], startPoint: .top, endPoint: .bottom)
         case .canciones: LinearGradient(colors: [Color(red: 0.02, green: 0.31, blue: 0.23), Color(red: 0.12, green: 0.23, blue: 0.54)], startPoint: .top, endPoint: .bottom)
         case .momento: LinearGradient(colors: [Color(red: 0.06, green: 0.09, blue: 0.16), Color(red: 0.49, green: 0.18, blue: 0.07), Color(red: 0.98, green: 0.75, blue: 0.14)], startPoint: .top, endPoint: .bottom)
+        case .cambio: Color(hexCadena: "#12002e")
+        case .primera: Color(hexCadena: "#3a0018")
+        case .generos: Color(hexCadena: "#001b2e")
+        case .personalidad: Color(hexCadena: "#2b0033")
+        case .quiz: Color(hexCadena: "#002a1c")
+        case .serie: Color(hexCadena: "#1c0f00")
         default: ZStack { Color.black; LinearGradient(colors: [c1, c2.opacity(0.7), .black], startPoint: .topLeading, endPoint: .bottomTrailing) }
         }
     }
@@ -650,6 +709,129 @@ struct HistoriaVista: View {
                 Text("minutos de música").font(.title.weight(.bold)).modifier(entra(0.5))
                 Text("\(r.reproducciones) reproducciones en \(r.diasActivos) días.").font(.body).opacity(0.85).modifier(entra(0.8))
             }
+        case .cambio:
+            let c = r.cambioPorcentaje ?? 0
+            VStack(spacing: 14) {
+                Text("COMPARADO CON ANTES").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text(String(format: "%+.0f%%", c)).font(.system(size: 110, weight: .black)).minimumScaleFactor(0.4)
+                    .foregroundStyle(c > 0 ? Color(red: 0.79, green: 1, blue: 0.35) : Color(red: 0.6, green: 0.85, blue: 1)).modifier(entra(0.2))
+                Text(c > 0 ? "más música que el período anterior" : "menos música que el período anterior").font(.title2.weight(.bold)).multilineTextAlignment(.center).modifier(entra(0.5))
+                Text(c > 0 ? "La música te encontró más seguido." : "Menos cantidad, más intención.").opacity(0.85).modifier(entra(0.8))
+            }
+        case .primera:
+            if let c = r.primeraCancion {
+                VStack(spacing: 16) {
+                    Text("TODO EMPEZÓ CON").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                    ZStack {
+                        Circle().fill(surcosVinilo)
+                        ImagenRemota(ruta: c.portadaUrl, icono: "music.note", pixeles: 400).frame(width: 110, height: 110).clipShape(Circle())
+                    }
+                    .frame(width: 270, height: 270).shadow(color: .black.opacity(0.6), radius: 30, y: 16)
+                    .rotationEffect(.degrees(aparecer ? 360 : 0)).animation(.linear(duration: 6).repeatForever(autoreverses: false), value: aparecer)
+                    .modifier(entra(0.2))
+                    Text(c.nombre).font(.system(size: 32, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.5))
+                    Text("\(c.artista) · la primera que sonó").font(.title3).opacity(0.85).multilineTextAlignment(.center).modifier(entra(0.8))
+                }
+            }
+        case .generos:
+            let gens = Array(r.topGeneros.filter { $0.porcentaje > 0 }.prefix(5))
+            VStack(alignment: .leading, spacing: 18) {
+                Text("LO QUE MÁS SONÓ").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text("Tus géneros").font(.system(size: 44, weight: .black)).modifier(entra(0.15))
+                ForEach(Array(gens.enumerated()), id: \.offset) { k, g in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { Text(g.nombre.capitalized).font(.title3.weight(.black)); Spacer(); Text("\(Int(g.porcentaje))%").font(.headline) }
+                        GeometryReader { geo in
+                            Capsule().fill(.white.opacity(0.15))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(LinearGradient(colors: [Color(red: 0.91, green: 1, blue: 0.35), .white], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: aparecer ? geo.size.width * min(1, max(0.06, g.porcentaje / 100)) : 0)
+                                        .animation(.spring(duration: 1.2).delay(0.6 + Double(k) * 0.25), value: aparecer)
+                                }
+                        }.frame(height: 18)
+                    }.modifier(entra(0.4 + Double(k) * 0.25))
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        case .personalidad:
+            let p = Personalidad(r)
+            VStack(spacing: 16) {
+                Text("TU PERSONALIDAD MUSICAL").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                ZStack {
+                    Circle().fill(AngularGradient(colors: [.orange, .yellow, .pink, .orange], center: .center))
+                        .shadow(color: .pink, radius: 40)
+                    Circle().fill(Color(red: 0.07, green: 0, blue: 0.09)).padding(20)
+                    Text(p.codigo).font(.system(size: 40, weight: .black)).tracking(2)
+                }
+                .frame(width: 190, height: 190)
+                .rotationEffect(.degrees(aparecer ? 8 : -8)).animation(.easeInOut(duration: 2).repeatForever(), value: aparecer)
+                .modifier(entra(0.2))
+                Text(p.nombre).font(.system(size: 40, weight: .black)).modifier(entra(0.5))
+                Text(p.frase).font(.title3).multilineTextAlignment(.center).opacity(0.9).modifier(entra(0.8))
+                VStack(spacing: 10) {
+                    ForEach(Array(p.rasgos.enumerated()), id: \.offset) { k, x in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(x.0.uppercased()).font(.caption2.weight(.heavy)).tracking(1.2).opacity(0.85)
+                            GeometryReader { geo in
+                                Capsule().fill(.white.opacity(0.18)).overlay(alignment: .leading) {
+                                    Capsule().fill(.white).frame(width: aparecer ? geo.size.width * Double(x.1) / 100 : 0)
+                                        .animation(.spring(duration: 1.2).delay(1.3 + Double(k) * 0.2), value: aparecer)
+                                }
+                            }.frame(height: 10)
+                        }
+                    }
+                }.frame(maxWidth: 340).modifier(entra(1))
+            }
+        case .quiz:
+            VStack(spacing: 18) {
+                Text("ANTES DE SEGUIR…").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text("¿Quién crees que fue tu artista n.º 1?").font(.system(size: 34, weight: .black)).multilineTextAlignment(.center).modifier(entra(0.2))
+                VStack(spacing: 12) {
+                    ForEach(opciones, id: \.nombre) { a in
+                        let correcta = a.nombre == r.topArtistas.first?.nombre
+                        Button { responder(a.nombre) } label: {
+                            HStack(spacing: 14) {
+                                ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", redonda: true, pixeles: 200).frame(width: 52, height: 52).clipShape(Circle())
+                                Text(a.nombre).font(.title3.weight(.heavy)).lineLimit(1)
+                                Spacer(minLength: 0)
+                                if respuesta != nil, correcta { Image(systemName: "checkmark.circle.fill").font(.title2) }
+                            }
+                            .padding(8).padding(.trailing, 8)
+                            .foregroundStyle(respuesta != nil && correcta ? .black : .white)
+                            .background(Capsule().fill(respuesta == nil ? Color.black.opacity(0.3) : correcta ? Color(red: 0.12, green: 0.84, blue: 0.38) : respuesta == a.nombre ? Color(red: 1, green: 0.23, blue: 0.36) : Color.black.opacity(0.2)))
+                            .overlay(Capsule().stroke(.white.opacity(respuesta == nil ? 0.35 : 0), lineWidth: 2))
+                            .opacity(respuesta != nil && !correcta && respuesta != a.nombre ? 0.45 : 1)
+                            .scaleEffect(respuesta != nil && correcta ? 1.04 : 1)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(respuesta != nil)
+                    }
+                }.modifier(entra(0.5))
+                Text(respuesta == nil ? "Toca una respuesta" : respuesta == r.topArtistas.first?.nombre ? "¡Exacto! Te conoces bien." : "Casi… mira quién fue.")
+                    .font(.headline).opacity(0.9).modifier(entra(0.8))
+            }
+            .animation(.spring(duration: 0.4), value: respuesta)
+        case .serie:
+            let serie = r.serie
+            let maximo = max(1, serie.map(\.minutos).max() ?? 1)
+            let pico = serie.max { $0.minutos < $1.minutos }
+            VStack(alignment: .leading, spacing: 16) {
+                Text("TU RITMO").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
+                Text("Así sonó tu \(r.mes == nil ? (r.titulo.contains("semana") ? "semana" : "año") : "mes")").font(.system(size: 38, weight: .black)).modifier(entra(0.15))
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(Array(serie.enumerated()), id: \.offset) { k, x in
+                        VStack(spacing: 6) {
+                            Spacer(minLength: 0)
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(x.periodo == pico?.periodo ? Color(red: 1, green: 0.88, blue: 0.3) : .white.opacity(0.75))
+                                .shadow(color: x.periodo == pico?.periodo ? .yellow : .clear, radius: 14)
+                                .frame(height: aparecer ? max(4, 300 * Double(x.minutos) / Double(maximo)) : 0)
+                                .animation(.spring(duration: 1).delay(0.4 + Double(k) * 0.07), value: aparecer)
+                            Text(etiquetaSerie(x.periodo)).font(.system(size: 10, weight: .heavy)).opacity(0.8).lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                    }
+                }.frame(height: 340)
+                if let pico { Text("Tu punto más alto: **\(Formato.numero(pico.minutos)) minutos**").font(.title3).modifier(entra(1)) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         case .aura:
             VStack(spacing: 16) {
                 Text("TU AURA MUSICAL").font(.caption.weight(.heavy)).tracking(3).modifier(entra(0))
@@ -752,7 +934,8 @@ struct HistoriaVista: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .modifier(entra(0.3 + Double(k) * 0.3))
+                .scaleEffect(k == 0 ? 1.06 : 1, anchor: .leading)
+                .modifier(entra(0.3 + Double(filas.count - 1 - k) * 0.35))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -783,3 +966,66 @@ private struct DiscoGirando: View {
             .onAppear { withAnimation(.linear(duration: 14).repeatForever(autoreverses: false)) { angulo = 360 } }
     }
 }
+
+/// Personalidad musical: lealtad (cuánto pesa tu artista n.º 1), variedad y constancia.
+private struct Personalidad {
+    let codigo: String, nombre: String, frase: String
+    let rasgos: [(String, Int)]
+    init(_ r: ResumenEscucha) {
+        let lealtad = Int(100 * min(1, Double(r.topArtistas.first?.minutos ?? 0) / Double(max(1, r.minutos)) * 2.5))
+        let variedad = Int(100 * min(1, Double(r.artistasDistintos) / Double(max(1, r.cancionesDistintas)) * 1.6))
+        let dias: Double = r.titulo.contains("semana") ? 7 : r.mes != nil ? 30 : 365
+        let constancia = Int(100 * min(1, Double(r.diasActivos) / dias * 1.4))
+        let noche = r.momento.contains("noche") || r.momento.contains("madrugada")
+        let t: (String, String, String)
+        if lealtad >= 70 { t = ("FIEL", "El Fiel", "Cuando algo te gusta, lo escuchas hasta el fondo. Tus artistas saben que estás ahí.") }
+        else if variedad >= 70 { t = ("EXPL", "El Explorador", "Siempre buscando el siguiente sonido. Tu música no conoce fronteras.") }
+        else if noche { t = ("NOCT", "El Nocturno", "Cuando todos duermen, tu música se enciende.") }
+        else if constancia >= 70 { t = ("CONS", "El Constante", "Un día sin música no es un día completo para ti.") }
+        else { t = ("ECLE", "El Ecléctico", "Un poco de todo, siempre en el momento justo.") }
+        codigo = t.0; nombre = t.1; frase = t.2
+        rasgos = [("Lealtad", lealtad), ("Variedad", variedad), ("Constancia", constancia)]
+    }
+}
+
+/// Formas grandes de colores que flotan, giran y se mezclan detrás de cada diapositiva (al estilo Wrapped).
+private struct FormasVivas: View {
+    let colores: [Color]
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            GeometryReader { g in
+                let w = g.size.width, h = g.size.height
+                ZStack {
+                    Ellipse().fill(colores[0])
+                        .frame(width: w * 1.3, height: w * 1.15)
+                        .rotationEffect(.degrees(t * 9))
+                        .offset(x: -w * 0.45 + sin(t * 0.4) * 40, y: -h * 0.38 + cos(t * 0.3) * 50)
+                    Ellipse().fill(colores[1])
+                        .frame(width: w * 1.1, height: w * 1.25)
+                        .rotationEffect(.degrees(-t * 7))
+                        .offset(x: w * 0.5 + cos(t * 0.35) * 40, y: h * 0.4 + sin(t * 0.45) * 50)
+                    Rectangle().fill(colores[2].opacity(0.55))
+                        .frame(width: w * 2.4, height: 64)
+                        .rotationEffect(.degrees(-18 + sin(t * 0.6) * 5))
+                        .offset(y: h * 0.18 + sin(t * 0.8) * 30)
+                    Circle().stroke(colores[2].opacity(0.5), lineWidth: 18)
+                        .frame(width: w * 0.6)
+                        .scaleEffect(1 + sin(t * 0.9) * 0.08)
+                        .offset(x: w * 0.3, y: -h * 0.28)
+                }
+                .frame(width: w, height: h)
+                .blendMode(.screen)
+                .blur(radius: 2)
+            }
+        }
+        .opacity(0.85)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Surcos de un vinilo.
+private let surcosVinilo = RadialGradient(stops: (0..<40).flatMap { k -> [Gradient.Stop] in
+    let p = Double(k) / 40
+    return [Gradient.Stop(color: Color(white: 0.07), location: p), Gradient.Stop(color: Color(white: 0.12), location: p + 0.0125)]
+}, center: .center, startRadius: 0, endRadius: 140)
