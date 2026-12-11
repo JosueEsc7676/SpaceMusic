@@ -348,10 +348,21 @@ struct Inicio: Decodable {
     var artistas: [Artista]
     var generos: [Genero]
     var playlistsPublicas: [Playlist]
+    /// Me gusta que no escuchas hace tiempo («Vuelve a tu rotación»).
+    var olvidadas: [Cancion]
+    /// «Porque te gusta X»: una canción parecida a una que escuchas mucho.
+    var porqueTeGusta: [PorqueTeGusta]
+
+    struct PorqueTeGusta: Decodable {
+        var semilla: Cancion
+        var cancion: Cancion
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
         totalCanciones = c.entero("totalCanciones") ?? 0
+        olvidadas = c.lista("olvidadas")
+        porqueTeGusta = c.lista("porqueTeGusta")
         recientes = c.lista("recientes")
         mixes = c.lista("mixes")
         tusFavoritas = c.lista("tusFavoritas")

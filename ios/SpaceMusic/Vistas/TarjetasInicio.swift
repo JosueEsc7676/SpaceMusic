@@ -1,18 +1,28 @@
 import SwiftUI
+import AudioToolbox
 
-/// Tarjetas del inicio (arriba, en el lugar del Mix destacado; como la web, tarjetas-inicio.js): pasan solas y sin fin
-/// recomendando el Mix del día, artistas, álbumes y canciones, y «La ruleta»: una máquina de discos cuya tira de portadas corre y frena en una
-/// azar una canción de tus Me gusta, una playlist o un álbum, y la pone a sonar. Al tocarlas se detienen; siguen unos
-/// segundos después. El orden aprende: los tipos de tarjeta que más tocas salen primero.
+/// Tarjetas del inicio (arriba, en el lugar del Mix destacado; como la web, tarjetas-inicio.js). Cada tarjeta es grande,
+/// con la portada de fondo, y dice POR QUÉ te la recomienda: «Sigue escuchando», «Porque te gusta [mini portada] X»,
+/// «En repetición», «Vuelve a tu rotación», «Porque escuchas [artista]», «Más de [artista]» o «Hecho para ti».
+/// La segunda es «La ruleta»: un tambor de portadas que gira junto a un puntero (clic y vibración por portada, duración
+/// distinta cada vez) y frena en una canción al azar de tus Me gusta y lo que escuchas, que arranca su radio.
+/// Pasan solas y sin fin; al tocarlas se detienen. El orden aprende: los tipos que más tocas salen antes.
 struct TarjetasInicio: View {
     let inicio: Inicio
 
-    fileprivate enum Tipo: Equatable {
-        case ruleta, mix(Mix), artista(Artista), album(Album), cancion(Cancion)
+    fileprivate struct Razon { var texto: String; var mini: String? = nil; var sujeto: String? = nil; var redonda = false }
+
+    fileprivate enum Tipo {
+        case ruleta
+        case cancion(Cancion, Razon, clave: String)
+        case artista(Artista, porqueEscuchas: Bool)
+        case album(Album)
+        case mix(Mix)
         var clave: String {
-            switch self { case .ruleta: "ruleta"; case .mix: "mix"; case .artista: "artista"; case .album: "album"; case .cancion: "cancion" }
+            switch self {
+            case .ruleta: "ruleta"; case .cancion(_, _, let k): k; case .artista: "artista"; case .album: "album"; case .mix: "mix"
+            }
         }
-        static func == (a: Tipo, b: Tipo) -> Bool { a.clave == b.clave }
     }
 
     @State private var tipos: [Tipo] = []
@@ -23,6 +33,7 @@ struct TarjetasInicio: View {
     @State private var ruleta = EstadoRuleta()
 
     static func suficientes(_ i: Inicio) -> Bool { armar(i).count > 1 }
+    static let alto: CGFloat = 430
 
     var body: some View {
         VStack(spacing: 10) {
@@ -35,7 +46,7 @@ struct TarjetasInicio: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 250)
+                .frame(height: Self.alto)
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in detener() }.onEnded { _ in reanudarLuego() })
                 .onChange(of: pos) { _, nueva in
                     // En una copia: se salta (sin animación) a la tarjeta real
@@ -56,7 +67,10 @@ struct TarjetasInicio: View {
                 .animation(.easeInOut(duration: 0.3), value: pos)
             }
         }
-        .onAppear { if tipos.isEmpty { tipos = Self.ordenar(Self.armar(inicio));  } }
+        .onAppear {
+            if tipos.isEmpty { tipos = Self.ordenar(Self.armar(inicio)) }
+            ruleta.extras = inicio.tusFavoritas + inicio.olvidadas
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(6.5))
@@ -67,130 +81,151 @@ struct TarjetasInicio: View {
     }
 
     private func detener() { quieta = true; soltar?.cancel() }
-    private func reanudarLuego() {
+    private func reanudarLuego(_ segundos: Double = 6) {
         soltar?.cancel()
-        soltar = Task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { quieta = false } }
+        soltar = Task { try? await Task.sleep(for: .seconds(segundos)); if !Task.isCancelled { quieta = false } }
     }
 
     // MARK: Qué tarjetas hay y en qué orden
 
     fileprivate static func armar(_ i: Inicio) -> [Tipo] {
-        var r: [Tipo] = []
-        // La ruleta elige de tus Me gusta y de lo que escuchaste hace poco
-        if Biblioteca.compartida.favoritos.count > 1 || !i.recientes.isEmpty { r.append(.ruleta) }
-        r += i.mixes.prefix(2).map { .mix($0) }
-        r += i.artistas.shuffled().prefix(2).map { .artista($0) }
-        r += i.albumesRecientes.filter { $0.nombre.lowercased() != "single" }.shuffled().prefix(2).map { .album($0) }
         var vistos = Set<Int>()
-        r += (i.tendencias + i.top + i.recienAgregadas).shuffled().filter { vistos.insert($0.id).inserted }.prefix(2).map { .cancion($0) }
-        return r
+        func nueva(_ c: Cancion?) -> Bool { guard let c else { return false }; return vistos.insert(c.id).inserted }
+        var primeras: [Tipo] = []
+        if let u = i.recientes.first, nueva(u) { primeras.append(.cancion(u, Razon(texto: "Sigue escuchando"), clave: "sigue")) }
+
+        let porque: [Tipo] = i.porqueTeGusta.filter { nueva($0.cancion) }.map {
+            .cancion($0.cancion, Razon(texto: "Porque te gusta", mini: $0.semilla.portadaUrl, sujeto: $0.semilla.nombre), clave: "porque")
+        }
+        var propias: [Tipo] = []
+        if let r = i.tusFavoritas.first(where: { nueva($0) }) { propias.append(.cancion(r, Razon(texto: "En repetición"), clave: "repeticion")) }
+        if let o = i.olvidadas.first(where: { nueva($0) }) { propias.append(.cancion(o, Razon(texto: "Vuelve a tu rotación"), clave: "rotacion")) }
+
+        var otros: [Tipo] = []
+        let deRecientes = Set(i.recientes.map(\.artista))
+        if let a = i.artistas.first(where: { deRecientes.contains($0.nombre) }) ?? i.artistas.randomElement() {
+            otros.append(.artista(a, porqueEscuchas: deRecientes.contains(a.nombre)))
+        }
+        if let al = i.albumesRecientes.filter({ $0.nombre.lowercased() != "single" }).randomElement() { otros.append(.album(al)) }
+        if let m = i.mixes.first { otros.append(.mix(m)) }
+
+        // Por turnos, para que los tipos queden repartidos; la ruleta, segunda
+        let g = gustos()
+        var grupos = [porque, propias, otros].map { l in l.sorted { (g[$0.clave] ?? 0) > (g[$1.clave] ?? 0) } }
+        var picks: [Tipo] = []
+        var k = 0
+        while grupos.contains(where: { !$0.isEmpty }) {
+            if !grupos[k % 3].isEmpty { picks.append(grupos[k % 3].removeFirst()) }
+            k += 1
+        }
+        var final = primeras + picks
+        if Biblioteca.compartida.favoritos.count > 1 || !i.recientes.isEmpty { final.insert(.ruleta, at: min(1, final.count)) }
+        return Array(final.prefix(9))
     }
 
     private static let claveGustos = "tarjetas.gustos"
+    private static func gustos() -> [String: Int] { UserDefaults.standard.dictionary(forKey: claveGustos) as? [String: Int] ?? [:] }
     fileprivate static func anotar(_ tipo: String) {
-        var g = UserDefaults.standard.dictionary(forKey: claveGustos) as? [String: Int] ?? [:]
+        var g = gustos()
         g[tipo, default: 0] += 1
         UserDefaults.standard.set(g, forKey: claveGustos)
     }
-
-    /// Primero los tipos que más tocas (a igualdad, la ruleta y el mix delante), sin repetir el mismo tipo seguido.
-    private static func ordenar(_ l: [Tipo]) -> [Tipo] {
-        let g = UserDefaults.standard.dictionary(forKey: claveGustos) as? [String: Int] ?? [:]
-        let base = ["ruleta": 3, "mix": 2, "artista": 1, "album": 1, "cancion": 1]
-        var orden = l.enumerated().sorted { a, b in
-            let pa = (g[a.element.clave] ?? 0) * 3 + (base[a.element.clave] ?? 0)
-            let pb = (g[b.element.clave] ?? 0) * 3 + (base[b.element.clave] ?? 0)
-            return pa != pb ? pa > pb : a.offset < b.offset
-        }.map(\.element)
-        var final: [Tipo] = []
-        while !orden.isEmpty {
-            let i = orden.firstIndex { $0.clave != final.last?.clave } ?? 0
-            final.append(orden.remove(at: i))
-        }
-        return final
-    }
+    private static func ordenar(_ l: [Tipo]) -> [Tipo] { l }
 
     @ViewBuilder
     private func tarjeta(_ t: Tipo) -> some View {
         switch t {
         case .ruleta:
-            RuletaVista(estado: ruleta, alUsar: { detener() }, alTerminar: { reanudarLuego() })
-        case .mix(let m):
-            TarjetaRecomendacion(color: Color(red: 0.36, green: 0.23, blue: 0.69), icono: "sparkles", eyebrow: m.id == inicio.mixes.first?.id ? "Mix del día" : "Hecho para ti",
-                                 titulo: m.titulo, sub: m.artistas.prefix(3).joined(separator: ", "), destino: .mix(id: m.id, titulo: m.titulo), tipo: "mix") {
-                Portada(ruta: m.portadas.first, tamano: 130, radio: 14, icono: "sparkles")
-            } reproducir: {
-                if let cs: [Cancion] = try? await API.get("/api/mixes/\(API.segmento(m.id))?cantidad=50"), !cs.isEmpty { Reproductor.compartido.reproducir(cs, contexto: "mix") }
+            RuletaVista(estado: ruleta, alUsar: { detener() }, alTerminar: { reanudarLuego(20) })
+        case .cancion(let c, let r, let clave):
+            TarjetaHero(fondo: c.portadaUrl, razon: r, titulo: c.nombre, sub: c.artista, tipo: clave, destino: nil, textoVer: nil) {
+                Reproductor.compartido.reproducirSuelta(c, contexto: "radio")
             }
-        case .artista(let a):
-            TarjetaRecomendacion(color: Color(red: 0.12, green: 0.44, blue: 0.42), icono: "music.mic", eyebrow: "Artista para ti",
-                                 titulo: a.nombre, sub: "Sus canciones, álbumes y artistas parecidos", destino: a.destino, tipo: "artista") {
-                ImagenRemota(ruta: a.portadaUrl, icono: "music.mic", redonda: true).frame(width: 130, height: 130).clipShape(Circle())
-            } reproducir: {
+        case .artista(let a, let porqueEscuchas):
+            TarjetaHero(fondo: a.portadaUrl, razon: porqueEscuchas ? Razon(texto: "Porque escuchas", mini: a.portadaUrl, sujeto: a.nombre, redonda: true) : Razon(texto: "Artista para ti"),
+                        titulo: a.nombre, sub: "Sus canciones, álbumes y artistas parecidos", tipo: "artista", destino: a.destino, textoVer: "Ver artista") {
                 if let cs: [Cancion] = try? await API.get("/api/shuffle/artista/\(API.segmento(a.nombre))?cantidad=50"), !cs.isEmpty { Reproductor.compartido.reproducir(cs, contexto: "artista") }
             }
         case .album(let al):
-            TarjetaRecomendacion(color: Color(red: 0.54, green: 0.29, blue: 0.12), icono: "square.stack", eyebrow: "Álbum recomendado",
-                                 titulo: al.nombre, sub: [al.artista, al.anio.map(String.init)].compactMap { $0 }.joined(separator: " · "), destino: al.destino, tipo: "album") {
-                Portada(ruta: al.portadaUrl, tamano: 130, radio: 14, icono: "square.stack")
-            } reproducir: {
+            TarjetaHero(fondo: al.portadaUrl, razon: Razon(texto: "Más de", sujeto: al.artista), titulo: al.nombre,
+                        sub: [al.artista, al.anio.map(String.init)].compactMap { $0 }.joined(separator: " · "), tipo: "album", destino: al.destino, textoVer: "Ver álbum") {
                 if let a: Album = try? await API.get("/api/albumes/detalle?nombre=\(API.codificar(al.nombre))"), !a.canciones.isEmpty { Reproductor.compartido.reproducir(a.canciones, contexto: "album") }
             }
-        case .cancion(let c):
-            TarjetaRecomendacion(color: Color(red: 0.48, green: 0.14, blue: 0.31), icono: "music.note", eyebrow: "Canción para ti",
-                                 titulo: c.nombre, sub: c.artista, destino: nil, tipo: "cancion") {
-                Portada(ruta: c.portadaUrl, tamano: 130, radio: 14)
-            } reproducir: {
-                Reproductor.compartido.reproducirSuelta(c, contexto: "inicio")
+        case .mix(let m):
+            TarjetaHero(fondo: m.portadas.first, razon: Razon(texto: "Hecho para ti"), titulo: m.titulo, sub: m.artistas.prefix(3).joined(separator: ", "),
+                        tipo: "mix", destino: .mix(id: m.id, titulo: m.titulo), textoVer: "Ver mezcla") {
+                if let cs: [Cancion] = try? await API.get("/api/mixes/\(API.segmento(m.id))?cantidad=50"), !cs.isEmpty { Reproductor.compartido.reproducir(cs, contexto: "mix") }
             }
         }
     }
 }
 
-/// Una tarjeta de recomendación: arte, qué es, nombre, detalle y «Reproducir».
-private struct TarjetaRecomendacion<Arte: View>: View {
-    let color: Color
-    let icono: String
-    let eyebrow: String
+/// La línea de la razón: «Porque te gusta [mini portada] Canción».
+private struct LineaRazon: View {
+    let razon: TarjetasInicio.Razon
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(razon.texto).foregroundStyle(.white.opacity(0.82))
+            if let m = razon.mini {
+                ImagenRemota(ruta: m, redonda: razon.redonda, pixeles: 80).frame(width: 20, height: 20)
+                    .clipShape(razon.redonda ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 5)))
+            }
+            if let s = razon.sujeto { Text(s).fontWeight(.heavy).lineLimit(1) }
+        }
+        .font(.footnote.weight(.semibold))
+    }
+}
+
+/// Una tarjeta grande: la portada de fondo, la razón, el nombre y la píldora «Reproducir».
+private struct TarjetaHero: View {
+    let fondo: String?
+    let razon: TarjetasInicio.Razon
     let titulo: String
     let sub: String
-    let destino: Destino?
     let tipo: String
-    @ViewBuilder var arte: () -> Arte
+    let destino: Destino?
+    let textoVer: String?
     let reproducir: () async -> Void
     @State private var cargando = false
 
     var body: some View {
-        HStack(spacing: 16) {
-            if let destino {
-                Button { TarjetasInicio.anotar(tipo); Navegacion.compartida.ir(destino) } label: { arte() }.buttonStyle(.plain)
-            } else { arte() }
-            VStack(alignment: .leading, spacing: 5) {
-                Label(eyebrow, systemImage: icono).font(.caption.weight(.heavy)).textCase(.uppercase).foregroundStyle(.white.opacity(0.78))
-                Text(titulo).font(.title2.weight(.bold)).lineLimit(2).minimumScaleFactor(0.8)
-                Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.74)).lineLimit(2)
-                Button {
-                    TarjetasInicio.anotar(tipo)
-                    cargando = true
-                    Task { await reproducir(); cargando = false }
-                } label: {
-                    HStack(spacing: 6) {
-                        if cargando { ProgressView().tint(.black) } else { Image(systemName: "play.fill") }
-                        Text("Reproducir")
+        ZStack(alignment: .bottomLeading) {
+            ImagenRemota(ruta: fondo, pixeles: 900)
+            LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.3),
+                                   .init(color: .black.opacity(0.25), location: 0.55), .init(color: .black.opacity(0.85), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 4) {
+                LineaRazon(razon: razon)
+                Text(titulo).font(.system(size: 30, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7).shadow(color: .black.opacity(0.4), radius: 10)
+                if !sub.isEmpty { Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.78)).lineLimit(1) }
+                HStack(spacing: 16) {
+                    Button {
+                        TarjetasInicio.anotar(tipo)
+                        cargando = true
+                        Task { await reproducir(); cargando = false }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if cargando { ProgressView().tint(.black).scaleEffect(0.8) } else { Image(systemName: "play.fill") }
+                            Text("Reproducir")
+                        }
+                        .font(.subheadline.weight(.bold)).foregroundStyle(.black)
+                        .padding(.horizontal, 16).frame(height: 36).background(.white.opacity(0.93), in: Capsule())
                     }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.black)
-                    .padding(.horizontal, 18).frame(height: 40).background(.white, in: Capsule())
+                    .buttonStyle(.plain)
+                    if let destino, let textoVer {
+                        Button { TarjetasInicio.anotar(tipo); Navegacion.compartida.ir(destino) } label: {
+                            Text(textoVer).font(.subheadline.weight(.bold)).foregroundStyle(.white.opacity(0.9))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(.top, 8)
             }
-            Spacer(minLength: 0)
+            .foregroundStyle(.white)
+            .padding(20)
         }
-        .foregroundStyle(.white)
-        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RadialGradient(colors: [color, color.opacity(0.45), Color(white: 0.05)], center: .topLeading, startRadius: 10, endRadius: 420),
-                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.07)))
     }
 }
@@ -200,35 +235,48 @@ private struct TarjetaRecomendacion<Arte: View>: View {
 /// Estado compartido de la ruleta (las copias del carrusel sin fin muestran lo mismo).
 @MainActor @Observable
 fileprivate final class EstadoRuleta {
-    var tira: [Cancion] = []
-    /// Posición de la tira (en portadas): la que queda en el centro de la ventana.
-    var posicion: Double = 1
+    var candidatas: [Cancion] = []
+    /// Posición del tambor, en portadas: la que queda frente al puntero.
+    var reel: Double = 0
     var girando = false
     var elegida: Cancion?
-    var color = Color(red: 0.76, green: 0.09, blue: 0.36)
     var chispas = false
+    var golpe = 0
+    var color1 = Color(red: 1, green: 0.36, blue: 0.54)
+    var color2 = Color(red: 0.56, green: 0.49, blue: 1)
+    @ObservationIgnored var extras: [Cancion] = []
     @ObservationIgnored private var pool: [Cancion] = []
     @ObservationIgnored private var cargado = Date.distantPast
-    static let largo = 30
+    @ObservationIgnored private var ultimoColor = -1
+    static let n = 10
 
-    /// Me gusta + escuchado hace poco, sin repetidas ni en vivo.
+    /// Me gusta + escuchado hace poco + lo más escuchado + favoritas olvidadas; solo con portada y sin repetidas.
     func canciones() async -> [Cancion] {
         if pool.isEmpty || Date().timeIntervalSince(cargado) > 120 {
             async let f: [Cancion]? = try? API.get("/api/usuario/favoritos")
             async let r: [Cancion]? = try? API.get("/api/usuario/recientes?limite=100")
-            let todas = ((await f) ?? []) + ((await r) ?? [])
+            let todas = ((await f) ?? []) + ((await r) ?? []) + extras
             var vistos = Set<Int>()
-            let nuevas = todas.filter { vistos.insert($0.id).inserted }
+            let nuevas = todas.filter { ($0.portadaUrl ?? "").isEmpty == false && vistos.insert($0.id).inserted }
             if !nuevas.isEmpty { pool = nuevas; cargado = Date() }
         }
         return pool
     }
 
-    func muestra() async {
+    func preparar() async {
         let l = await canciones()
-        guard !l.isEmpty, !girando, tira.isEmpty else { return }
-        tira = Array(l.shuffled().prefix(3))
-        posicion = 1
+        guard candidatas.isEmpty, !l.isEmpty else { return }
+        candidatas = Array(l.shuffled().prefix(Self.n))
+        await colorear()
+    }
+
+    /// Dónde queda la portada i respecto al puntero: 0 enfrente, +1 la de abajo.
+    func distancia(_ i: Int) -> Double {
+        let n = Double(Self.n)
+        var d = (Double(i) - reel).truncatingRemainder(dividingBy: n)
+        if d < -n / 2 { d += n }
+        if d >= n / 2 { d -= n }
+        return d
     }
 
     private static func artistaBase(_ a: String) -> String {
@@ -255,30 +303,72 @@ fileprivate final class EstadoRuleta {
         return e
     }
 
+    private func colorear() async {
+        let i = ((Int(reel.rounded()) % Self.n) + Self.n) % Self.n
+        guard i != ultimoColor, candidatas.indices.contains(i), let ruta = candidatas[i].portadaUrl else { return }
+        ultimoColor = i
+        if let img = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: 120)) {
+            let c = ColoresPortada.calcular(img)
+            withAnimation(.easeInOut(duration: 0.8)) { color1 = c.acento; color2 = c.acento.opacity(0.55) }
+        }
+    }
+
+    /// Deriva despacio mientras espera.
+    func derivar() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(33))
+            if !girando, !candidatas.isEmpty {
+                reel += 0.004
+                if Int(reel * 250) % 25 == 0 { await colorear() }
+            }
+        }
+    }
+
     func girar(alTerminar: @escaping () -> Void) async {
         let lista = await canciones()
-        guard !girando, let e = elegir(lista) else { alTerminar(); return }
-        let k = Self.largo - 2
-        var nueva = (0..<Self.largo).map { _ in lista.randomElement() ?? e }
-        nueva[k] = e
-        var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { tira = nueva; posicion = 1; elegida = nil; chispas = false }
+        guard !girando, lista.count > 1, let e = elegir(lista) else { alTerminar(); return }
         girando = true
-        try? await Task.sleep(for: .milliseconds(60))
-        // Corre y frena justo en la elegida
-        withAnimation(.timingCurve(0.12, 0.8, 0.16, 1, duration: 4)) { posicion = Double(k) }
-        try? await Task.sleep(for: .seconds(4.05))
-        girando = false
-        withAnimation(.spring(duration: 0.5)) { elegida = e; chispas = true }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        // Suena sola: la elegida y después el resto al azar
-        Reproductor.compartido.reproducir([e] + lista.filter { $0.id != e.id }.shuffled(), desde: 0, contexto: "ruleta")
-        TarjetasInicio.anotar("ruleta")
-        if let ruta = e.portadaUrl {
-            var img = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: 120))
-            if img == nil { img = await CacheImagenes.compartida.imagen(ruta) }
-            if let img { withAnimation(.easeInOut(duration: 0.8)) { color = ColoresPortada.calcular(img).acento } }
+        elegida = nil
+        chispas = false
+        // Las portadas que no se ven se cambian por otras, para que cada giro traiga algo nuevo; la elegida entra escondida
+        if candidatas.isEmpty { candidatas = Array(lista.shuffled().prefix(Self.n)) }
+        var libres = lista.filter { s in s.id != e.id && !candidatas.contains { $0.id == s.id } }.shuffled()
+        let escondidas = candidatas.indices.filter { abs(distancia($0)) > 2.5 }
+        for i in escondidas where !libres.isEmpty { candidatas[i] = libres.removeLast() }
+        var w = candidatas.firstIndex { $0.id == e.id } ?? -1
+        if w < 0 { w = escondidas.randomElement() ?? 0; candidatas[w] = e }
+        // Un largo distinto cada vez (de 3,5 a 9 s): vueltas completas primero y luego hasta la ganadora
+        let dur = Double.random(in: 3.5...9)
+        let inicio = reel.rounded()
+        let vueltas = Double(Self.n * (2 + Int(dur / 2.5)))
+        let resto = (Double(w) - (inicio + vueltas)).truncatingRemainder(dividingBy: Double(Self.n))
+        let destino = inicio + vueltas + (resto < 0 ? resto + Double(Self.n) : resto)
+        let t0 = Date()
+        var ultimo = Int(inicio)
+        let clic = UISelectionFeedbackGenerator()
+        clic.prepare()
+        while true {
+            let p = min(1, Date().timeIntervalSince(t0) / dur)
+            reel = inicio + (destino - inicio) * (1 - pow(1 - p, 4.2))
+            let r = Int(reel.rounded())
+            if r != ultimo {
+                ultimo = r
+                clic.selectionChanged()
+                AudioServicesPlaySystemSound(1104)
+                golpe += 1
+                Task { await colorear() }
+            }
+            if p >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(16))
         }
+        reel = destino
+        girando = false
+        withAnimation(.spring(duration: 0.5, bounce: 0.5)) { elegida = e; chispas = true }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AudioServicesPlaySystemSound(1057)
+        // Suena sola y sigue con su radio
+        Reproductor.compartido.reproducirSuelta(e, contexto: "radio")
+        TarjetasInicio.anotar("ruleta")
         alTerminar()
     }
 }
@@ -287,109 +377,115 @@ private struct RuletaVista: View {
     let estado: EstadoRuleta
     let alUsar: () -> Void
     let alTerminar: () -> Void
-    @State private var brillo = false
-    @State private var focos = false
+    @State private var deriva = false
 
     var body: some View {
-        HStack(spacing: 16) {
-            maquina
-            VStack(alignment: .leading, spacing: 5) {
-                Label("La ruleta", systemImage: "sparkles").font(.caption.weight(.heavy)).textCase(.uppercase).foregroundStyle(.white.opacity(0.8))
-                Text(estado.girando ? "Girando…" : estado.elegida?.nombre ?? "¿Qué suena ahora?").font(.title3.weight(.bold)).lineLimit(2)
-                Text(estado.girando ? "Buscando entre tus Me gusta y lo que escuchaste"
-                     : estado.elegida.map { $0.artista } ?? "Una canción al azar de tus Me gusta y de lo que escuchaste hace poco")
-                    .font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(3)
-                Button {
-                    alUsar()
-                    Task { await estado.girar(alTerminar: alTerminar) }
-                } label: {
-                    Label(estado.elegida == nil ? "Girar" : "Otra vez", systemImage: "arrow.trianglehead.2.clockwise")
-                        .font(.subheadline.weight(.bold)).foregroundStyle(Color(red: 0.1, green: 0.02, blue: 0.06))
-                        .padding(.horizontal, 16).frame(height: 40)
-                        .background(LinearGradient(colors: [Color(red: 1, green: 0.24, blue: 0.5), Color(red: 1, green: 0.7, blue: 0.25)], startPoint: .leading, endPoint: .trailing), in: Capsule())
-                        .shadow(color: Color(red: 1, green: 0.24, blue: 0.5).opacity(0.5), radius: 10, y: 4)
-                }
-                .buttonStyle(.plain).disabled(estado.girando).padding(.top, 6)
+        GeometryReader { geo in
+            let abajo: CGFloat = 150
+            let zona = geo.size.height - abajo
+            let foco = min(150, zona * 0.6)
+            ZStack(alignment: .bottomLeading) {
+                fondo
+                tambor(foco: foco).frame(width: geo.size.width, height: zona).position(x: geo.size.width / 2, y: zona / 2 + 6)
+                puntero.position(x: geo.size.width / 2 - foco / 2 - 22, y: zona / 2 + 6)
+                chispas.position(x: geo.size.width / 2, y: zona / 2 + 6)
+                textos.padding(20)
             }
-            Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            ZStack {
-                RadialGradient(colors: [estado.color, estado.color.opacity(0.5), Color(red: 0.05, green: 0.02, blue: 0.08)], center: .topLeading, startRadius: 10, endRadius: 420)
-                AngularGradient(colors: [.clear, .white.opacity(0.14), .clear, .clear, .white.opacity(0.1), .clear], center: .center)
-                    .rotationEffect(.degrees(brillo ? 360 : 0)).scaleEffect(2.2).blendMode(.plusLighter)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.08)))
-        .onAppear {
-            withAnimation(.linear(duration: 9).repeatForever(autoreverses: false)) { brillo = true }
-            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { focos = true }
-            Task { await estado.muestra() }
+        .task { await estado.preparar() }
+        .task { await estado.derivar() }
+        .onAppear { withAnimation(.easeInOut(duration: 12).repeatForever(autoreverses: true)) { deriva = true } }
+    }
+
+    private var fondo: some View {
+        ZStack {
+            Color(red: 0.05, green: 0.02, blue: 0.08)
+            Circle().fill(estado.color1).frame(width: 300).blur(radius: 60).opacity(0.6)
+                .offset(x: deriva ? 90 : 140, y: deriva ? -150 : -90)
+            Circle().fill(estado.color2).frame(width: 280).blur(radius: 60).opacity(0.55)
+                .offset(x: deriva ? -140 : -90, y: deriva ? 170 : 120)
         }
     }
 
-    /// Máquina de discos: marco con luces, franja de colores arriba y una ventana donde corre la tira de portadas.
-    private var maquina: some View {
-        let paso: CGFloat = 112, alto: CGFloat = 102, ventana: CGFloat = 150
+    private func tambor(foco: CGFloat) -> some View {
+        let resto = foco * 0.78
+        let pitch = resto + 14
         return ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.23, green: 0.07, blue: 0.25), Color(red: 0.08, green: 0.02, blue: 0.11)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.15), lineWidth: 1.5))
-                .shadow(color: estado.color.opacity(0.7), radius: 16)
-            // Franja de colores
-            Capsule().fill(LinearGradient(colors: [.pink, .orange, .yellow, .green, .cyan, .purple], startPoint: .leading, endPoint: .trailing))
-                .frame(width: 96, height: 4).shadow(color: .pink.opacity(0.8), radius: 4).offset(y: -84)
-            // Luces a los lados
-            HStack {
-                columnaLuces(par: true)
-                Spacer()
-                columnaLuces(par: false)
-            }
-            .padding(.horizontal, 5).padding(.vertical, 22)
-            // Ventana con la tira
-            ZStack(alignment: .top) {
-                VStack(spacing: paso - alto) {
-                    ForEach(Array(estado.tira.enumerated()), id: \.offset) { i, c in
-                        Portada(ruta: c.portadaUrl, tamano: alto, radio: 11)
-                            .shadow(color: i == EstadoRuleta.largo - 2 && estado.elegida != nil ? estado.color : .black.opacity(0.5), radius: 10)
-                            .scaleEffect(i == EstadoRuleta.largo - 2 && estado.elegida != nil ? 1.06 : 1)
-                    }
-                }
-                .offset(y: -CGFloat(estado.posicion) * paso + (ventana - alto) / 2)
-                .blur(radius: estado.girando ? 1.2 : 0)
-            }
-            .frame(width: 124, height: ventana, alignment: .top)
-            .clipped()
-            .background(Color(red: 0.02, green: 0.01, blue: 0.04))
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2), .init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.8), lineWidth: 2).frame(width: alto + 6, height: alto + 6))
-            // Chispas al elegir
-            ForEach(0..<10, id: \.self) { i in
-                let a = Double(i) / 10 * 2 * .pi
-                Circle().fill(Color(hue: Double(i) / 10, saturation: 0.9, brightness: 1)).frame(width: 7, height: 7)
-                    .offset(x: estado.chispas ? cos(a) * 95 : 0, y: estado.chispas ? sin(a) * 105 : 0)
-                    .opacity(estado.chispas ? 0 : (estado.elegida == nil ? 0 : 1))
-                    .animation(estado.chispas ? .easeOut(duration: 0.9) : nil, value: estado.chispas)
+            ForEach(Array(estado.candidatas.enumerated()), id: \.offset) { i, c in
+                let d = estado.distancia(i)
+                let cerca = max(0, 1 - abs(d))
+                let lado = resto + (foco - resto) * cerca
+                let extra = (d < 0 ? -1 : 1) * (foco - resto) / 2 * min(1, abs(d))
+                let enfrente = abs(d) < 0.5
+                Portada(ruta: c.portadaUrl, tamano: lado, radio: 18)
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(enfrente ? 0.9 : 0), lineWidth: 3))
+                    .shadow(color: enfrente && estado.elegida != nil ? estado.color1 : .black.opacity(0.5), radius: enfrente && estado.elegida != nil ? 22 : 12, y: 6)
+                    .scaleEffect(enfrente && estado.chispas ? 1.06 : 1)
+                    .offset(y: d * pitch + extra)
+                    .opacity(abs(d) > 2.6 ? 0 : min(1, 1 - max(0, abs(d) - 1.6) * 0.8))
+                    .zIndex(10 - abs(d))
             }
         }
-        .frame(width: 150, height: 190)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                     .init(color: .black, location: 0.82), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
     }
 
-    private func columnaLuces(par: Bool) -> some View {
-        VStack {
-            ForEach(0..<6, id: \.self) { i in
-                let encendida = (i % 2 == 0) == par ? focos : !focos
-                Circle().fill(Color(red: 1, green: 0.83, blue: 0.42)).frame(width: 6, height: 6)
-                    .opacity(encendida ? 1 : 0.25)
-                    .shadow(color: .orange.opacity(encendida ? 0.9 : 0), radius: 4)
-                if i < 5 { Spacer(minLength: 0) }
+    private var puntero: some View {
+        Triangulo().fill(Color(red: 1, green: 0.42, blue: 0.36)).frame(width: 22, height: 28).rotationEffect(.degrees(90))
+            .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+            .keyframeAnimator(initialValue: 0.0, trigger: estado.golpe) { v, a in
+                v.rotationEffect(.degrees(-a), anchor: .trailing).offset(x: -a / 4)
+            } keyframes: { _ in
+                KeyframeTrack { CubicKeyframe(16, duration: 0.03); SpringKeyframe(0, duration: 0.2, spring: .bouncy) }
+            }
+    }
+
+    private var chispas: some View {
+        ZStack {
+            ForEach(0..<12, id: \.self) { i in
+                let a = Double(i) / 12 * 2 * .pi
+                Circle().fill(Color(hue: Double(i) / 12, saturation: 0.9, brightness: 1)).frame(width: 8, height: 8)
+                    .offset(x: estado.chispas ? cos(a) * 120 : 0, y: estado.chispas ? sin(a) * 120 : 0)
+                    .opacity(estado.chispas ? 0 : (estado.elegida == nil ? 0 : 1))
+                    .animation(estado.chispas ? .easeOut(duration: 1) : nil, value: estado.chispas)
             }
         }
-        .animation(estado.girando ? .easeInOut(duration: 0.15) : .default, value: focos)
+        .allowsHitTesting(false)
+    }
+
+    private var textos: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("La ruleta", systemImage: "sparkles").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.82))
+            Text(estado.girando ? "Girando…" : estado.elegida?.nombre ?? "¿Qué suena ahora?")
+                .font(.system(size: 28, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.7)
+            Text(estado.girando ? "Buscando entre tus Me gusta y lo que escuchas"
+                 : estado.elegida.map { $0.artista } ?? "Gira y el azar elige una canción de tus Me gusta y lo que escuchas")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.78)).lineLimit(2)
+            Button {
+                alUsar()
+                Task { await estado.girar(alTerminar: alTerminar) }
+            } label: {
+                Label(estado.elegida == nil ? "Girar" : "Otra vez", systemImage: "arrow.trianglehead.2.clockwise")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(Color(red: 0.1, green: 0.02, blue: 0.06))
+                    .padding(.horizontal, 16).frame(height: 36)
+                    .background(LinearGradient(colors: [Color(red: 1, green: 0.36, blue: 0.54), Color(red: 1, green: 0.7, blue: 0.25)], startPoint: .leading, endPoint: .trailing), in: Capsule())
+                    .shadow(color: Color(red: 1, green: 0.36, blue: 0.54).opacity(0.45), radius: 10, y: 4)
+            }
+            .buttonStyle(.plain).disabled(estado.girando).padding(.top, 8)
+        }
+    }
+}
+
+private struct Triangulo: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.closeSubpath()
+        return p
     }
 }
