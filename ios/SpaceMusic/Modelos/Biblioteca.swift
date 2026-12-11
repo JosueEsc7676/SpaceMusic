@@ -24,6 +24,8 @@ final class Biblioteca {
         carga = nueva
         await nueva.value
         if versionActual == version { carga = nil }
+        // Copias de las pantallas principales, por si el servidor se cae (la app se ve y funciona igual)
+        Task { await SinServidor.compartido.prepararCopias() }
     }
 
     private func cargarDatos() async {
@@ -71,7 +73,6 @@ final class Biblioteca {
         guard !favoritosPendientes.contains(c.id) else { return }
         if SinServidor.compartido.activo {
             // Sin servidor: se guarda en el iPhone y se manda cuando vuelva
-            guard c.ytId != nil else { Avisos.compartido.mostrar("Sin servidor solo puedes marcar canciones de internet"); return }
             let gusta = !favoritos.contains(c.id)
             if gusta { favoritos.insert(c.id) } else { favoritos.remove(c.id) }
             SinServidor.compartido.marcar(c, gusta: gusta)

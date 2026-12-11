@@ -116,7 +116,8 @@ struct Principal: View {
 
     private var barraInferior: some View {
             VStack(spacing: 8) {
-                if !conexion.disponible || conexion.mostrandoCopia {
+                // Solo sin internet: si lo que falla es el servidor, la app se ve igual (la música sigue desde el iPhone)
+                if !conexion.disponible {
                     // Botón (no NavigationLink): la barra queda fuera de la pila de navegación.
                     Button { Navegacion.compartida.pestana = .biblioteca } label: {
                         Label("Sin conexión · Tu música descargada", systemImage: "wifi.slash").font(.caption)

@@ -51,7 +51,9 @@ struct MiPerfilVista: View {
                 NavigationLink(value: Destino.preparar) { Label("Preparar sin internet", systemImage: "airplane") }
             }
             Section("Descubre") {
-                NavigationLink(value: Destino.radioIA) { Label("DJ Nova", systemImage: "sparkles") }
+                if UserDefaults.standard.object(forKey: "dj.visible") as? Bool ?? true {
+                    NavigationLink(value: Destino.radioIA) { Label("DJ Nova", systemImage: "sparkles") }
+                }
                 NavigationLink(value: Destino.descubrir) { Label("Descubrir", systemImage: "wand.and.stars") }
                 NavigationLink(value: Destino.rutas) { Label("Rutas musicales", systemImage: "safari") }
                 NavigationLink(value: Destino.coincidimos) { Label("Coincidimos", systemImage: "person.2") }

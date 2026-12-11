@@ -355,6 +355,8 @@ struct Inicio: Decodable {
     var olvidadas: [Cancion]
     /// «Porque te gusta X»: una canción parecida a una que escuchas mucho.
     var porqueTeGusta: [PorqueTeGusta]
+    /// Esta cuenta ve al DJ Nova (lo decide el administrador).
+    var djVisible: Bool?
 
     struct PorqueTeGusta: Decodable {
         var semilla: Cancion
@@ -366,6 +368,7 @@ struct Inicio: Decodable {
         totalCanciones = c.entero("totalCanciones") ?? 0
         olvidadas = c.lista("olvidadas")
         porqueTeGusta = c.lista("porqueTeGusta")
+        djVisible = c.bool("djVisible")
         recientes = c.lista("recientes")
         mixes = c.lista("mixes")
         tusFavoritas = c.lista("tusFavoritas")

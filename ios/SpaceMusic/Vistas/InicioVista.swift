@@ -12,6 +12,8 @@ struct InicioVista: View {
     @State private var net = EstadoInternet.guardado
     @State private var paraTi: ParaTiInternet?
     @State private var paraTiTermino = false
+    /// El administrador puede ocultar al DJ Nova: el inicio se arma sin su tarjeta ni su acceso.
+    @AppStorage("dj.visible") private var djVisible = true
 
     var body: some View {
         ScrollView {
@@ -57,6 +59,7 @@ struct InicioVista: View {
             async let a: [Actividad]? = try? API.get("/api/amigos/actividad")
             let i: Inicio = try await API.get("/api/inicio", tiempo: 20)
             inicio = i
+            if let v = i.djVisible { djVisible = v }
             error = nil
             amigos = await a ?? []
         } catch is CancellationError {
@@ -143,7 +146,7 @@ struct InicioVista: View {
             if TarjetasInicio.suficientes(i) { TarjetasInicio(inicio: i) }
             else if let m = i.mixes.first { Destacado(mix: m) }
             accesosRapidos(Array(i.recientes.prefix(5)))
-            TarjetaDJInicio()
+            if djVisible { TarjetaDJInicio() }
             if !i.recientes.isEmpty { BannerResumen() }
             AccesosExperiencias()
             mezclasRapidas
@@ -220,7 +223,7 @@ struct InicioVista: View {
             else {
                 NavigationLink(value: Destino.favoritos) { Label("Me gusta", systemImage: "heart.fill").frame(maxWidth: .infinity, minHeight: 52).background(Tema.tarjeta, in: RoundedRectangle(cornerRadius: 6)) }.buttonStyle(.plain)
             }
-            NavigationLink { RadioIAVista() } label: {
+            if djVisible { NavigationLink { RadioIAVista() } label: {
                 HStack(spacing: 10) {
                     Text("dj").font(.system(size: 30, weight: .black, design: .rounded)).tracking(-3).frame(width: 52, height: 52)
                     Text("DJ Nova").font(.caption.weight(.bold)).lineLimit(2)
@@ -230,7 +233,7 @@ struct InicioVista: View {
                 .foregroundStyle(Color(red: 0.06, green: 0.18, blue: 0.25))
                 .background(LinearGradient(colors: [.mint.opacity(0.8), .cyan.opacity(0.65)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("inicio.dj")
+            }.buttonStyle(.plain).accessibilityIdentifier("inicio.dj") }
             ForEach(Array(cs.dropFirst())) { c in accesoCancion(c) }
         }.padding(.horizontal)
     }

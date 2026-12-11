@@ -87,6 +87,10 @@ struct BuscarVista: View {
             if Task.isCancelled { return }
             externas = x?.busqueda
             buscandoNet = false
+            // Las primeras se dejan listas: al tocarlas suenan sin esperar
+            if let primeras = x?.busqueda.canciones.prefix(3) {
+                Task.detached(priority: .utility) { for c in primeras { if let v = c.ytId { _ = try? await DirectoYT.audio(v) } } }
+            }
             if let directa = x, let pagina = directa.pagina {
                 // Encontrada por el iPhone: se registra en el servidor (solo datos, ~0,1 s) y se piden más páginas
                 await registrarYAmpliar(q, pagina)
@@ -256,12 +260,16 @@ struct BuscarVista: View {
                                 if let tuya: Cancion = try? await API.get("/api/canciones/\(id)") { Reproductor.compartido.reproducir([tuya], contexto: "buscar") }
                                 else { Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo") }
                             }
+                        } else if c.ytId != nil {
+                            // Suena al instante, directo de YouTube (el registro en el servidor sigue de fondo)
+                            Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo")
                         } else {
                             trasRegistro { Reproductor.compartido.reproducir(x.canciones, desde: i, contexto: "externo") }
                         }
                     }
                     .overlay(alignment: .topLeading) {
-                        if meta?.enBiblioteca != nil {
+                        // Solo con música del servidor e internet a la vez (con «solo internet» no hay biblioteca que mostrar)
+                        if meta?.enBiblioteca != nil, !BusquedaDirecta.actual.soloInternet {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.black, .green)

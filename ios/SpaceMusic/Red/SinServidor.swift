@@ -26,8 +26,7 @@ final class SinServidor {
     func servidorNoResponde() {
         fallos += 1
         guard !activo, fallos >= 2, Conexion.compartida.disponible else { return }
-        activo = true
-        Avisos.compartido.mostrar("El servidor no responde: la música de internet sigue funcionando desde tu iPhone")
+        activo = true   // sin avisos: la app se ve y funciona igual
         vigilar()
     }
 
@@ -91,7 +90,7 @@ final class SinServidor {
     }
 
     func escuchada(_ c: Cancion) {
-        guard activo, c.ytId != nil else { return }
+        guard activo else { return }
         pendientes.append(Pendiente(tipo: "escucha", cancion: c))
         if pendientes.count > 300 { pendientes.removeFirst(pendientes.count - 300) }
         guardar()
@@ -126,6 +125,32 @@ final class SinServidor {
         guardar()
         await Biblioteca.compartida.cargar()
         NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
+    }
+
+    // MARK: Canciones de la biblioteca sin servidor
+
+    /// Id de YouTube encontrado para una canción de la biblioteca (por nombre y artista), guardado en el iPhone.
+    @ObservationIgnored private var encontrados: [Int: String] = (UserDefaults.standard.dictionary(forKey: "sinServidor.encontrados") as? [String: String] ?? [:])
+        .reduce(into: [:]) { r, x in if let k = Int(x.key) { r[k] = x.value } }
+
+    func idYouTube(_ c: Cancion) -> String? { c.ytId ?? encontrados[c.id] }
+
+    /// Busca la canción en YouTube Music por su nombre y artista (la primera que coincide) y la recuerda.
+    func buscarEnYouTube(_ c: Cancion) async -> String? {
+        if let v = idYouTube(c) { return v }
+        let q = "\(c.nombre) \(c.artista == "Artista desconocido" ? "" : c.artista)"
+        guard let p = try? await BusquedaDirecta.buscar(q),
+              let v = p.canciones.compactMap({ $0["videoId"] as? String }).first else { return nil }
+        encontrados[c.id] = v
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: encontrados.map { (String($0.key), $0.value) }), forKey: "sinServidor.encontrados")
+        return v
+    }
+
+    /// Con el servidor arriba se dejan guardadas las pantallas principales: si se cae, se ven igual.
+    func prepararCopias() async {
+        guard !activo else { return }
+        let rutas = ["/api/inicio", "/api/usuario/favoritos", "/api/playlists", "/api/albumes", "/api/usuario/guardados"]
+        for r in rutas { let _: Ignorar? = try? await API.get(r) }
     }
 
     private var archivo: URL? {

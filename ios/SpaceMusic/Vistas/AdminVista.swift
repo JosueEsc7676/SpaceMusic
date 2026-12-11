@@ -27,6 +27,7 @@ struct AdminVista: View {
                 NavigationLink(value: Destino.generosAdmin) { Label("Géneros y artistas", systemImage: "guitars") }
                 NavigationLink(value: Destino.bibliotecaAdmin) { Label("Mantenimiento de biblioteca", systemImage: "externaldrive.badge.checkmark") }
                 NavigationLink { MusicaExternaVista() } label: { Label("YouTube Music y SoundCloud", systemImage: "globe") }
+                NavigationLink { DJVisibleAdminVista() } label: { Label("DJ Nova", systemImage: "sparkles") }
             }
             Section("Personas") {
                 NavigationLink { ReportesAdminVista() } label: {
@@ -228,5 +229,43 @@ struct AdminVista: View {
         let r = rutaAviso.trimmingCharacters(in: .whitespaces)
         if !r.isEmpty { cuerpo["ruta"] = r }
         if await enviar("POST", "/api/admin/aviso", cuerpo, texto: nil) { aviso = "" }
+    }
+}
+
+/// Quién ve al DJ Nova: todas las cuentas, solo administradores o nadie (oculto desaparece en web, Android e iPhone).
+struct DJVisibleAdminVista: View {
+    @State private var modo = "todos"
+    @State private var cargado = false
+    @AppStorage("dj.visible") private var djVisible = true
+    struct Estado: Decodable { var visible: Bool; var modo: String }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("¿Quién lo ve?", selection: $modo) {
+                    Text("Todas las cuentas").tag("todos")
+                    Text("Solo administradores").tag("admin")
+                    Text("Nadie").tag("nadie")
+                }
+                .pickerStyle(.inline)
+            } footer: {
+                Text("Oculto, desaparece del inicio, del reproductor y de los menús en la web, Android e iPhone, y el inicio se acomoda sin él.")
+            }
+        }
+        .navigationTitle("DJ Nova")
+        .task {
+            if let e: Estado = try? await API.get("/api/dj/visible") { modo = e.modo }
+            cargado = true
+        }
+        .onChange(of: modo) { _, v in
+            guard cargado else { return }
+            Task {
+                do {
+                    let e: Estado = try await API.enviar("PUT", "/api/admin/dj", ["modo": v])
+                    djVisible = e.visible
+                    Avisos.compartido.mostrar("Guardado")
+                } catch { Avisos.compartido.error(error) }
+            }
+        }
     }
 }

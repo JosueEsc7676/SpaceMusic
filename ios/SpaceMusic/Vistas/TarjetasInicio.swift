@@ -31,6 +31,8 @@ struct TarjetasInicio: View {
     @State private var quieta = false
     @State private var soltar: Task<Void, Never>?
     @State private var ruleta = EstadoRuleta()
+    /// El cambio de tarjeta lo hizo el avance solo (o el salto desde una copia), no el dedo.
+    @State private var cambioPropio = false
 
     static func suficientes(_ i: Inicio) -> Bool { armar(i).count > 1 }
     static let alto: CGFloat = 430
@@ -47,13 +49,16 @@ struct TarjetasInicio: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .frame(height: Self.alto)
-                .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in detener() }.onEnded { _ in reanudarLuego() })
+                // Sin gestos encima del carrusel: un DragGesture aquí se quedaba con el deslizar hacia abajo de la pantalla.
+                // Si la tarjeta cambió por el dedo, se pausa el avance solo un rato.
                 .onChange(of: pos) { _, nueva in
+                    if cambioPropio { cambioPropio = false } else { detener(); reanudarLuego() }
                     // En una copia: se salta (sin animación) a la tarjeta real
                     if nueva == 0 || nueva == n + 1 {
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(380))
                             var t = Transaction(); t.disablesAnimations = true
+                            cambioPropio = true
                             withTransaction(t) { pos = nueva == 0 ? n : 1 }
                         }
                     }
@@ -75,7 +80,7 @@ struct TarjetasInicio: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(6.5))
                 if Task.isCancelled { return }
-                if !quieta, !ruleta.girando, tipos.count > 1 { withAnimation(.easeInOut(duration: 0.6)) { pos += 1 } }
+                if !quieta, !ruleta.girando, tipos.count > 1 { cambioPropio = true; withAnimation(.easeInOut(duration: 0.6)) { pos += 1 } }
             }
         }
     }
