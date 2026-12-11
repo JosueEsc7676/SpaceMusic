@@ -492,7 +492,7 @@ struct HistoriaVista: View {
         if r.topArtistas.count > 1 { d.append(.artistas) }
         if !r.topCanciones.isEmpty { d.append(.cancion) }
         if r.topCanciones.count > 1 { d.append(.canciones) }
-        if r.serie.count >= 3 { d.append(.serie) }
+        if r.serie.count >= 3, r.serie.filter({ $0.minutos > 0 }).count >= 2 { d.append(.serie) }
         d.append(.momento)
         if r.descubrimiento != nil { d.append(.descubrimiento) }
         d += [.historia, .final]
