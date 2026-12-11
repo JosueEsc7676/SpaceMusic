@@ -927,7 +927,11 @@ struct MixVista: View {
 
 struct FavoritosVista: View {
     var body: some View {
-        Cargador(cargar: { () async throws -> [Cancion] in try await API.get("/api/usuario/favoritos") }) { cs, recargar in
+        Cargador(cargar: { () async throws -> [Cancion] in
+            let servidor: [Cancion]? = try? await API.get("/api/usuario/favoritos")
+            // Lo marcado sin servidor se suma (y lo quitado se esconde) hasta que se sincronice
+            return try await SinServidor.compartido.ajustarFavoritos(servidor)
+        }) { cs, recargar in
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: "Tus favoritos", detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos") {

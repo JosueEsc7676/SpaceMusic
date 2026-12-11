@@ -66,6 +66,8 @@ struct Cancion: Codable, Identifiable, Hashable {
     var letraSincronizada: Bool
     var tieneLetra: Bool
     var fechaAgregada: String?
+    /// Canción de internet (YouTube): con esto el iPhone saca el audio solo si el servidor no responde.
+    var ytId: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -86,6 +88,7 @@ struct Cancion: Codable, Identifiable, Hashable {
         letraSincronizada = c.bool("letraSincronizada") ?? false
         tieneLetra = c.bool("tieneLetra") ?? false
         fechaAgregada = c.texto("fechaAgregada")
+        ytId = c.texto("ytId")
     }
 
     static func == (a: Cancion, b: Cancion) -> Bool { a.id == b.id }

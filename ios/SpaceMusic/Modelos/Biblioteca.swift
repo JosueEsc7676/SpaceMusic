@@ -69,6 +69,16 @@ final class Biblioteca {
     func alternarFavorito(_ c: Cancion) {
         let versionActual = version
         guard !favoritosPendientes.contains(c.id) else { return }
+        if SinServidor.compartido.activo {
+            // Sin servidor: se guarda en el iPhone y se manda cuando vuelva
+            guard c.ytId != nil else { Avisos.compartido.mostrar("Sin servidor solo puedes marcar canciones de internet"); return }
+            let gusta = !favoritos.contains(c.id)
+            if gusta { favoritos.insert(c.id) } else { favoritos.remove(c.id) }
+            SinServidor.compartido.marcar(c, gusta: gusta)
+            Avisos.compartido.mostrar(gusta ? "Agregada a tus favoritos" : "Quitada de tus favoritos")
+            NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
+            return
+        }
         favoritosPendientes.insert(c.id)
         let cuenta = Sesion.compartida.usuario?.id
         let antes = favoritos.contains(c.id)

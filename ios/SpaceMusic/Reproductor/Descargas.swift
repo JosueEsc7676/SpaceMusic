@@ -145,7 +145,7 @@ final class Descargas {
         // Canciones de internet (id negativo): primero se guardan en el servidor y se descarga la canción real
         // (Con «descargar solo en el celular» se bajan directo, sin guardarlas en el servidor)
         let externas = lista.filter { $0.id < 0 }
-        if !externas.isEmpty && !BusquedaDirecta.actual.descargasCelular {
+        if !externas.isEmpty && !BusquedaDirecta.actual.descargasCelular && !SinServidor.compartido.activo {
             Task { @MainActor in
                 var reales: [Cancion] = []
                 for c in externas {
@@ -188,17 +188,28 @@ final class Descargas {
     func reintentar() { descargar(Array(fallidas.values)) }
 
     private func bajar(_ c: Cancion, version: UUID) async {
-        guard let origen = c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id), let destino = ruta(de: c) else {
+        // Sin servidor, las canciones de internet se bajan directo de YouTube
+        let directo = SinServidor.compartido.activo ? c.ytId : nil
+        let origen = directo != nil ? nil : (c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id))
+        guard directo != nil || origen != nil, let destino = ruta(de: c) else {
             enCurso[c.id] = nil
             return
         }
         enCurso[c.id] = 0.01
         do {
-            let (temporal, resp) = try await API.sesionURL.download(from: origen)
+            let temporal: URL, resp: URLResponse
+            if let v = directo {
+                let d = try await DirectoYT.audio(v, paraDescargar: true)
+                var pet = URLRequest(url: d.url)
+                pet.setValue(d.agente, forHTTPHeaderField: "User-Agent")
+                (temporal, resp) = try await URLSession.shared.download(for: pet)
+            } else if let origen {
+                (temporal, resp) = try await API.sesionURL.download(from: origen)
+            } else { throw ErrorAPI(mensaje: "Error", estado: 0) }
             guard !Task.isCancelled, version == generacion else {
                 try? FileManager.default.removeItem(at: temporal); return
             }
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw ErrorAPI(mensaje: "Error", estado: 0) }
+            guard (200...299).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else { throw ErrorAPI(mensaje: "Error", estado: 0) }
             try? FileManager.default.removeItem(at: destino)
             try FileManager.default.moveItem(at: temporal, to: destino)
             canciones.removeAll { $0.id == c.id }

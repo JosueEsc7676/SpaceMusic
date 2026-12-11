@@ -883,6 +883,15 @@ final class Reproductor {
         let url: URL
         if let local = Descargas.compartido.archivo(de: c.id) {
             url = local
+        } else if SinServidor.compartido.activo, let v = c.ytId {
+            // Servidor caído: el audio sale directo de YouTube (ya resuelto en cargarActual)
+            guard let d = DirectoYT.lista(v) else { return nil }
+            let asset = AVURLAsset(url: d.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false,
+                                                          "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": d.agente]])
+            let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = bufferAmplio ? 30 : 1
+            item.audioTimePitchAlgorithm = .spectral
+            return item
         } else if let remota = API.audioURL(c.id) {
             url = remota
         } else {
@@ -899,6 +908,26 @@ final class Reproductor {
         inicioMedido = reproducir ? ProcessInfo.processInfo.systemUptime : nil
         esperandoRadioAlFinal = false
         intencionSonar = reproducir
+        if let c = actual, SinServidor.compartido.activo, let v = c.ytId, DirectoYT.lista(v) == nil,
+           Descargas.compartido.archivo(de: c.id) == nil {
+            // Sin servidor: primero se pide a YouTube la dirección del audio (~1 s) y luego se arma la canción
+            error = nil
+            cortarMezcla()
+            jugador.removeAllItems()
+            itemActual = nil
+            cargando = true
+            Task { @MainActor [weak self] in
+                do { _ = try await DirectoYT.audio(v) } catch {
+                    guard let self, self.actual?.id == c.id else { return }
+                    self.cargando = false
+                    self.error = "No se pudo sacar el audio de “\(c.nombre)” de internet"
+                    return
+                }
+                guard let self, self.actual?.id == c.id else { return }
+                self.cargarActual(reproducir: reproducir)
+            }
+            return
+        }
         guard let c = actual, let item = elemento(para: c) else { return }
         error = nil
         cortarMezcla()
@@ -940,6 +969,8 @@ final class Reproductor {
             guard let self, !Task.isCancelled, item === self.itemActual, item.status != .readyToPlay, self.intencionSonar else { return }
             if self.reintentada != c.id {
                 self.reintentada = c.id
+                // Canción de internet que no llega: si el servidor está caído, se saca directo de YouTube
+                if c.ytId != nil, !SinServidor.compartido.activo { await SinServidor.compartido.comprobar() }
                 await Biblioteca.compartida.renovarSesionSiHaceFalta()
                 guard item === self.itemActual, self.intencionSonar else { return }
                 self.cargarActual(reproducir: true)
@@ -1020,6 +1051,15 @@ final class Reproductor {
         if let pos = cola.firstIndex(where: { $0.id == actual?.id }), pos != indice { indice = pos }
         if radioAutomatica, repetir == .no, cola.count - indice <= 3, actual != nil {
             Task { await pedirRadio(cantidad: 20) }
+        }
+        if SinServidor.compartido.activo, jugador.currentItem != nil, let j = calcularSiguiente(manual: false),
+           let v = cola[j].ytId, DirectoYT.lista(v) == nil, Descargas.compartido.archivo(de: cola[j].id) == nil {
+            // La siguiente de internet: se resuelve su audio y se vuelve a preparar
+            Task { @MainActor [weak self] in
+                guard (try? await DirectoYT.audio(v)) != nil else { return }
+                self?.prepararSiguiente()
+            }
+            return
         }
         guard jugador.currentItem != nil, let j = calcularSiguiente(manual: false),
               let item = elemento(para: cola[j]) else { return }
@@ -1515,7 +1555,12 @@ final class Reproductor {
         var ruta = "/api/radio/\(semilla.id)?cantidad=\(cantidad)"
         if !excluir.isEmpty { ruta += "&excluir=\(excluir)" }
         if !previas.isEmpty { ruta += "&anteriores=\(previas)" }
-        guard let nuevas: [Cancion] = try? await API.get(ruta), !nuevas.isEmpty else { return }
+        var recibidas: [Cancion] = []
+        if !SinServidor.compartido.activo { recibidas = (try? await API.get(ruta)) ?? [] }
+        // Sin servidor (o si no trajo nada): la radio de YouTube Music, directo desde el iPhone
+        if recibidas.isEmpty, let v = semilla.ytId { recibidas = await DirectoYT.radio(v) }
+        let nuevas = recibidas
+        guard !nuevas.isEmpty else { return }
         guard version == versionCola, actual != nil else { return }
         let ids = Set(cola.map(\.id))
         let filtradas = nuevas.filter { !ids.contains($0.id) }
@@ -1725,6 +1770,7 @@ final class Reproductor {
         let umbral = duracion > 0 ? min(30, duracion * 0.5) : 30
         guard forzar || escuchado >= umbral else { return }
         registrada = true
+        if SinServidor.compartido.activo { SinServidor.compartido.escuchada(c); return }   // se manda cuando vuelva
         let cuerpo: [String: Any] = ["cancionId": c.id, "contexto": contexto, "segundos": Int(escuchado.rounded())]
         Task { try? await API.hacer("POST", "/api/reproducciones", cuerpo) }
     }

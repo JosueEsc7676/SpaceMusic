@@ -68,7 +68,8 @@ struct BuscarVista: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                // Sin servidor no se muestra el error: la música de internet sigue funcionando desde el iPhone
+                self.error = SinServidor.compartido.activo ? nil : error.localizedDescription
                 resultado = nil
             }
         }
@@ -817,7 +818,7 @@ enum BusquedaDirecta {
                                     "artista": artista.isEmpty ? "Artista desconocido" : artista,
                                     "album": m["album"] as? String ?? "Single", "genero": "",
                                     "duracionSegundos": m["duracion"] as? Int ?? 0, "formato": "m4a",
-                                    "fuente": "youtube", "fuenteNombre": "Internet", "guardable": true]
+                                    "fuente": "youtube", "fuenteNombre": "Internet", "guardable": true, "ytId": vid]
             if let p = m["portada"] { c["portadaUrl"] = p }
             return c
         }

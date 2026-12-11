@@ -156,6 +156,11 @@ enum API {
             await MainActor.run { Conexion.compartida.mostrandoCopia = true }
             return valor
         }
+        // Servidor caído: se responde al instante con la copia (o se falla) en vez de esperar a que venza el tiempo
+        if await MainActor.run(body: { SinServidor.compartido.activo }) {
+            if let copia, let datos = try? Data(contentsOf: copia), let valor = try? JSONDecoder().decode(T.self, from: datos) { return valor }
+            throw ErrorAPI(mensaje: "El servidor no responde", estado: 0)
+        }
         do {
             let (datos, resp): (Data, URLResponse)
             if r.httpMethod == "GET" {
@@ -169,8 +174,10 @@ enum API {
             }
             let valor: T = try interpretar(datos, resp, ruta: ruta, tokenPeticion: r.value(forHTTPHeaderField: "Authorization"))
             CopiaLocal.guardar(datos, en: copia)
+            await MainActor.run { SinServidor.compartido.servidorResponde() }
             return valor
         } catch let error as ErrorAPI where error.estado == 0 {
+            await MainActor.run { SinServidor.compartido.servidorNoResponde() }
             guard let copia, let datos = try? Data(contentsOf: copia),
                   let valor = try? JSONDecoder().decode(T.self, from: datos) else { throw error }
             Task { @MainActor in Conexion.compartida.mostrandoCopia = true }
