@@ -744,7 +744,7 @@ enum BusquedaDirecta {
             direccion += "&ctoken=\(continuacion)&continuation=\(continuacion)&type=next"
         }
         cuerpo["context"] = ["client": ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "es",
-                                        "gl": Locale.current.region?.identifier ?? "US"]]
+                                        "gl": DirectoYT.region]]
         guard let url = URL(string: direccion) else { throw URLError(.badURL) }
         var r = URLRequest(url: url)
         r.httpMethod = "POST"

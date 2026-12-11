@@ -187,7 +187,10 @@ final class Descargas {
 
     func reintentar() { descargar(Array(fallidas.values)) }
 
-    private func bajar(_ c: Cancion, version: UUID) async {
+    private func bajar(_ original: Cancion, version: UUID) async {
+        // Sin servidor, se guarda como .aac (los trozos de audio de YouTube unidos)
+        var c = original
+        if SinServidor.compartido.activo, c.ytId != nil { c.formato = "aac" }
         // Sin servidor, las canciones de internet se bajan directo de YouTube
         let directo = SinServidor.compartido.activo ? c.ytId : nil
         let origen = directo != nil ? nil : (c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id))
@@ -199,10 +202,11 @@ final class Descargas {
         do {
             let temporal: URL, resp: URLResponse
             if let v = directo {
-                let d = try await DirectoYT.audio(v, paraDescargar: true)
-                var pet = URLRequest(url: d.url)
-                pet.setValue(d.agente, forHTTPHeaderField: "User-Agent")
-                (temporal, resp) = try await URLSession.shared.download(for: pet)
+                let datos = try await DirectoYT.bajar(v)
+                let t = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aac")
+                try datos.write(to: t)
+                temporal = t
+                resp = HTTPURLResponse(url: t, statusCode: 200, httpVersion: nil, headerFields: nil) ?? URLResponse()
             } else if let origen {
                 (temporal, resp) = try await API.sesionURL.download(from: origen)
             } else { throw ErrorAPI(mensaje: "Error", estado: 0) }

@@ -143,96 +143,113 @@ final class SinServidor {
     }
 }
 
-/// YouTube directo desde el iPhone: la dirección del audio de un video y la radio de una canción.
+/// YouTube directo desde el iPhone: el audio de un video y la radio de una canción.
+/// El audio sale del HLS de solo audio que da el cliente de visionOS (sin firma ni token); las direcciones directas
+/// de los otros clientes ya solo entregan el primer MB.
 enum DirectoYT {
+    static let agente = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
     private static let sesion: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 12
+        c.timeoutIntervalForRequest = 15
+        c.httpAdditionalHeaders = ["User-Agent": agente]
         return URLSession(configuration: c)
     }()
 
-    /// Dirección del audio y hasta cuándo sirve (YouTube las da por unas 6 horas).
-    private actor Cache {
-        var datos: [String: (url: URL, vence: Date, agente: String)] = [:]
-        func leer(_ v: String) -> (URL, String)? {
-            guard let x = datos[v], x.vence > Date() else { return nil }
-            return (x.url, x.agente)
-        }
-        func poner(_ v: String, _ u: URL, _ agente: String) { datos[v] = (u, Date().addingTimeInterval(5 * 3600), agente) }
-    }
-    private static let cache = Cache()
-    /// Lo ya resuelto, para usarlo al instante (el reproductor arma la canción sin esperar).
-    nonisolated(unsafe) private static var listas: [String: (URL, String, Date)] = [:]
+    /// Lista HLS del audio (AAC ~128 kb/s) y hasta cuándo sirve (YouTube las da por unas 6 horas).
+    private struct Resuelta { let lista: URL; let vence: Date }
+    nonisolated(unsafe) private static var resueltas: [String: Resuelta] = [:]
+    nonisolated(unsafe) private static var visitante: (valor: String, vence: Date)?
     private static let candado = NSLock()
 
+    /// Lo ya resuelto, para usarlo al instante (el reproductor arma la canción sin esperar).
     static func lista(_ v: String) -> (url: URL, agente: String)? {
         candado.withLock {
-            guard let x = listas[v], x.2 > Date() else { return nil }
-            return (x.0, x.1)
+            guard let x = resueltas[v], x.vence > Date() else { return nil }
+            return (x.lista, agente)
         }
     }
 
-    private struct Cliente {
-        let nombre: String; let numero: String; let version: String; let agente: String; let extra: [String: Any]
-    }
-    /// Sin firma que descifrar ni token: dan direcciones de audio directas (la de iOS sirve también para bajarla entera).
-    private static let clientes: [Cliente] = [
-        Cliente(nombre: "IOS", numero: "5", version: "20.10.4",
-                agente: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]),
-        Cliente(nombre: "ANDROID_VR", numero: "28", version: "1.65.10",
-                agente: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-                extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L"]),
-    ]
-
-    /// Dirección del audio (m4a si se puede, que el iPhone toca y guarda directo).
-    static func audio(_ videoId: String, paraDescargar: Bool = false) async throws -> (url: URL, agente: String) {
-        if let x = await cache.leer(videoId), !(paraDescargar && x.0.absoluteString.contains(".m3u8")) { return (x.0, x.1) }
-        var ultimo: Error = URLError(.resourceUnavailable)
-        for c in clientes {
-            do {
-                let j = try await player(videoId, c)
-                let estado = (j["playabilityStatus"] as? [String: Any])?["status"] as? String
-                guard estado == "OK", let datos = j["streamingData"] as? [String: Any] else { continue }
-                let formatos = (datos["adaptiveFormats"] as? [[String: Any]] ?? []).filter {
-                    ($0["mimeType"] as? String ?? "").hasPrefix("audio/mp4") && $0["url"] is String
-                }
-                if let mejor = formatos.max(by: { ($0["bitrate"] as? Int ?? 0) < ($1["bitrate"] as? Int ?? 0) }),
-                   let s = mejor["url"] as? String, let u = URL(string: s) {
-                    await guardarResuelta(videoId, u, c.agente)
-                    return (u, c.agente)
-                }
-                if !paraDescargar, let h = datos["hlsManifestUrl"] as? String, let u = URL(string: h) {
-                    await guardarResuelta(videoId, u, c.agente)
-                    return (u, c.agente)
-                }
-            } catch { ultimo = error }
-        }
-        throw ultimo
+    /// País de 2 letras (con un idioma como «es-419» YouTube responde con error).
+    static var region: String {
+        let r = Locale.current.region?.identifier ?? ""
+        return r.count == 2 && r.allSatisfy(\.isLetter) ? r.uppercased() : "US"
     }
 
-    private static func guardarResuelta(_ v: String, _ u: URL, _ agente: String) async {
-        await cache.poner(v, u, agente)
-        candado.withLock { listas[v] = (u, agente, Date().addingTimeInterval(5 * 3600)) }
+    /// Identificador de visitante que YouTube pide (sw.js_data, ~3 KB; se guarda un día).
+    private static func visitanteActual() async throws -> String {
+        if let v = candado.withLock({ visitante }), v.vence > Date() { return v.valor }
+        guard let url = URL(string: "https://www.youtube.com/sw.js_data") else { throw URLError(.badURL) }
+        let (d, _) = try await sesion.data(from: url)
+        let t = String(decoding: d, as: UTF8.self)
+        guard let r = t.range(of: #""(Cg[A-Za-z0-9_%-]{10,})""#, options: .regularExpression) else { throw URLError(.cannotParseResponse) }
+        let valor = String(t[r].dropFirst().dropLast()).removingPercentEncoding ?? ""
+        candado.withLock { visitante = (valor, Date().addingTimeInterval(86400)) }
+        return valor
     }
 
-    private static func player(_ videoId: String, _ c: Cliente) async throws -> [String: Any] {
+    /// Lista HLS del audio de un video (la toca AVPlayer directo, con adelantar incluido).
+    static func audio(_ videoId: String) async throws -> (url: URL, agente: String) {
+        if let x = lista(videoId) { return x }
+        let vd = try await visitanteActual()
         guard let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false") else { throw URLError(.badURL) }
-        var cliente: [String: Any] = ["clientName": c.nombre, "clientVersion": c.version, "hl": "es", "gl": Locale.current.region?.identifier ?? "US"]
-        for (k, v) in c.extra { cliente[k] = v }
-        let cuerpo: [String: Any] = ["context": ["client": cliente], "videoId": videoId, "contentCheckOk": true, "racyCheckOk": true]
+        let cliente: [String: Any] = ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple",
+                                      "deviceModel": "RealityDevice17,1", "userAgent": agente, "osName": "visionOS",
+                                      "osVersion": "26.5.23O471", "visitorData": vd, "hl": "es", "gl": region]
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.setValue(c.agente, forHTTPHeaderField: "User-Agent")
-        r.setValue(c.numero, forHTTPHeaderField: "X-YouTube-Client-Name")
-        r.setValue(c.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        r.httpBody = try JSONSerialization.data(withJSONObject: cuerpo)
+        r.setValue("101", forHTTPHeaderField: "X-YouTube-Client-Name")
+        r.setValue("1.02", forHTTPHeaderField: "X-YouTube-Client-Version")
+        r.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        r.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["context": ["client": cliente], "videoId": videoId,
+                                                                 "contentCheckOk": true, "racyCheckOk": true])
         let (d, resp) = try await sesion.data(for: r)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200, let j = try JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-            throw URLError(.badServerResponse)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200, let j = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let hls = (j["streamingData"] as? [String: Any])?["hlsManifestUrl"] as? String, let maestro = URL(string: hls) else {
+            candado.withLock { visitante = nil }
+            throw URLError(.resourceUnavailable)
         }
-        return j
+        let (dm, _) = try await sesion.data(from: maestro)
+        var elegida: String?
+        for l in String(decoding: dm, as: UTF8.self).split(separator: "\n") where l.hasPrefix("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") {
+            guard let a = l.range(of: "URI=\""), let b = l[a.upperBound...].firstIndex(of: "\"") else { continue }
+            let u = String(l[a.upperBound..<b])
+            if elegida == nil || u.contains("/itag/234/") { elegida = u }
+        }
+        guard let e = elegida, let lista = URL(string: e) else { throw URLError(.resourceUnavailable) }
+        candado.withLock { resueltas[videoId] = Resuelta(lista: lista, vence: Date().addingTimeInterval(5 * 3600)) }
+        return (lista, agente)
+    }
+
+    /// La canción entera para guardarla: los trozos unidos sin su etiqueta ID3 forman un archivo .aac normal.
+    static func bajar(_ videoId: String) async throws -> Data {
+        let l = try await audio(videoId)
+        let (d, _) = try await sesion.data(from: l.url)
+        let trozos = String(decoding: d, as: UTF8.self).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }.compactMap(URL.init(string:))
+        guard !trozos.isEmpty else { throw URLError(.resourceUnavailable) }
+        var todo = Data()
+        for t in trozos {
+            try Task.checkCancellation()
+            var trozo: Data?
+            for _ in 0..<3 where trozo == nil {
+                if let res = try? await sesion.data(from: t), (res.1 as? HTTPURLResponse)?.statusCode == 200 { trozo = res.0 }
+            }
+            guard let trozo else { throw URLError(.networkConnectionLost) }
+            todo.append(sinID3(trozo))
+        }
+        return todo
+    }
+
+    static func sinID3(_ d: Data) -> Data {
+        let b = [UInt8](d)
+        var i = 0
+        while b.count - i > 10, b[i] == 0x49, b[i + 1] == 0x44, b[i + 2] == 0x33 {
+            let n = (Int(b[i + 6] & 127) << 21) | (Int(b[i + 7] & 127) << 14) | (Int(b[i + 8] & 127) << 7) | Int(b[i + 9] & 127)
+            i += 10 + n + ((b[i + 5] & 16) != 0 ? 10 : 0)
+        }
+        return i >= b.count ? Data() : Data(b[i...])
     }
 
     /// La radio de una canción (la lista «a continuación» de YouTube Music), como canciones de la app.
@@ -240,8 +257,7 @@ enum DirectoYT {
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/next?prettyPrint=false") else { return [] }
         let version = "1.20241127.01.00"
         let cuerpo: [String: Any] = ["videoId": videoId, "playlistId": "RDAMVM" + videoId, "isAudioOnly": true,
-                                     "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "es",
-                                                            "gl": Locale.current.region?.identifier ?? "US"]]]
+                                     "context": ["client": ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "es", "gl": region]]]
         var r = URLRequest(url: url)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
