@@ -8,6 +8,8 @@ struct FilaCancion: View {
     var numero: Int? = nil
     var mostrarPortada = true
     var detalle: String? = nil
+    /// Con el Mix de una playlist: BPM, tonalidad y duración a la derecha.
+    var mezcla: DatosMezcla? = nil
     var accion: () -> Void
 
     @State private var reproductor = Reproductor.compartido
@@ -45,7 +47,7 @@ struct FilaCancion: View {
                             .font(.body.weight(.medium))
                             .foregroundStyle(esActual ? Tema.celeste : Tema.texto)
                             .lineLimit(1)
-                        if cancion.letraSincronizada {
+                        if cancion.letraSincronizada, mezcla == nil {
                             // Igual que la etiqueta "LRC" de la web: tiene letra sincronizada.
                             Text("LRC")
                                 .font(.system(size: 9, weight: .heavy))
@@ -64,6 +66,7 @@ struct FilaCancion: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if let mezcla { mezcla }
             }
             .contentShape(Rectangle())
         }

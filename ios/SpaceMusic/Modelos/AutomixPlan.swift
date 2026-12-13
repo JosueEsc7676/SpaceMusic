@@ -29,7 +29,36 @@ struct TransicionMezcla: Codable, Hashable {
     var salida: Double?
     var entrada: Double?
     var tempo: Bool?
+    // Solo con estilo «personalizada» (editor del iPhone)
+    var volumen: String?
+    var ecualizador: String?
+    var filtro: String?
+    var efecto: String?
+    var bucle: Int?
     var vacia: Bool { (estilo == nil || estilo == "auto") && compases == nil && salida == nil && entrada == nil && tempo == nil }
+
+    /// Las piezas con que suena: las elegidas a mano o las equivalentes al estilo.
+    func piezas(estiloReal: String) -> PiezasDJ {
+        guard estilo == TransicionDJ.personalizada else { return TransicionDJ.piezas(de: estiloReal) }
+        return PiezasDJ(volumen: volumen ?? "cruzado", ecualizador: ecualizador ?? "ninguno", filtro: filtro ?? "ninguno",
+                        efecto: efecto ?? "ninguno", bucle: bucle ?? 0)
+    }
+
+    mutating func personalizar(_ p: PiezasDJ) {
+        estilo = TransicionDJ.personalizada
+        volumen = p.volumen
+        ecualizador = p.ecualizador == "ninguno" ? nil : p.ecualizador
+        filtro = p.filtro == "ninguno" ? nil : p.filtro
+        efecto = p.efecto == "ninguno" ? nil : p.efecto
+        bucle = p.bucle == 0 ? nil : p.bucle
+    }
+
+    /// Pasa a un estilo de un toque (los puntos de mezcla y la duración elegidos se conservan).
+    mutating func usar(_ nuevo: String) {
+        estilo = nuevo
+        volumen = nil; ecualizador = nil; filtro = nil; efecto = nil; bucle = nil
+        if nuevo == "auto" { compases = nil }
+    }
 }
 
 /// Cómo pasar de una canción a otra (mismas reglas que automix-plan.js de la web).
@@ -44,7 +73,9 @@ enum AutomixPlan {
         .init(id: "fundido", nombre: "Fundido", desc: "Una baja mientras la otra sube"),
         .init(id: "corte", nombre: "Corte", desc: "Cambio seco en el tiempo fuerte"),
     ]
-    static func nombre(_ id: String) -> String { estilos.first { $0.id == id }?.nombre ?? id }
+    static func nombre(_ id: String) -> String {
+        id == TransicionDJ.personalizada ? "Personalizada" : estilos.first { $0.id == id }?.nombre ?? id
+    }
 
     struct Plan {
         var estilo: String
@@ -58,6 +89,9 @@ enum AutomixPlan {
         var tempoOk: Bool
         var tono: Double
         var auto: Bool
+        var piezas = PiezasDJ()
+        /// Segundos reales que dura la mezcla.
+        var largo: Double { Double(compases) * barra }
     }
 
     static func ritmoEntre(_ a: AnalisisMezcla, _ b: AnalisisMezcla) -> Double? {
@@ -93,6 +127,27 @@ enum AutomixPlan {
         return comp.min { abs($0 - t) < abs($1 - t) } ?? t
     }
 
+    /// Los tiempos (beats) entre dos segundos de la canción; `fuerte` es el primero de cada compás.
+    static func tiempos(_ an: AnalisisMezcla, _ desde: Double, _ hasta: Double) -> [(t: Double, fuerte: Bool)] {
+        guard let comp = an.compases, comp.count > 1 else { return [] }
+        var r: [(t: Double, fuerte: Bool)] = []
+        for i in 0..<comp.count {
+            let sig = i + 1 < comp.count ? comp[i + 1] : comp[i] + (an.periodo ?? 0.5) * 4
+            if sig < desde || comp[i] > hasta { continue }
+            for k in 0..<4 {
+                let t = comp[i] + (sig - comp[i]) * Double(k) / 4
+                if t >= desde && t <= hasta { r.append((t, k == 0)) }
+            }
+        }
+        return r
+    }
+
+    /// El tiempo (beat) más cercano a t.
+    static func alTiempo(_ an: AnalisisMezcla, _ t: Double) -> Double {
+        let p = (an.periodo ?? 0.5) * 4
+        return tiempos(an, t - p, t + p).min { abs($0.t - t) < abs($1.t - t) }?.t ?? t
+    }
+
     /// El compás que empieza en t o justo antes.
     static func compasAntes(_ an: AnalisisMezcla, _ t: Double) -> Double {
         guard let comp = an.compases, let primero = comp.first else { return t }
@@ -125,15 +180,16 @@ enum AutomixPlan {
             if e == "mezcla" && (B.introCompases ?? 0) >= 16 && (A.largoSalida ?? 0) >= 16 { compases = 32 }
             if e == "fundido" { compases = max(4, Int((16 / barraA).rounded())) }
         }
-        if e == "mezcla" || e == "filtro" || e == "fundido" {
+        let libre = e == TransicionDJ.personalizada
+        if e == "mezcla" || e == "filtro" || e == "fundido" || libre {
             let fin = durA - 0.5
             if o.salida == nil && fin - salida < Double(compases) * barraA {
                 salida = max(compasAntes(A, fin - Double(compases) * barraA), durA * 0.55)
             }
             let quedan = Int((fin - salida) / barraA)
-            compases = max(4, min(compases, quedan))
+            compases = max(libre ? 1 : 4, min(compases, quedan))
         }
         return Plan(estilo: e, compases: compases, salida: salida, entrada: entrada, ritmo: ritmo, barra: barraA / ritmo,
-                    tempoOk: tempoOk, tono: tono, auto: auto)
+                    tempoOk: tempoOk, tono: tono, auto: auto, piezas: o.piezas(estiloReal: e))
     }
 }

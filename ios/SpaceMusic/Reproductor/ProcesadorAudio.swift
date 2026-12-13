@@ -128,6 +128,8 @@ final class ContextoTap {
     private var gananciaPrevia: Float = 1
     private var ecos: [[Float]] = []
     private var posEco = 0
+    private var salas: [ReverberacionDJ] = []
+    private var salaActiva = false
 
     deinit {
         if let c = configuracion { vDSP_biquad_DestroySetup(c) }
@@ -141,6 +143,8 @@ final class ContextoTap {
         firmaDJ = []
         ecos = Array(repeating: Array(repeating: 0, count: Int(self.muestreo * 2)), count: self.canales)
         posEco = 0
+        salas = (0..<self.canales).map { ReverberacionDJ(muestreo: self.muestreo, canal: $0) }
+        salaActiva = false
     }
 
     /// Coeficientes RBJ de un filtro (mismas fórmulas que BiquadFilterNode de la web).
@@ -153,6 +157,10 @@ final class ContextoTap {
             let alfa = sw / (2 * 0.7071)
             if tipo == 0 { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2 } else { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2 }
             a0 = 1 + alfa; a1 = -2 * cw; a2 = 1 - alfa
+        case 4: // pico ancho (medios)
+            let A = pow(10, db / 40), alfa = sw / (2 * 0.6)
+            b0 = 1 + alfa * A; b1 = -2 * cw; b2 = 1 - alfa * A
+            a0 = 1 + alfa / A; a1 = -2 * cw; a2 = 1 - alfa / A
         default: // 2 estante de graves, 3 estante de agudos
             let A = pow(10, db / 40)
             let alfa = sw / 2 * sqrt(2.0)
@@ -170,17 +178,19 @@ final class ContextoTap {
 
     private func aplicarPlato(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int, _ v: PlatoDJ.Valores) {
         // Filtros: solo si no están neutros (se reconstruyen cuando cambian; el estado de los filtros se conserva)
-        let firma = [v.pasaAltos, v.pasaBajos, v.graves, v.agudos]
-        let neutros = v.pasaAltos <= 21 && v.pasaBajos >= 19_999 && abs(v.graves) < 0.05 && abs(v.agudos) < 0.05
+        let firma = [v.pasaAltos, v.pasaBajos, v.graves, v.medios, v.agudos]
+        let neutros = v.pasaAltos <= 21 && v.pasaBajos >= 19_999 && abs(v.graves) < 0.05 && abs(v.medios) < 0.05 && abs(v.agudos) < 0.05
         if !neutros, firma != firmaDJ {
             if let c = filtrosDJ { vDSP_biquad_DestroySetup(c) }
             let c = Self.coeficientes(0, Double(v.pasaAltos), 0, muestreo) + Self.coeficientes(1, Double(v.pasaBajos), 0, muestreo)
                 + Self.coeficientes(2, 180, Double(v.graves), muestreo) + Self.coeficientes(3, 3500, Double(v.agudos), muestreo)
-            filtrosDJ = vDSP_biquad_CreateSetup(c, 4)
-            if retardosDJ.count != canales { retardosDJ = Array(repeating: Array(repeating: 0, count: 2 * 4 + 2), count: canales) }
+                + Self.coeficientes(4, 1000, Double(v.medios), muestreo)
+            filtrosDJ = vDSP_biquad_CreateSetup(c, 5)
+            if retardosDJ.count != canales { retardosDJ = Array(repeating: Array(repeating: 0, count: 2 * 5 + 2), count: canales) }
             firmaDJ = firma
         }
         let eco = v.envio > 0.001 || v.retro > 0.001
+        if v.reverberacion > 0.001 { salaActiva = true }
         let retardo = max(1, min(Int(muestreo * 2) - 1, Int(Double(v.retardo) * muestreo)))
         let g0 = gananciaPrevia, g1 = v.ganancia
         for (c, buffer) in lista.enumerated() {
@@ -190,6 +200,9 @@ final class ContextoTap {
             if !neutros, let f = filtrosDJ, c < retardosDJ.count {
                 retardosDJ[c].withUnsafeMutableBufferPointer { r in vDSP_biquad(f, r.baseAddress!, datos, 1, datos, 1, vDSP_Length(n)) }
             }
+            // La reverberación recoge la señal antes de su volumen, como el eco, y se suma al final
+            let conSala = salaActiva && c < salas.count
+            if conSala { salas[c].recoger(datos, n, envio: v.reverberacion) }
             if eco, c < ecos.count {
                 // Eco: la señal (antes de su volumen) entra al retardo; la salida suma el eco aunque la canción ya no suene
                 let tam = ecos[c].count
@@ -207,6 +220,7 @@ final class ContextoTap {
                 var inicio = g0, paso = (g1 - g0) / Float(n)
                 vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
             }
+            if conSala { salas[c].sumar(datos, n) }
         }
         if eco, let tam = ecos.first?.count, tam > 0 { posEco = (posEco + cuadros) % tam }
         gananciaPrevia = g1
@@ -247,7 +261,8 @@ final class ContextoTap {
         compensacion = maximo > 0 ? Float(pow(10, -Double(maximo) / 20)) : 1
     }
 
-    func procesar(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int) {
+    /// `inicio` es el segundo de la canción con que empieza este bloque y `paso` los segundos que avanza cada muestra.
+    func procesar(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int, inicio: Double?, paso: Double?) {
         let ajustes = ParametrosTap.compartidos.leer()
         if ajustes.activo, ajustes.version != versionAplicada {
             reconstruir(ajustes.ganancias)
@@ -255,6 +270,8 @@ final class ContextoTap {
         }
         if let plato {
             plato.enUso = true
+            plato.bucle?.procesar(lista, cuadros: cuadros, inicio: inicio,
+                                  paso: paso.flatMap { (0.4...2.5).contains($0 * muestreo) ? $0 : nil } ?? 1 / muestreo)
             aplicarPlato(lista, cuadros: cuadros, plato.leer())
         }
         var suma: Float = 0
@@ -282,22 +299,114 @@ final class ContextoTap {
     }
 }
 
+/// Bucle de la canción que sale: graba los primeros tiempos de la mezcla y los repite. La canción sigue avanzando por
+/// debajo en silencio, así no hay saltos ni esperas, y el empalme es exacto a la muestra con un fundido de 4 ms.
+/// La memoria se reserva al crearlo (hilo principal); el hilo de audio solo copia.
+final class BucleDJ: @unchecked Sendable {
+    let inicio: Double, largo: Double
+    private let capacidad: Int
+    private let memoria: UnsafeMutablePointer<Float>
+    private static let canales = 2
+    private var n = 0, posicion = 0, fundido = 0
+
+    /// `inicio` y `largo` en segundos de la canción.
+    init(inicio: Double, largo: Double) {
+        self.inicio = inicio
+        self.largo = max(0.05, largo)
+        // Hasta 48 kHz y con el tempo cambiado; de más es mejor que corto
+        capacidad = Int(self.largo * 48_000 * 1.2) + 1024
+        memoria = .allocate(capacity: capacidad * Self.canales)
+        memoria.initialize(repeating: 0, count: capacidad * Self.canales)
+    }
+    deinit { memoria.deallocate() }
+
+    func procesar(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int, inicio t0: Double?, paso: Double) {
+        guard paso > 0, cuadros > 0 else { return }
+        var salto = 0
+        if n == 0 {
+            guard let t0, t0 + Double(cuadros) * paso > inicio else { return }
+            // Muestra exacta donde empieza; si el bloque ya lo pasó, arranca aquí
+            salto = max(0, min(cuadros - 1, Int(((inicio - t0) / paso).rounded())))
+            let total = Int((largo / paso).rounded())
+            fundido = min(192, total / 4)
+            guard total > 8, total + fundido <= capacidad else { return }
+            n = total
+        }
+        let total = n, f = fundido
+        for (c, buffer) in lista.enumerated() where c < Self.canales {
+            guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let cuantos = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+            let m = memoria + c * capacidad
+            var p = posicion
+            var i = salto
+            while i < cuantos {
+                if p < total + f { m[p] = datos[i] }          // graba (y un poco más, para el empalme)
+                if p >= total {
+                    let q = p % total
+                    if q < f {
+                        let w = Float(q) / Float(f)
+                        datos[i] = m[q] * w + m[total + q] * (1 - w)
+                    } else { datos[i] = m[q] }
+                }
+                p += 1; i += 1
+            }
+        }
+        posicion += cuadros - salto
+    }
+}
+
+/// Reverberación sencilla (Schroeder: 4 peines y 2 pasa-todo) para alejar la canción que sale.
+final class ReverberacionDJ {
+    private var peines: [[Float]], pasos: [[Float]]
+    private var iPeine = [0, 0, 0, 0], iPaso = [0, 0], suave: [Float] = [0, 0, 0, 0]
+    private var mojado = [Float](repeating: 0, count: 8192)
+
+    init(muestreo: Double, canal: Int) {
+        let e = muestreo / 44_100, d = canal == 0 ? 0 : 23   // un poco distinto por canal: da amplitud
+        peines = [1557, 1617, 1491, 1422].map { Array(repeating: 0, count: Int(Double($0 + d) * e)) }
+        pasos = [225, 556].map { Array(repeating: 0, count: Int(Double($0 + d) * e)) }
+    }
+
+    func recoger(_ x: UnsafeMutablePointer<Float>, _ n: Int, envio: Float) {
+        let n = min(n, mojado.count)
+        for i in 0..<n {
+            let entra = x[i] * envio * 0.06
+            var s: Float = 0
+            for k in 0..<4 {
+                let j = iPeine[k], y = peines[k][j]
+                suave[k] = y * 0.7 + suave[k] * 0.3
+                peines[k][j] = entra + suave[k] * 0.87
+                iPeine[k] = j + 1 == peines[k].count ? 0 : j + 1
+                s += y
+            }
+            for k in 0..<2 {
+                let j = iPaso[k], y = pasos[k][j]
+                pasos[k][j] = s + y * 0.5
+                s = y - s
+                iPaso[k] = j + 1 == pasos[k].count ? 0 : j + 1
+            }
+            mojado[i] = s * 1.6
+        }
+    }
+
+    func sumar(_ x: UnsafeMutablePointer<Float>, _ n: Int) {
+        let n = min(n, mojado.count)
+        mojado.withUnsafeBufferPointer { vDSP_vadd(x, 1, $0.baseAddress!, 1, x, 1, vDSP_Length(n)) }
+    }
+}
+
 /// Plato de DJ de una canción (Automix): lo que el hilo principal pide y el hilo de audio aplica.
 /// Igual que en la web: pasa-altos, pasa-bajos, graves (180 Hz) y agudos (3,5 kHz) en dB, ganancia y eco.
 final class PlatoDJ: @unchecked Sendable {
-    struct Valores: Equatable {
-        var ganancia: Float = 1
-        var graves: Float = 0
-        var agudos: Float = 0
-        var pasaAltos: Float = 20
-        var pasaBajos: Float = 20_000
-        var envio: Float = 0
-        var retro: Float = 0
-        var retardo: Float = 0.375
-    }
+    typealias Valores = ValoresDJ
     private let candado = NSLock()
     private var v = Valores()
     private var _enUso = false
+    private var _bucle: BucleDJ?
+    var bucle: BucleDJ? {
+        get { candado.lock(); defer { candado.unlock() }; return _bucle }
+        set { candado.lock(); let anterior = _bucle; _bucle = newValue; candado.unlock(); _ = anterior }
+    }
     /// true en cuanto el hilo de audio procesa con este plato (si no, el Automix usa el volumen del reproductor).
     var enUso: Bool {
         get { candado.lock(); defer { candado.unlock() }; return _enUso }
@@ -305,7 +414,7 @@ final class PlatoDJ: @unchecked Sendable {
     }
     func leer() -> Valores { candado.lock(); defer { candado.unlock() }; return v }
     func fijar(_ cambio: (inout Valores) -> Void) { candado.lock(); cambio(&v); candado.unlock() }
-    func neutro() { fijar { $0 = Valores() } }
+    func neutro() { fijar { $0 = Valores() }; bucle = nil }
 
     private static var clave: UInt8 = 0
     /// El plato de cada canción (se guarda en la propia canción y se libera con ella).
@@ -338,7 +447,12 @@ private let tapPreparar: MTAudioProcessingTapPrepareCallback = { tap, _, formato
 }
 
 private let tapProcesar: MTAudioProcessingTapProcessCallback = { tap, cuadros, _, lista, cuadrosSalida, banderasSalida in
-    guard MTAudioProcessingTapGetSourceAudio(tap, cuadros, lista, banderasSalida, nil, cuadrosSalida) == noErr else { return }
+    var rango = CMTimeRange.invalid
+    guard MTAudioProcessingTapGetSourceAudio(tap, cuadros, lista, banderasSalida, &rango, cuadrosSalida) == noErr else { return }
     let contexto = Unmanaged<ContextoTap>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-    contexto.procesar(UnsafeMutableAudioBufferListPointer(lista), cuadros: Int(cuadrosSalida.pointee))
+    // Segundo exacto de la canción en este bloque (con el tempo cambiado, cada muestra avanza un poco más o menos)
+    let n = Int(cuadrosSalida.pointee)
+    let t0 = rango.start.isNumeric ? rango.start.seconds : nil
+    let dura = rango.duration.isNumeric ? rango.duration.seconds : 0
+    contexto.procesar(UnsafeMutableAudioBufferListPointer(lista), cuadros: n, inicio: t0, paso: dura > 0 && n > 0 ? dura / Double(n) : nil)
 }

@@ -628,7 +628,7 @@ final class Reproductor {
     }
 
     func guardarEstado() {
-        guard !restaurando, !cola.isEmpty, remoto == nil else { return }
+        guard !restaurando, !cola.isEmpty, remoto == nil, vistaPrevia == nil else { return }
         // Un tiempo inválido (canción de internet todavía cargando) hacía fallar el guardado en silencio y al abrir
         // la app volvía una canción anterior: se guarda siempre un número válido.
         let estado = EstadoGuardado(cola: cola, original: ordenOriginal, indice: indice, tiempo: tiempo.isFinite ? max(0, tiempo) : 0,
@@ -682,6 +682,7 @@ final class Reproductor {
     /// Empieza una lista desde una canción. `contexto` se registra en el servidor (album, playlist, buscar…).
     func reproducir(_ canciones: [Cancion], desde i: Int = 0, contexto: String = "otro", mezclar: Bool = false) {
         guard !canciones.isEmpty else { return }
+        olvidarPrevia()
         if contexto != "juntos-oyente", externo(.poner(canciones: canciones, desde: i, contexto: contexto)) { return }
         marcarInicio()
         registrarEscucha()
@@ -1070,7 +1071,7 @@ final class Reproductor {
         if remoto != nil { enviarColaRemota(); return }
         guard contexto != "juntos-oyente" else { return }
         let restante = duracion > 0 ? duracion - tiempo : .infinity
-        if jugador.currentItem != nil, itemActual != nil, !actualCompleta, restante >= 40, cola.count - indice > 1 {
+        if jugador.currentItem != nil, itemActual != nil, !actualCompleta, restante >= 40, cola.count - indice > 1, vistaPrevia == nil {
             // Aún se está bajando la actual: se deja pendiente para no repartir la conexión entre dos canciones.
             for it in jugador.items() where it !== jugador.currentItem { jugador.remove(it) }
             itemSiguiente = nil
@@ -1107,6 +1108,7 @@ final class Reproductor {
     }
 
     private func calcularSiguiente(manual: Bool) -> Int? {
+        if vistaPrevia != nil { return indice + 1 < cola.count ? indice + 1 : nil }
         if repetir == .una && !manual { return indice }
         if indice + 1 < cola.count { return indice + 1 }
         if repetir != .no && !cola.isEmpty { return 0 }
@@ -1129,7 +1131,7 @@ final class Reproductor {
             return
         }
         guard nuevo === itemSiguiente, let j = indiceSiguiente else { return }
-        let dormir = dormirAlTerminar
+        let dormir = dormirAlTerminar && vistaPrevia == nil
         if dormir { jugador.pause(); intencionSonar = false; dormirAlTerminar = false }
         registrarEscucha()
         indice = j
@@ -1254,7 +1256,7 @@ final class Reproductor {
     /// Playlists con el Mix activado (como Spotify: esa playlist siempre suena mezclada).
     private(set) var mixActivo: [Int: Bool] = [:]
     /// ¿Mezclar ahora? Con el Automix encendido o si la playlist que suena tiene el Mix activado.
-    var mezclaActiva: Bool { automix || (playlistMezcla.map { mixActivo[$0] == true } ?? false) }
+    var mezclaActiva: Bool { vistaPrevia != nil || automix || (playlistMezcla.map { mixActivo[$0] == true } ?? false) }
 
     func analisis(_ id: Int) -> AnalisisMezcla? { analisisMezcla[id] }
     func guardarAnalisis(_ id: Int, _ a: AnalisisMezcla) { analisisMezcla[id] = a }
@@ -1302,14 +1304,20 @@ final class Reproductor {
     }
 
     private func revisarAutomix(_ t: Double) {
-        guard mezclaActiva, remoto == nil, tareaMezcla == nil, sonando, intencionSonar, !locutorActivo, repetir != .una, !dormirAlTerminar,
+        guard mezclaActiva, remoto == nil, tareaMezcla == nil, sonando, intencionSonar, !locutorActivo,
+              vistaPrevia != nil || (repetir != .una && !dormirAlTerminar),
               contexto != "juntos-oyente", contexto != "radio-ia", contexto != "dj",
               let item = itemActual, item === jugador.currentItem, mezclaPara !== item,
               let sig = itemSiguiente, let j = indiceSiguiente, j < cola.count, let c = actual, duracion >= 40 else { return }
         let siguienteC = cola[j]
         var plan: AutomixPlan.Plan
         var previo = 0.0
-        if let A = analisisMezcla[c.id], let B = analisisMezcla[siguienteC.id], A.esValido, B.esValido {
+        if let v = vistaPrevia {
+            // Editor de transiciones: justo el plan que se ve en pantalla, con menos preparación para no hacer esperar
+            guard v.a.id == c.id, v.b.id == siguienteC.id else { return }
+            plan = v.plan
+            previo = v.previo
+        } else if let A = analisisMezcla[c.id], let B = analisisMezcla[siguienteC.id], A.esValido, B.esValido {
             let o = playlistMezcla.flatMap { transiciones[$0]?["\(c.id)-\(siguienteC.id)"] } ?? TransicionMezcla()
             plan = AutomixPlan.planear(A, B, o, duracionA: duracion)
             let barraA = (A.periodo ?? 0.5) * 4
@@ -1327,7 +1335,8 @@ final class Reproductor {
         if ultimoIntentoMezcla !== item { ultimoIntentoMezcla = item; intentosMezcla = 0 }
         tareaMezcla = Task { @MainActor [weak self] in
             let hecho = await self?.mezclar(saliente: c, entra: siguienteC, item: item, siguiente: sig, plan: p, previo: pr) ?? true
-            guard let self else { return }
+            // Cancelada: quien la cortó ya limpió, y puede haber otra mezcla preparándose
+            guard let self, !Task.isCancelled else { return }
             if !hecho {
                 // No se pudo preparar: la canción sigue normal (tempo de vuelta a 1) y se reintenta si aún hay tiempo
                 self.tareaTempo?.cancel(); self.tareaTempo = nil
@@ -1425,6 +1434,11 @@ final class Reproductor {
         guard faltaDesde > 0.05 else { return false }
         let hDesde = ahoraHost() + faltaDesde
         platoCopia.fijar { $0 = platoA.leer() }
+        let personal = p.estilo == TransicionDJ.personalizada
+        if personal, p.piezas.bucle > 0 {
+            // En segundos de la canción: el compás de A dura barraA (el tempo igualado lo estira por igual)
+            platoCopia.bucle = BucleDJ(inicio: p.salida, largo: barraA / 4 * Double(p.piezas.bucle))
+        }
         mezclador.setRate(rA, time: CMTime(seconds: desde, preferredTimescale: 44_100),
                           atHostTime: CMTime(seconds: hDesde, preferredTimescale: 1_000_000_000))
         try? await Task.sleep(for: .seconds(max(0, hDesde - ahoraHost())))
@@ -1442,8 +1456,16 @@ final class Reproductor {
         let hSalida = hDesde + (p.salida - desde) / Double(rA)
         // 3. La siguiente, en su compás de entrada, arranca justo en el tiempo fuerte de salida
         jugador.automaticallyWaitsToMinimizeStalling = false
-        let ganInicial: Float = ["mezcla": 0, "filtro": 0, "fundido": 0][p.estilo] ?? 1
-        platoB.fijar { $0.ganancia = ganInicial; if p.estilo == "mezcla" { $0.graves = -30; $0.agudos = -6 } else if p.estilo == "filtro" { $0.pasaAltos = 1400 } else if p.estilo == "eco" { $0.graves = -30 } }
+        let largo = max(0.2, Double(p.compases) * p.barra)
+        let beat = p.barra / 4
+        var ganInicial: Float = ["mezcla": 0, "filtro": 0, "fundido": 0][p.estilo] ?? 1
+        if personal {
+            var a0 = ValoresDJ(), b0 = ValoresDJ()
+            TransicionDJ.curvas(p.piezas, s: 0, largo: largo, beat: beat, A: &a0, B: &b0)
+            let b1 = b0
+            ganInicial = b1.ganancia
+            platoB.fijar { $0 = b1 }
+        } else { platoB.fijar { $0.ganancia = ganInicial; if p.estilo == "mezcla" { $0.graves = -30; $0.agudos = -6 } else if p.estilo == "filtro" { $0.pasaAltos = 1400 } else if p.estilo == "eco" { $0.graves = -30 } } }
         jugador.advanceToNextItem()
         guard jugador.currentItem === sig else { soltarMezclador(); return true }
         jugador.rate = 0
@@ -1461,8 +1483,6 @@ final class Reproductor {
         }
         jugador.volume = platoB.enUso ? Float(volumen) : Float(volumen) * ganInicial
         // 4. Curvas del estilo (en el reloj del sistema)
-        let largo = max(0.2, Double(p.compases) * p.barra)
-        let beat = p.barra / 4
         while !Task.isCancelled {
             guard intencionSonar, jugador.currentItem === sig else { break }
             let s = ahoraHost() - hSalida
@@ -1470,12 +1490,21 @@ final class Reproductor {
             let k = max(0, min(1, s / largo))
             if abs(progresoMezcla - k) >= 0.01 { progresoMezcla = k }
             var a = platoCopia.leer(), b = platoB.leer()
-            Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b)
+            if personal { TransicionDJ.curvas(p.piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
+            else { Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b) }
             platoCopia.fijar { $0 = a }
             platoB.fijar { $0 = b }
             if !platoCopia.enUso { mezclador.volume = Float(volumen) * a.ganancia }
             if !platoB.enUso { jugador.volume = Float(volumen) * b.ganancia } else if !locutorActivo { jugador.volume = Float(volumen) }
-            try? await Task.sleep(for: .milliseconds(30))
+            try? await Task.sleep(for: .milliseconds(personal ? 15 : 30))
+        }
+        let cola = personal ? TransicionDJ.cola(p.piezas, barra: p.barra) : 0
+        if cola > 0, !Task.isCancelled, intencionSonar, jugador.currentItem === sig {
+            // La nueva ya suena normal; de la otra solo queda la cola del efecto
+            platoB.neutro()
+            platoCopia.fijar { $0.ganancia = 0; $0.envio = 0; $0.reverberacion = 0 }
+            if !platoCopia.enUso { mezclador.volume = 0 }
+            try? await Task.sleep(for: .seconds(cola))
         }
         // El eco necesita unos compases más para apagarse
         if p.estilo == "eco", !Task.isCancelled {
@@ -1539,6 +1568,119 @@ final class Reproductor {
         }
     }
 
+    // MARK: Vista previa del editor de transiciones
+
+    struct VistaPreviaMezcla {
+        let a: Cancion, b: Cancion
+        var plan: AutomixPlan.Plan
+        var previo: Double
+    }
+    /// Mientras se edita una transición: solo esas dos canciones, sin contar como escucha ni tocar la cola guardada.
+    private(set) var vistaPrevia: VistaPreviaMezcla?
+    private(set) var previaSonando = false
+    @ObservationIgnored private var tareaPrevia: Task<Void, Never>?
+    private struct RespaldoPrevia {
+        let cola: [Cancion], original: [Cancion], indice: Int, contexto: String, playlist: Int?, tiempo: Double, sonaba: Bool
+    }
+    @ObservationIgnored private var respaldoPrevia: RespaldoPrevia?
+
+    /// Suena la transición tal como se ve en el editor, desde unos segundos antes. Si algo tarda en cargar, se
+    /// reintenta una vez con más margen.
+    func escucharTransicion(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double = 3.5) {
+        guard remoto == nil, controlExterno == nil, contexto != "juntos-oyente" else {
+            Avisos.compartido.mostrar("Para escuchar la transición, la música debe sonar solo en este iPhone")
+            return
+        }
+        guard !SinServidor.compartido.activo else { Avisos.compartido.mostrar("Sin servidor no se puede escuchar la transición"); return }
+        if vistaPrevia == nil {
+            registrarEscucha()
+            guardarEstado()
+            respaldoPrevia = cola.isEmpty ? nil : RespaldoPrevia(cola: cola, original: ordenOriginal, indice: indice, contexto: contexto,
+                                                                 playlist: playlistMezcla, tiempo: tiempo, sonaba: intencionSonar)
+        }
+        tareaPrevia?.cancel()
+        let barraA = plan.barra * plan.ritmo
+        let previo = plan.ritmo != 1 ? 2 * barraA : plan.estilo == "subida" ? min(Double(plan.compases) * barraA, 6) : 0
+        let misma = vistaPrevia?.a.id == a.id && vistaPrevia?.b.id == b.id && actual?.id == a.id && listaParaBuscar
+        cortarMezcla()
+        vistaPrevia = VistaPreviaMezcla(a: a, b: b, plan: plan, previo: previo)
+        mezclaPara = nil; ultimoIntentoMezcla = nil; intentosMezcla = 0
+        if !misma {
+            contexto = "vista-mezcla"
+            playlistMezcla = nil
+            versionCola = UUID()
+            cola = [a, b]; ordenOriginal = cola; indice = 0
+            cargarActual(reproducir: false)
+        }
+        if !locutorActivo { jugador.volume = Float(volumen) }
+        buscar(max(0, plan.salida - max(previo, barraA) - margen))
+        intencionSonar = true
+        previaSonando = true
+        prepararSiguiente()
+        try? AVAudioSession.sharedInstance().setActive(true)
+        jugador.playImmediately(atRate: 1)
+        tareaPrevia = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, !Task.isCancelled, let v = self.vistaPrevia else { return }
+                guard self.intencionSonar else { self.previaSonando = false; return }   // pausada desde otro lado
+                guard let s = self.posicionPrevia else { continue }
+                if s > v.plan.largo + max(4, TransicionDJ.cola(v.plan.piezas, barra: v.plan.barra)) { self.detenerPrevia(); return }
+                if s > 0.5, self.mezclando == nil, self.actual?.id == a.id {
+                    if margen < 10 { self.escucharTransicion(a, b, plan, margen: 11) }
+                    else { self.detenerPrevia(); Avisos.compartido.mostrar("La transición no cargó a tiempo. Prueba otra vez.") }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Segundos desde el inicio de la mezcla (negativo: aún falta), para la línea que recorre las ondas.
+    var posicionPrevia: Double? {
+        guard let v = vistaPrevia else { return nil }
+        let r = v.plan.ritmo > 0 ? v.plan.ritmo : 1
+        if mezclador.currentItem != nil, mezclador.rate > 0 {
+            let t = mezclador.currentTime().seconds
+            return t.isFinite ? (t - v.plan.salida) / r : nil
+        }
+        let t = jugador.currentTime().seconds
+        guard t.isFinite else { return nil }
+        return jugador.currentItem === itemActual && actual?.id == v.a.id ? (t - v.plan.salida) / r : t - v.plan.entrada
+    }
+
+    func detenerPrevia() {
+        guard vistaPrevia != nil else { return }
+        tareaPrevia?.cancel(); tareaPrevia = nil
+        previaSonando = false
+        intencionSonar = false
+        cortarMezcla()
+        jugador.pause()
+    }
+
+    /// Al cerrar el editor vuelve la música que había, en el mismo punto.
+    func cerrarPrevia() {
+        guard vistaPrevia != nil else { return }
+        detenerPrevia()
+        registrada = true   // lo que sonó en la prueba no cuenta como escucha
+        vistaPrevia = nil
+        let r = respaldoPrevia
+        respaldoPrevia = nil
+        guard let r, r.cola.indices.contains(r.indice) else { detener(); return }
+        versionCola = UUID()
+        cola = r.cola; ordenOriginal = r.original; indice = r.indice; contexto = r.contexto; playlistMezcla = r.playlist
+        cargarActual(reproducir: false)
+        buscar(r.tiempo)
+        if r.sonaba { continuar() }
+    }
+
+    /// Se eligió otra música con el editor abierto: ya no hay nada que devolver.
+    private func olvidarPrevia() {
+        guard vistaPrevia != nil else { return }
+        tareaPrevia?.cancel(); tareaPrevia = nil
+        vistaPrevia = nil; previaSonando = false; respaldoPrevia = nil
+        cortarMezcla()
+    }
+
     private func terminarMezcla() {
         tareaMezcla = nil
         soltarMezclador()
@@ -1584,7 +1726,7 @@ final class Reproductor {
     /// Pide canciones parecidas al servidor y las agrega a la cola.
     func pedirRadio(cantidad: Int) async {
         let version = versionCola
-        guard remoto == nil, pidiendoRadio != version, let semilla = cola.last ?? actual else { return }
+        guard remoto == nil, vistaPrevia == nil, pidiendoRadio != version, let semilla = cola.last ?? actual else { return }
         pidiendoRadio = version
         defer { if pidiendoRadio == version { pidiendoRadio = nil } }
         let excluir = cola.suffix(150).map { String($0.id) }.joined(separator: ",")
@@ -1782,7 +1924,7 @@ final class Reproductor {
         if !registrada, escuchado >= umbral { registrarEscucha(forzar: true) }
         // Como la web: tras 20 s de escucha se guarda la canción para tenerla sin conexión, pero solo cuando
         // ya bajó completa, para no competir con lo que suena ni con la siguiente.
-        if escuchado >= 20, !guardadaAlEscuchar, actualCompleta, let c = actual {
+        if escuchado >= 20, !guardadaAlEscuchar, vistaPrevia == nil, actualCompleta, let c = actual {
             guardadaAlEscuchar = true
             Descargas.compartido.guardarAlEscucharla(c)
         }
@@ -1818,7 +1960,7 @@ final class Reproductor {
 
     /// Registra en el servidor que se escuchó la canción (después de 30 s o la mitad).
     private func registrarEscucha(forzar: Bool = false) {
-        guard let c = actual, !registrada else { return }
+        guard let c = actual, !registrada, vistaPrevia == nil else { return }   // probar una transición no es escuchar
         let umbral = duracion > 0 ? min(30, duracion * 0.5) : 30
         guard forzar || escuchado >= umbral else { return }
         registrada = true
@@ -1829,7 +1971,7 @@ final class Reproductor {
 
     /// Avisa a los amigos lo que estás escuchando.
     private func avisarActividad() {
-        guard let c = actual else { return }
+        guard let c = actual, vistaPrevia == nil else { return }
         let cuerpo: [String: Any] = ["cancionId": c.id, "sonando": jugador.rate > 0]
         Task { try? await API.hacer("POST", "/api/actividad", cuerpo) }
     }
