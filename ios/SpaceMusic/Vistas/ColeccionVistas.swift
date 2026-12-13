@@ -543,8 +543,8 @@ struct PlaylistVista: View {
         .confirmationDialog("¿Salir de esta playlist?", isPresented: $confirmarSalir, titleVisibility: .visible) {
             Button("Salir", role: .destructive) { Task { await salirDeColaborar() } }
         } message: { Text("Ya no la verás en tu biblioteca ni podrás agregar canciones.") }
-        .sheet(item: $transicionAbierta) { x in
-            if let mix, let p = playlist, x.id + 1 < p.canciones.count { EditorTransicion(mix: mix, canciones: p.canciones, i: x.id) }
+        .fullScreenCover(item: $transicionAbierta) { x in
+            if let mix, let p = playlist, x.id + 1 < p.canciones.count { EditorTransicionVista(mix: mix, canciones: p.canciones, i: x.id) }
         }
         .confirmationDialog("¿Borrar esta playlist?", isPresented: $confirmarBorrar, titleVisibility: .visible) {
             Button("Borrar", role: .destructive) { Task { await borrar() } }
@@ -640,9 +640,9 @@ struct PlaylistVista: View {
                     EstadoVista(icono: "music.note.list", titulo: "Playlist vacía",
                                 texto: "Agrega canciones desde el menú … de cualquier canción.")
                 } else {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: mix?.activo == true ? 4 : 10) {
                         ForEach(Array(p.canciones.enumerated()), id: \.element.id) { i, c in
-                            FilaCancion(cancion: c) {
+                            FilaCancion(cancion: c, mezcla: mix?.activo == true ? DatosMezcla(analisis: mix?.analisis[c.id], duracion: c.duracionSegundos) : nil) {
                                 Reproductor.compartido.reproducir(p.canciones, desde: i, contexto: "playlist")
                             }
                             .contextMenu {
