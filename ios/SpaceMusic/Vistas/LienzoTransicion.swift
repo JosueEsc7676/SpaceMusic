@@ -237,8 +237,10 @@ struct LienzoTransicion: View {
 
     private func lineaTiempo(x0: CGFloat, porSegundo: CGFloat, ancho: CGFloat) -> some View {
         TimelineView(.animation(paused: !sonando)) { _ in
+            // Se lee aquí (no dentro del dibujo): así cada cuadro cambia el valor y el Canvas se vuelve a pintar
+            let ahora = sonando ? posicion() : nil
             Canvas { ctx, size in
-                guard sonando, let s = posicion() else { return }
+                guard let s = ahora else { return }
                 let x = min(ancho - 2, max(2, x0 + CGFloat(s) * porSegundo))
                 ctx.fill(Path(roundedRect: CGRect(x: x - 1.25, y: 0, width: 2.5, height: size.height), cornerRadius: 1.25), with: .color(.white))
                 ctx.fill(Path(ellipseIn: CGRect(x: x - 4, y: 0, width: 8, height: 8)), with: .color(.white))
