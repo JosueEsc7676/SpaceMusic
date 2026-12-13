@@ -209,7 +209,7 @@ struct EditorTransicionVista: View {
                 }
                 .padding(.horizontal)
             }
-            .onAppear { lector.scrollTo(actual, anchor: .center) }
+            .onAppear { if !["auto", TransicionDJ.personalizada].contains(actual) { lector.scrollTo(actual, anchor: .center) } }
         }
         .disabled(!mix.editable)
     }
@@ -285,7 +285,7 @@ struct EditorTransicionVista: View {
             .animation(.snappy, value: pieza)
             .accessibilityHidden(true)
         }
-        .frame(height: 388)
+        .containerRelativeFrame(.vertical) { alto, _ in min(430, alto * 0.54) }
         .padding(.bottom, 6)
     }
 

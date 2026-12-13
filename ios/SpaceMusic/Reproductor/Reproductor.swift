@@ -1586,7 +1586,7 @@ final class Reproductor {
 
     /// Suena la transición tal como se ve en el editor, desde unos segundos antes. Si algo tarda en cargar, se
     /// reintenta una vez con más margen.
-    func escucharTransicion(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double = 3.5) {
+    func escucharTransicion(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double = 4.5) {
         guard remoto == nil, controlExterno == nil, contexto != "juntos-oyente" else {
             Avisos.compartido.mostrar("Para escuchar la transición, la música debe sonar solo en este iPhone")
             return
@@ -1639,7 +1639,8 @@ final class Reproductor {
     var posicionPrevia: Double? {
         guard let v = vistaPrevia else { return nil }
         let r = v.plan.ritmo > 0 ? v.plan.ritmo : 1
-        if mezclador.currentItem != nil, mezclador.rate > 0 {
+        // El mezclador ya tiene su velocidad puesta un momento antes de tomar el relevo: solo manda si el principal ya paró
+        if mezclador.currentItem != nil, mezclador.rate > 0, mezclando != nil || jugador.rate == 0 {
             let t = mezclador.currentTime().seconds
             return t.isFinite ? (t - v.plan.salida) / r : nil
         }

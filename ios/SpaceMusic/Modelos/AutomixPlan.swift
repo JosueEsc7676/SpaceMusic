@@ -184,7 +184,7 @@ enum AutomixPlan {
         if e == "mezcla" || e == "filtro" || e == "fundido" || libre {
             let fin = durA - 0.5
             if o.salida == nil && fin - salida < Double(compases) * barraA {
-                salida = max(compasAntes(A, fin - Double(compases) * barraA), durA * 0.55)
+                salida = max(compasAntes(A, fin - Double(compases) * barraA), alCompas(A, durA * 0.55))
             }
             let quedan = Int((fin - salida) / barraA)
             compases = max(libre ? 1 : 4, min(compases, quedan))
