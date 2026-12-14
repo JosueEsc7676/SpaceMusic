@@ -167,6 +167,7 @@ struct MiniReproductor: View {
     @State private var r = Reproductor.compartido
     @State private var biblioteca = Biblioteca.compartida
     @State private var dispositivos = false
+    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
 
     var body: some View {
         if let c = r.actual {
@@ -174,7 +175,7 @@ struct MiniReproductor: View {
                 HStack(spacing: 5) {
                     Button { Navegacion.compartida.reproductorAbierto = true } label: {
                         HStack(spacing: 10) {
-                            Portada(ruta: c.portadaUrl, tamano: 42, radio: 6)
+                            PortadaSuave(ruta: c.portadaUrl, tamano: 42, radio: 6)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(c.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                                 if let d = r.remoto {
@@ -223,8 +224,9 @@ struct MiniReproductor: View {
                 .padding(.vertical, 8)
                 ProgressView(value: r.duracion > 0 ? min(r.tiempo / r.duracion, 1) : 0)
                     .progressViewStyle(.linear)
-                    .tint(.white)
+                    .tint(r.mezclando != nil ? .mint : .white)
                     .scaleEffect(x: 1, y: 0.6)
+                    .modifier(Parpadeo(activo: r.mezclando != nil && !reducirMovimiento))
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
             }

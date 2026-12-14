@@ -25,6 +25,7 @@ struct ReproductorVista: View {
     @State private var estiloBloqueo = false
     @State private var acerca = false
     @State private var pedidoDJ = false
+    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
 
     var body: some View {
         GeometryReader { espacio in
@@ -45,14 +46,6 @@ struct ReproductorVista: View {
             }
             .frame(width: espacio.size.width, height: espacio.size.height, alignment: .top)
             .overlay { if radio.alAire { presentacionDJ } }
-            .overlay(alignment: .top) {
-                if let mezcla = r.mezclando, !radio.alAire {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Label("Automix · " + mezcla.cancion.nombre, systemImage: "waveform.path").font(.caption.weight(.semibold)).lineLimit(1)
-                        ProgressView(value: r.progresoMezcla).tint(.mint)
-                    }.padding(12).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 24).padding(.top, 34).allowsHitTesting(false)
-                }
-            }
             .overlay(alignment: .top) { agarradera }
             // Sonando con el DJ: la pastilla «DJ · Nova» queda arriba (tocar = cambiar de onda; mantener = pedirle algo)
             .background(alignment: .top) {
@@ -196,7 +189,7 @@ struct ReproductorVista: View {
             Group {
                 switch panel {
                 case .portada:
-                    Portada(ruta: c.portadaUrl, tamano: max(0, min(tamano.height - 40, tamano.width * 0.42)), radio: 12)
+                    PortadaSuave(ruta: c.portadaUrl, tamano: max(0, min(tamano.height - 40, tamano.width * 0.42)), radio: 12)
                         .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
                         .gesture(gestoArrastre(cambiarCancion: true))
                 case .letra: LetraCompleta().mask(desvanecido)
@@ -223,7 +216,7 @@ struct ReproductorVista: View {
         ZStack(alignment: .top) {
             colores.fondo
             if panel != .portada || horizontal {
-                ImagenRemota(ruta: r.actual?.portadaUrl)
+                ImagenSuave(ruta: r.actual?.portadaUrl)
                     .frame(width: ancho, height: alto)
                     .blur(radius: 70)
                     .opacity(0.5)
@@ -231,7 +224,7 @@ struct ReproductorVista: View {
                 LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
             } else {
                 let altoArte = max(ancho, alto - ocupadoAbajo + 80)
-                ImagenRemota(ruta: r.actual?.portadaUrl, pixeles: 900)
+                ImagenSuave(ruta: r.actual?.portadaUrl, pixeles: 900)
                     .frame(width: ancho, height: altoArte)
                     .clipped()
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
@@ -267,6 +260,8 @@ struct ReproductorVista: View {
                 }
                 .buttonStyle(.plain)
             }
+            .contentTransition(.opacity)
+            .animation(.easeInOut(duration: 0.6), value: c.id)
             .frame(maxWidth: .infinity, alignment: .leading)
             botonAcerca
             botonFavorito(c)
@@ -277,7 +272,7 @@ struct ReproductorVista: View {
 
     private func cabeceraCompacta(_ c: Cancion) -> some View {
         HStack(spacing: 14) {
-            Portada(ruta: c.portadaUrl, tamano: 64, radio: 8)
+            PortadaSuave(ruta: c.portadaUrl, tamano: 64, radio: 8)
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
                 .onTapGesture { withAnimation(.spring(duration: 0.4)) { panel = .portada } }
                 .accessibilityAddTraits(.isButton)
@@ -496,14 +491,20 @@ struct ReproductorVista: View {
         let total = max(r.duracion, 1)
         let valor = min(max(arrastrando ?? r.tiempo, 0), total)
         let activa = arrastrando != nil
+        let mezcla = r.mezclando != nil
         return VStack(spacing: 6) {
             GeometryReader { g in
                 let ancho = max(g.size.width, 1)
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
-                    Capsule().fill(.white.opacity(activa ? 1 : 0.8))
+                    // Mientras dos canciones se mezclan, la barra parpadea
+                    Capsule().fill(mezcla && !activa ? AnyShapeStyle(Color.mint) : AnyShapeStyle(.white.opacity(activa ? 1 : 0.8)))
+                        .shadow(color: .mint.opacity(mezcla && !activa ? 0.9 : 0), radius: 6)
+                        .modifier(Parpadeo(activo: mezcla && !activa && !reducirMovimiento))
                         .frame(width: ancho * valor / total)
                 }
+                .animation(.easeInOut(duration: 0.6), value: r.actual?.id)
+                .animation(.easeInOut(duration: 0.4), value: mezcla)
                 .frame(height: activa ? 12 : 7)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -526,7 +527,7 @@ struct ReproductorVista: View {
         }
         .accessibilityElement()
         .accessibilityLabel("Posición")
-        .accessibilityValue("\(Formato.duracion(Int(r.tiempo))) de \(Formato.duracion(Int(r.duracion)))")
+        .accessibilityValue("\(Formato.duracion(Int(r.tiempo))) de \(Formato.duracion(Int(r.duracion)))" + (mezcla ? ", mezclando dos canciones" : ""))
         .accessibilityAdjustableAction { direccion in
             switch direccion {
             case .increment: r.buscar(min(r.tiempo + 10, r.duracion))
@@ -563,7 +564,7 @@ struct ReproductorVista: View {
         guard let imagen = await CacheImagenes.compartida.imagen(reducida), !Task.isCancelled else { return }
         let nuevos = await Task.detached(priority: .userInitiated) { ColoresPortada.calcular(imagen) }.value
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.6)) { colores = nuevos }
+        withAnimation(.easeInOut(duration: max(0.6, ImagenSuave.duracion))) { colores = nuevos }
     }
 }
 

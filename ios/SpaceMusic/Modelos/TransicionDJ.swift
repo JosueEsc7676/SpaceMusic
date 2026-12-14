@@ -50,7 +50,8 @@ enum PiezaDJ: String, CaseIterable, Identifiable {
             .init(id: "suave", nombre: "Relevo suave", desc: "Sube la nueva y, en la mitad, se va la otra"),
             .init(id: "entrada", nombre: "Entrada gradual", desc: "La nueva sube poco a poco bajo la que sale"),
             .init(id: "salida", nombre: "Salida gradual", desc: "La nueva entra completa y la otra se apaga"),
-            .init(id: "corte", nombre: "Corte", desc: "Cambio seco en la mitad de la mezcla")]
+            .init(id: "corte", nombre: "Corte", desc: "Cambio seco en la mitad de la mezcla"),
+            .init(id: TransicionDJ.puente, nombre: "Puente", desc: "Entre una y otra suenan solo tus samples")]
         case .ecualizador: [
             .init(id: "ninguno", nombre: "Ninguno", desc: "Sin cambios de tono"),
             .init(id: "graves", nombre: "Cambio de graves", desc: "El bajo y el bombo pasan de una a otra en la mitad"),
@@ -106,7 +107,7 @@ extension PiezasDJ {
     /// Combinación al azar pero siempre válida, para el botón «Sorpréndeme».
     static func aleatoria() -> PiezasDJ {
         var p = PiezasDJ()
-        p.volumen = PiezaDJ.volumen.opciones.map(\.id).randomElement() ?? "cruzado"
+        p.volumen = PiezaDJ.volumen.opciones.map(\.id).filter { $0 != TransicionDJ.puente }.randomElement() ?? "cruzado"
         p.ecualizador = ["ninguno", "graves", "medios", "agudos", "completo"].randomElement() ?? "ninguno"
         p.filtro = ["ninguno", "ninguno", "apagar", "abrir", "cruce", "subida"].randomElement() ?? "ninguno"
         p.efecto = ["ninguno", "ninguno", "ninguno", "eco", "ecoCorto", "ecoLargo", "reverberacion"].randomElement() ?? "ninguno"
@@ -136,6 +137,7 @@ struct EstiloPropio: Codable, Identifiable, Hashable {
 
 enum TransicionDJ {
     static let personalizada = "personalizada"
+    static let puente = "puente"
 
     /// A qué piezas equivale cada estilo de un toque (punto de partida al personalizarlo).
     static func piezas(de estilo: String) -> PiezasDJ {
@@ -179,6 +181,10 @@ enum TransicionDJ {
             let paso = limite((s - L / 2) / 0.03)
             A.ganancia = Float(1 - paso)
             B.ganancia = Float(paso)
+        case puente:
+            // Un cuarto con la que sale, la mitad solo con los samples y un cuarto con la que entra
+            A.ganancia = Float(1 - limite((s - L / 4) / 0.03))
+            B.ganancia = Float(limite((s - L * 0.75) / 0.03))
         default:
             A.ganancia = baja(k)
             B.ganancia = sube(k)
@@ -207,7 +213,7 @@ enum TransicionDJ {
         if p.filtro == "subida" { A.pasaAltos = Float(20 * pow(1600.0 / 20, k)) }
 
         // Los efectos recogen el último tiempo de la que sale (en el corte, justo antes de la mitad)
-        let salida = p.volumen == "corte" ? L / 2 : L
+        let salida = p.volumen == "corte" ? L / 2 : p.volumen == puente ? L / 4 : L
         switch p.efecto {
         case "eco", "ecoCorto", "ecoLargo":
             A.retardo = Float(b * (p.efecto == "ecoCorto" ? 0.25 : p.efecto == "ecoLargo" ? 1 : 0.75))

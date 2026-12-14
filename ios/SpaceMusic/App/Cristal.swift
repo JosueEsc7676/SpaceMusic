@@ -47,6 +47,7 @@ struct MiniReproductorCristal: View {
     @State private var r = Reproductor.compartido
     @State private var biblioteca = Biblioteca.compartida
     @State private var dispositivos = false
+    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
     @Environment(\.tabViewBottomAccessoryPlacement) private var lugar
 
     var body: some View {
@@ -55,17 +56,12 @@ struct MiniReproductorCristal: View {
             HStack(spacing: compacto ? 6 : 8) {
                 Button { Navegacion.compartida.reproductorAbierto = true } label: {
                     HStack(spacing: 10) {
-                        Portada(ruta: c.portadaUrl, tamano: compacto ? 26 : 34, radio: compacto ? 5 : 7)
+                        PortadaSuave(ruta: c.portadaUrl, tamano: compacto ? 26 : 34, radio: compacto ? 5 : 7)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(c.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                             if !compacto {
                                 if let d = r.remoto {
                                     Label("En \(d.nombre)", systemImage: "hifispeaker.fill").font(.caption).lineLimit(1)
-                                } else if let m = r.mezclando {
-                                    // Automix: mientras mezcla lo dice, como Apple Music
-                                    Label("Automix · \(AutomixPlan.nombre(m.estilo))", systemImage: "arrow.triangle.merge")
-                                        .font(.caption.weight(.semibold)).foregroundStyle(.pink).lineLimit(1)
-                                        .modifier(Parpadeo(activo: true))
                                 } else {
                                     Text(c.artista).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
@@ -112,6 +108,19 @@ struct MiniReproductorCristal: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
+            // Solo durante una mezcla: la barra de avance parpadea al pie
+            .overlay(alignment: .bottom) {
+                if r.mezclando != nil, r.duracion > 0 {
+                    GeometryReader { g in
+                        Capsule().fill(.mint).frame(width: max(3, g.size.width * min(1, r.tiempo / r.duracion)))
+                            .modifier(Parpadeo(activo: !reducirMovimiento))
+                    }
+                    .frame(height: 2.5).padding(.horizontal, 22)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                }
+            }
+            .animation(.easeInOut(duration: 0.4), value: r.mezclando != nil)
             .sheet(isPresented: $dispositivos) { DispositivosVista() }
             .gesture(DragGesture(minimumDistance: 20).onEnded { g in
                 if g.translation.width < -60 { r.siguiente() }

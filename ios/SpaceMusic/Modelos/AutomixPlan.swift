@@ -35,7 +35,11 @@ struct TransicionMezcla: Codable, Hashable {
     var filtro: String?
     var efecto: String?
     var bucle: Int?
-    var vacia: Bool { (estilo == nil || estilo == "auto") && compases == nil && salida == nil && entrada == nil && tempo == nil }
+    /// Trozos de canciones que suenan durante la mezcla (con cualquier estilo).
+    var samples: [SampleDJ]?
+    var vacia: Bool {
+        (estilo == nil || estilo == "auto") && compases == nil && salida == nil && entrada == nil && tempo == nil && (samples ?? []).isEmpty
+    }
 
     /// Las piezas con que suena: las elegidas a mano o las equivalentes al estilo.
     func piezas(estiloReal: String) -> PiezasDJ {
@@ -93,6 +97,7 @@ enum AutomixPlan {
         var nivelA: Double = 1
         var nivelB: Double = 1
         var piezas = PiezasDJ()
+        var samples: [SampleDJ] = []
         /// Segundos reales que dura la mezcla.
         var largo: Double { Double(compases) * barra }
     }
@@ -216,8 +221,12 @@ enum AutomixPlan {
             compases = max(libre ? 1 : 4, min(compases, quedan))
         }
         let (nivelA, nivelB) = niveles(A.energia, B.energia)
+        let samples = o.samples ?? []
+        var piezas = o.piezas(estiloReal: e)
+        // El puente solo tiene sentido con samples: sin ellos quedaría en silencio
+        if piezas.volumen == TransicionDJ.puente, samples.isEmpty { piezas.volumen = "cruzado" }
         return Plan(estilo: e, compases: compases, salida: salida, entrada: entrada, ritmo: ritmo, barra: barraA / ritmo,
-                    tempoOk: tempoOk, tono: tono, auto: auto, nivelA: nivelA, nivelB: nivelB, piezas: o.piezas(estiloReal: e))
+                    tempoOk: tempoOk, tono: tono, auto: auto, nivelA: nivelA, nivelB: nivelB, piezas: piezas, samples: samples)
     }
 
     /// Por qué suena así esta transición, en palabras (para mostrarlo en el editor).

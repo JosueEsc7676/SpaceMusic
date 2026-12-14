@@ -27,6 +27,7 @@ struct EditorTransicionVista: View {
     @State private var estilos: [EstiloPropio] = EstiloPropio.cargar()
     @State private var pidiendoNombre = false
     @State private var nombreEstilo = ""
+    @State private var samplesAbierto = false
     @State private var reproductor = Reproductor.compartido
     @State private var avisos = Avisos.compartido
     @AppStorage("mixEscucharAlCambiarV2") private var alCambiar = false
@@ -105,6 +106,16 @@ struct EditorTransicionVista: View {
             tareaOir?.cancel()
             repetir = false
             reproductor.cerrarPrevia()
+            BotonesSamples.compartido.cerrar()
+        }
+        .sheet(isPresented: $samplesAbierto) {
+            if let A = mix.analisis[a.id], let B = mix.analisis[b.id] {
+                let p = AutomixPlan.planear(A, B, t)
+                SamplesVista(mix: mix, a: a, b: b, A: A, B: B, plan: p, puedeDeshacer: !pasos.isEmpty,
+                             cambiar: { l, puente in ponerSamples(l, puente: puente) },
+                             alternarPrevia: { alternar(p) },
+                             escuchar: { paradaManual = false; reproductor.escucharTransicion(a, b, p) }, deshacer: deshacer)
+            }
         }
         .sensoryFeedback(.selection, trigger: t.estilo)
         .confirmationDialog("¿Salir sin guardar los cambios?", isPresented: $confirmarSalir, titleVisibility: .visible) {
@@ -227,7 +238,8 @@ struct EditorTransicionVista: View {
             HStack(spacing: 10) {
                 menuDuracion(A, p)
                 Button { alternar(p) } label: {
-                    Label(reproductor.previaSonando ? "Detener" : "Escuchar", systemImage: reproductor.previaSonando ? "stop.fill" : "play.fill")
+                    Label(reproductor.previaSonando ? "Detener" : reproductor.preparandoPrevia ? "Cargando" : "Escuchar",
+                          systemImage: reproductor.previaSonando || reproductor.preparandoPrevia ? "stop.fill" : "play.fill")
                         .font(.subheadline.weight(.bold)).foregroundStyle(.black)
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .contentTransition(.symbolEffect(.replace))
@@ -421,8 +433,21 @@ struct EditorTransicionVista: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if q != .bucle { Divider().overlay(Tema.linea).padding(.leading, 32) }
+                Divider().overlay(Tema.linea).padding(.leading, 32)
             }
+            Button { samplesAbierto = true } label: {
+                HStack(spacing: 12) {
+                    Capsule().fill(SamplesVista.color).frame(width: 4, height: 18)
+                    Text("Samples").font(.body.weight(.medium))
+                    Spacer()
+                    Text(p.samples.isEmpty ? "Ninguno" : p.samples.count == 1 ? "1 trozo" : "\(p.samples.count) trozos")
+                        .font(.subheadline).foregroundStyle(p.samples.isEmpty ? Tema.secundario : Tema.texto)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario)
+                }
+                .padding(.horizontal, 16).frame(height: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Tema.tarjeta))
         .padding(.horizontal)
@@ -449,7 +474,9 @@ struct EditorTransicionVista: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(AutomixPlan.explicacion(A, B, p))
             if t.estilo == TransicionDJ.personalizada {
-                Text("En la web y en Android esta transición se oye como un fundido simple.")
+                Text("En la web y en Android esta transición se oye como un fundido simple" + (p.samples.isEmpty ? "." : ", sin los samples."))
+            } else if !p.samples.isEmpty {
+                Text("En la web y en Android esta transición se oye sin los samples.")
             }
         }
         .font(.caption).foregroundStyle(Tema.secundario)
@@ -491,7 +518,7 @@ struct EditorTransicionVista: View {
             Divider().overlay(Tema.linea)
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(q.opciones) { o in
+                    ForEach(q.opciones.filter { $0.id != TransicionDJ.puente || !p.samples.isEmpty }) { o in
                         opcion(o, activa: q.valor(p.piezas) == o.id) {
                             var x = p.piezas
                             q.poner(o.id, en: &x)
@@ -534,6 +561,21 @@ struct EditorTransicionVista: View {
                 x.entrada = p.entrada
             }
             x.personalizar(piezas)
+        }
+    }
+
+    /// Los samples cuentan desde el inicio de la mezcla: al poner el primero se fijan sus puntos y su duración.
+    private func ponerSamples(_ l: [SampleDJ], puente: Bool) {
+        guard let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
+        let p = AutomixPlan.planear(A, B, t)
+        cambio { x in
+            if !l.isEmpty { x.compases = p.compases; x.salida = p.salida; x.entrada = p.entrada }
+            x.samples = l.isEmpty ? nil : l
+            if puente {
+                var q = p.piezas
+                q.volumen = TransicionDJ.puente; q.bucle = 0; q.ecualizador = "ninguno"; q.filtro = "ninguno"
+                x.personalizar(q)
+            }
         }
     }
 
@@ -637,7 +679,7 @@ struct EditorTransicionVista: View {
 
     private func alternar(_ p: AutomixPlan.Plan) {
         tareaOir?.cancel()
-        if reproductor.previaSonando {
+        if reproductor.previaSonando || reproductor.preparandoPrevia {
             paradaManual = true
             reproductor.detenerPrevia()
         } else {

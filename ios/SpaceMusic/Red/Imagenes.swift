@@ -118,6 +118,70 @@ struct ImagenRemota: View {
     }
 }
 
+/// La portada de lo que suena: al cambiar de canción la nueva aparece sobre la anterior, sin golpe ni hueco gris.
+/// Si las canciones se están mezclando, el cambio es más lento, como la propia mezcla.
+struct ImagenSuave: View {
+    let ruta: String?
+    var pixeles = 640
+    @State private var imagen: UIImage?
+    @State private var anterior: UIImage?
+    @State private var nivel = 1.0
+    @State private var vuelta = 0
+
+    /// Segundos del fundido en este momento.
+    @MainActor static var duracion: Double { Reproductor.compartido.cambioMezclado ? 2.8 : 0.55 }
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                if imagen == nil {
+                    LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note").font(.title2).foregroundStyle(.white.opacity(0.35))
+                }
+                if let anterior { capa(anterior, g.size).opacity(imagen == nil ? 1 - nivel : 1) }
+                if let imagen { capa(imagen, g.size).opacity(nivel) }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
+        }
+        .task(id: ruta.map { CacheImagenes.rutaReducida($0, pixeles: pixeles) }) {
+            var nueva: UIImage?
+            if let ruta, !ruta.isEmpty {
+                let r = CacheImagenes.rutaReducida(ruta, pixeles: pixeles)
+                if let i = CacheImagenes.compartida.enMemoria(r) { nueva = i } else { nueva = await CacheImagenes.compartida.imagen(r) }
+            }
+            guard !Task.isCancelled, nueva !== imagen else { return }
+            cambiar(nueva)
+        }
+    }
+
+    private func capa(_ i: UIImage, _ t: CGSize) -> some View {
+        Image(uiImage: i).resizable().scaledToFill().frame(width: t.width, height: t.height)
+    }
+
+    private func cambiar(_ nueva: UIImage?) {
+        guard let previa = imagen else { imagen = nueva; nivel = 1; return }
+        anterior = previa
+        imagen = nueva
+        nivel = 0
+        vuelta += 1
+        let k = vuelta
+        withAnimation(.easeInOut(duration: Self.duracion)) { nivel = 1 } completion: { if k == vuelta { anterior = nil } }
+    }
+}
+
+/// Portada cuadrada de la canción que suena, con el cambio suave.
+struct PortadaSuave: View {
+    let ruta: String?
+    let tamano: CGFloat
+    var radio: CGFloat = 8
+    var body: some View {
+        ImagenSuave(ruta: ruta, pixeles: tamano <= 60 ? 160 : 640)
+            .frame(width: tamano, height: tamano)
+            .clipShape(RoundedRectangle(cornerRadius: radio, style: .continuous))
+    }
+}
+
 /// Portada cuadrada con esquinas redondeadas.
 struct Portada: View {
     let ruta: String?

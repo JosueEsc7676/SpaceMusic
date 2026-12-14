@@ -392,7 +392,7 @@ struct LienzoTransicion: View {
 
     // MARK: Onda
 
-    private static func valores(_ an: AnalisisMezcla, _ onda: OndaDetalle?, _ desde: Double, _ hasta: Double) -> (Double, Double, Double) {
+    static func valores(_ an: AnalisisMezcla, _ onda: OndaDetalle?, _ desde: Double, _ hasta: Double) -> (Double, Double, Double) {
         if let onda {
             guard let v = onda.pico(desde, hasta) else { return (0, 0, 0) }
             return (v.graves, v.medios, v.agudos)

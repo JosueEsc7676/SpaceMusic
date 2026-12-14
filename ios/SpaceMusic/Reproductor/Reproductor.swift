@@ -1243,6 +1243,8 @@ final class Reproductor {
     @ObservationIgnored private weak var ultimoIntentoMezcla: AVPlayerItem?
     @ObservationIgnored private var intentosMezcla = 0
     private(set) var mezclando: MezclaEnCurso?
+    /// El cambio de canción de ahora mismo viene de una mezcla (para que la portada también cambie despacio).
+    var cambioMezclado: Bool { mezclando != nil || tareaMezcla != nil }
     @ObservationIgnored private var analisisMezcla: [Int: AnalisisMezcla] = [:]
     @ObservationIgnored private var pidiendoMezcla: Set<Int> = []
     @ObservationIgnored private let mezclador = AVPlayer()
@@ -1329,6 +1331,11 @@ final class Reproductor {
                                     tempoOk: false, tono: 0.5, auto: true)
         }
         let r = Double(max(0.5, jugador.rate))
+        // Los samples se preparan con tiempo: hay que traer cada canción y cortarla
+        if !plan.samples.isEmpty, (plan.salida - t) / r < 100, EstudioSamples.compartido.lista(plan) == nil {
+            let p = plan
+            Task { await EstudioSamples.compartido.capa(p) }
+        }
         guard (plan.salida - previo - t) / r < 22, (plan.salida - t) / r > 2.2 else { return }
         mezclaPara = item
         let p = plan, pr = previo
@@ -1394,11 +1401,16 @@ final class Reproductor {
         }
         // Platos de las tres: la actual (para la «subida»), su copia en el mezclador y la siguiente
         let platoA = PlatoDJ.de(item)
+        // La portada de la que entra, ya en memoria: el fundido no espera a la red
+        if let ruta = cB.portadaUrl, !ruta.isEmpty {
+            Task { for px in [160, 640, 900] { _ = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: px)) } }
+        }
         guard let copia = elemento(para: c) else { return false }
         copia.preferredForwardBufferDuration = 20
         let platoCopia = await conPlato(copia)
         let platoB = await conPlato(sig)
         platoB.neutro()
+        platoB.capa = nil
         mezclador.automaticallyWaitsToMinimizeStalling = false
         mezclador.volume = 0
         mezclador.replaceCurrentItem(with: copia)
@@ -1458,10 +1470,14 @@ final class Reproductor {
         jugador.automaticallyWaitsToMinimizeStalling = false
         let largo = max(0.2, Double(p.compases) * p.barra)
         let beat = p.barra / 4
+        let audioSamples = p.samples.isEmpty ? nil : EstudioSamples.compartido.lista(p)
+        var piezas = p.piezas
+        // Sin samples listos el puente dejaría un silencio: se funden como siempre
+        if piezas.volumen == TransicionDJ.puente, audioSamples == nil { piezas.volumen = "cruzado" }
         var ganInicial: Float = ["mezcla": 0, "filtro": 0, "fundido": 0][p.estilo] ?? 1
         if personal {
             var a0 = ValoresDJ(), b0 = ValoresDJ()
-            TransicionDJ.curvas(p.piezas, s: 0, largo: largo, beat: beat, A: &a0, B: &b0)
+            TransicionDJ.curvas(piezas, s: 0, largo: largo, beat: beat, A: &a0, B: &b0)
             var b1 = b0
             b1.ganancia *= Float(p.nivelB)
             ganInicial = b1.ganancia
@@ -1476,6 +1492,7 @@ final class Reproductor {
         if p.entrada > 0.3, p.entrada < Double(cB.duracionSegundos) * 0.5 { _ = await buscarExacto(sig, p.entrada) }
         mezclando = MezclaEnCurso(estilo: p.estilo, cancion: cB)
         let entradaReal = p.entrada > 0.3 && p.entrada < Double(cB.duracionSegundos) * 0.5 ? p.entrada : 0
+        if let audioSamples { platoB.capa = CapaSamples(inicio: entradaReal, audio: audioSamples, muestreo: EstudioSamples.muestreo) }
         if hSalida - ahoraHost() > 0.03 {
             jugador.setRate(1, time: CMTime(seconds: entradaReal, preferredTimescale: 44_100),
                             atHostTime: CMTime(seconds: hSalida, preferredTimescale: 1_000_000_000))
@@ -1494,14 +1511,15 @@ final class Reproductor {
             let k = max(0, min(1, s / largo))
             if abs(progresoMezcla - k) >= 0.01 { progresoMezcla = k }
             var a = platoCopia.leer(), b = platoB.leer()
-            if personal { TransicionDJ.curvas(p.piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
+            if personal { TransicionDJ.curvas(piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
             else { Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b) }
             // Niveles parejos, siempre poco a poco para que no salte el volumen
             let nivel = AutomixPlan.nivelesEn(p, k: k)
             a.ganancia *= Float(nivel.a)
             b.ganancia *= Float(nivel.b)
             // Si las dos suenan juntas, un mismo margen evita que la suma sature (lo aplica el tap, una sola vez)
-            let suma = Double(a.ganancia * a.ganancia + b.ganancia * b.ganancia)
+            let extra = audioSamples == nil ? 0 : SampleDJ.presencia(p.samples, s: s, beat: beat)
+            let suma = Double(a.ganancia * a.ganancia + b.ganancia * b.ganancia) + extra * extra
             ParametrosTap.compartidos.fijarHeadroom(Float(min(1, 1 / max(1, suma.squareRoot()))))
             platoCopia.fijar { $0 = a }
             platoB.fijar { $0 = b }
@@ -1591,6 +1609,8 @@ final class Reproductor {
     /// Mientras se edita una transición: solo esas dos canciones, sin contar como escucha ni tocar la cola guardada.
     private(set) var vistaPrevia: VistaPreviaMezcla?
     private(set) var previaSonando = false
+    /// Armando los samples antes de empezar la prueba.
+    private(set) var preparandoPrevia = false
     @ObservationIgnored private var tareaPrevia: Task<Void, Never>?
     private struct RespaldoPrevia {
         let cola: [Cancion], original: [Cancion], indice: Int, contexto: String, playlist: Int?, tiempo: Double, sonaba: Bool
@@ -1605,13 +1625,31 @@ final class Reproductor {
             return
         }
         guard !SinServidor.compartido.activo else { Avisos.compartido.mostrar("Sin servidor no se puede escuchar la transición"); return }
+        tareaPrevia?.cancel()
+        preparandoPrevia = false
+        if !plan.samples.isEmpty, EstudioSamples.compartido.lista(plan) == nil {
+            // Primero se arman los samples: si no, la prueba empezaría sin ellos
+            if previaSonando { detenerPrevia() }
+            preparandoPrevia = true
+            tareaPrevia = Task { @MainActor [weak self] in
+                let listos = await EstudioSamples.compartido.capa(plan)
+                guard let self, !Task.isCancelled else { return }
+                self.preparandoPrevia = false
+                if listos == nil { Avisos.compartido.mostrar("No se pudieron cargar los samples; suena la mezcla sin ellos") }
+                self.arrancarPrevia(a, b, plan, margen: margen)
+            }
+            return
+        }
+        arrancarPrevia(a, b, plan, margen: margen)
+    }
+
+    private func arrancarPrevia(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double) {
         if vistaPrevia == nil {
             registrarEscucha()
             guardarEstado()
             respaldoPrevia = cola.isEmpty ? nil : RespaldoPrevia(cola: cola, original: ordenOriginal, indice: indice, contexto: contexto,
                                                                  playlist: playlistMezcla, tiempo: tiempo, sonaba: intencionSonar)
         }
-        tareaPrevia?.cancel()
         let barraA = plan.barra * plan.ritmo
         let previo = plan.ritmo != 1 ? 2 * barraA : plan.estilo == "subida" ? min(Double(plan.compases) * barraA, 6) : 0
         let misma = vistaPrevia?.a.id == a.id && vistaPrevia?.b.id == b.id && actual?.id == a.id && listaParaBuscar
@@ -1663,6 +1701,7 @@ final class Reproductor {
     }
 
     func detenerPrevia() {
+        if preparandoPrevia { tareaPrevia?.cancel(); tareaPrevia = nil; preparandoPrevia = false }
         guard vistaPrevia != nil else { return }
         tareaPrevia?.cancel(); tareaPrevia = nil
         previaSonando = false
@@ -1673,6 +1712,7 @@ final class Reproductor {
 
     /// Al cerrar el editor vuelve la música que había, en el mismo punto.
     func cerrarPrevia() {
+        if preparandoPrevia { detenerPrevia() }
         guard vistaPrevia != nil else { return }
         detenerPrevia()
         registrada = true   // lo que sonó en la prueba no cuenta como escucha
@@ -1700,7 +1740,17 @@ final class Reproductor {
         soltarMezclador()
         ParametrosTap.compartidos.fijarHeadroom(1)
         jugador.automaticallyWaitsToMinimizeStalling = true
-        if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
+        if let it = jugador.currentItem {
+            let plato = PlatoDJ.de(it)
+            plato.neutro()
+            // Los ecos de los samples terminan de sonar y luego se libera su memoria
+            if let capa = plato.capa {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(AudioSamples.cola + 1))
+                    if plato.capa === capa { plato.capa = nil }
+                }
+            }
+        }
         if !locutorActivo { jugador.volume = Float(volumen) }
         progresoMezcla = 0
         mezclando = nil
@@ -1718,7 +1768,7 @@ final class Reproductor {
         soltarMezclador()
         ParametrosTap.compartidos.fijarHeadroom(1)
         jugador.automaticallyWaitsToMinimizeStalling = true
-        if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
+        if let it = jugador.currentItem { PlatoDJ.de(it).neutro(); PlatoDJ.de(it).capa = nil }
         if jugador.rate > 0, jugador.rate != 1 { jugador.rate = 1 }
         progresoMezcla = 0
         mezclando = nil

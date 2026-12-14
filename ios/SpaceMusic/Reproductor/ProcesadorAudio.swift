@@ -206,8 +206,6 @@ final class ContextoTap {
         if v.reverberacion > 0.001 { salaActiva = true }
         let retardo = max(1, min(Int(muestreo * 2) - 1, Int(Double(v.retardo) * muestreo)))
         let g0 = gananciaPrevia, g1 = v.ganancia
-        let m0 = margenPrevio
-        let m1 = AutomixPlan.suavizarMargen(m0, hacia: ParametrosTap.compartidos.leerHeadroom(), segundos: Double(cuadros) / muestreo)
         for (c, buffer) in lista.enumerated() {
             guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
@@ -236,15 +234,24 @@ final class ContextoTap {
                 vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
             }
             if conSala { salas[c].sumar(datos, n) }
-            // Dos platos a la vez no deben saturar: el mismo margen para los dos
-            if m0 < 0.9999 || m1 < 0.9999 {
-                var inicio = m0, paso = (m1 - m0) / Float(n)
-                vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
-            }
         }
         if eco, let tam = ecos.first?.count, tam > 0 { posEco = (posEco + cuadros) % tam }
         gananciaPrevia = g1
+    }
+
+    /// Dos platos (y los samples) a la vez no deben saturar: el mismo margen para todo, y siempre poco a poco.
+    private func aplicarMargen(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int) {
+        let m0 = margenPrevio
+        let m1 = AutomixPlan.suavizarMargen(m0, hacia: ParametrosTap.compartidos.leerHeadroom(), segundos: Double(cuadros) / muestreo)
         margenPrevio = m1
+        guard m0 < 0.9999 || m1 < 0.9999 else { return }
+        for buffer in lista {
+            guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let n = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+            guard n > 0 else { continue }
+            var inicio = m0, paso = (m1 - m0) / Float(n)
+            vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
+        }
     }
 
     /// Coeficientes RBJ (los mismos tipos de filtro que BiquadFilterNode de la web).
@@ -294,6 +301,8 @@ final class ContextoTap {
             plato.bucle?.procesar(lista, cuadros: cuadros, inicio: inicio,
                                   paso: paso.flatMap { (0.4...2.5).contains($0 * muestreo) ? $0 : nil } ?? 1 / muestreo)
             aplicarPlato(lista, cuadros: cuadros, plato.leer())
+            plato.capa?.sumar(lista, cuadros: cuadros, inicio: inicio, muestreoSalida: muestreo)
+            aplicarMargen(lista, cuadros: cuadros)
         }
         var suma: Float = 0
         for (c, buffer) in lista.enumerated() {
@@ -376,6 +385,61 @@ final class BucleDJ: @unchecked Sendable {
     }
 }
 
+/// Los samples de una transición, ya preparados en una sola pista. Se suman dentro del audio de la canción que entra,
+/// contando desde el segundo exacto en que entra: así nunca se separan de ella, ni con altavoces Bluetooth.
+final class CapaSamples: @unchecked Sendable {
+    private let inicio: Double, muestreo: Double
+    private let izq: [Float], der: [Float]
+    private var posicion: Double?
+    private var entrada: Float = 1
+
+    /// `inicio`: segundo de la canción que entra donde empieza la mezcla.
+    init(inicio: Double, audio: [[Float]], muestreo: Double) {
+        self.inicio = inicio
+        self.muestreo = muestreo
+        izq = audio.first ?? []
+        der = audio.count > 1 ? audio[1] : izq
+    }
+
+    func sumar(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int, inicio t0: Double?, muestreoSalida: Double) {
+        guard let t0, cuadros > 0, muestreoSalida > 0, izq.count > 1, der.count == izq.count else { return }
+        let debido = (t0 - inicio) * muestreo, avance = muestreo / muestreoSalida
+        var p: Double
+        // Se sigue contando muestra a muestra; solo se recoloca si la canción saltó
+        if let q = posicion, abs(q - debido) < muestreo * 0.03 { p = q } else {
+            p = avance == 1 ? debido.rounded() : debido
+            entrada = p > 0 ? 0 : 1   // si se suma a medio camino, entra sin chasquido
+        }
+        let n = cuadros
+        defer { posicion = p + Double(n) * avance }
+        guard p + Double(n) * avance > 0, p < Double(izq.count) else { return }
+        let g0 = entrada, sube = Float(1 / (0.01 * muestreoSalida))
+        for (c, buffer) in lista.enumerated() where c < 2 {
+            guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let k = min(n, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+            let x = c == 0 ? izq : der
+            let mono = lista.count == 1
+            x.withUnsafeBufferPointer { x in
+                der.withUnsafeBufferPointer { d in
+                    var g = g0
+                    for i in 0..<k {
+                        let q = p + Double(i) * avance
+                        guard q >= 0 else { continue }
+                        let j = Int(q)
+                        guard j + 1 < x.count else { break }
+                        let f = Float(q - Double(j))
+                        var v = x[j] + (x[j + 1] - x[j]) * f
+                        if mono { v = (v + d[j] + (d[j + 1] - d[j]) * f) / 2 }
+                        datos[i] += v * g
+                        if g < 1 { g = min(1, g + sube) }
+                    }
+                }
+            }
+        }
+        entrada = min(1, g0 + sube * Float(n))
+    }
+}
+
 /// Reverberación sencilla (Schroeder: 4 peines y 2 pasa-todo) para alejar la canción que sale.
 final class ReverberacionDJ {
     private var peines: [[Float]], pasos: [[Float]]
@@ -424,6 +488,12 @@ final class PlatoDJ: @unchecked Sendable {
     private var v = Valores()
     private var _enUso = false
     private var _bucle: BucleDJ?
+    private var _capa: CapaSamples?
+    /// Samples que suenan con esta canción (la que entra) durante la mezcla.
+    var capa: CapaSamples? {
+        get { candado.lock(); defer { candado.unlock() }; return _capa }
+        set { candado.lock(); let anterior = _capa; _capa = newValue; candado.unlock(); _ = anterior }
+    }
     var bucle: BucleDJ? {
         get { candado.lock(); defer { candado.unlock() }; return _bucle }
         set { candado.lock(); let anterior = _bucle; _bucle = newValue; candado.unlock(); _ = anterior }

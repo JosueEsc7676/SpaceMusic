@@ -95,6 +95,7 @@ final class MixPlaylist {
             var x = t
             x.salida = transiciones[clave]?.salida
             x.entrada = transiciones[clave]?.entrada
+            x.samples = transiciones[clave]?.samples   // cada transición conserva los suyos
             if x.vacia { transiciones.removeValue(forKey: clave) } else { transiciones[clave] = x }
         }
         guardar()
@@ -116,6 +117,7 @@ final class MixPlaylist {
                 }
                 if let n = v.bucle { x["bucle"] = n }
             }
+            if let l = v.samples, !l.isEmpty { x["samples"] = l.map(\.json) }
             cuerpo[k] = x
         }
         revision += 1
@@ -125,6 +127,19 @@ final class MixPlaylist {
             guard numero == revision else { return }
             do { try await enviar(["transiciones": cambios]) } catch { Avisos.compartido.mostrar("No se pudo guardar el Mix. Vuelve a aplicar el cambio.") }
         }
+    }
+
+    /// Análisis de una canción que no está en la playlist (para sacarle samples). Si falta, se espera hasta un minuto.
+    func traerAnalisis(de id: Int) async -> Bool {
+        for _ in 0..<12 {
+            if let a = analisis[id] { return a.esValido }
+            guard let a: AnalisisMezcla = try? await API.get("/api/canciones/\(id)/mezcla") else { return false }
+            if a.preparando != true { analisis[id] = a; return a.esValido }
+            if a.disponible == false { return false }
+            try? await Task.sleep(for: .seconds(5))
+            if Task.isCancelled { return false }
+        }
+        return false
     }
 
     /// Pide la onda detallada (la primera vez el servidor tarda unos segundos en calcularla).
