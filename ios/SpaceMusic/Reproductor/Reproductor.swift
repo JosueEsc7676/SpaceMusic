@@ -1462,10 +1462,14 @@ final class Reproductor {
         if personal {
             var a0 = ValoresDJ(), b0 = ValoresDJ()
             TransicionDJ.curvas(p.piezas, s: 0, largo: largo, beat: beat, A: &a0, B: &b0)
-            let b1 = b0
+            var b1 = b0
+            b1.ganancia *= Float(p.nivelB)
             ganInicial = b1.ganancia
             platoB.fijar { $0 = b1 }
-        } else { platoB.fijar { $0.ganancia = ganInicial; if p.estilo == "mezcla" { $0.graves = -30; $0.agudos = -6 } else if p.estilo == "filtro" { $0.pasaAltos = 1400 } else if p.estilo == "eco" { $0.graves = -30 } } }
+        } else {
+            ganInicial *= Float(p.nivelB)
+            platoB.fijar { $0.ganancia = ganInicial; if p.estilo == "mezcla" { $0.graves = -30; $0.agudos = -6 } else if p.estilo == "filtro" { $0.pasaAltos = 1400 } else if p.estilo == "eco" { $0.graves = -30 } }
+        }
         jugador.advanceToNextItem()
         guard jugador.currentItem === sig else { soltarMezclador(); return true }
         jugador.rate = 0
@@ -1492,12 +1496,20 @@ final class Reproductor {
             var a = platoCopia.leer(), b = platoB.leer()
             if personal { TransicionDJ.curvas(p.piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
             else { Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b) }
+            // Niveles parejos: la corrección de la que entra se va quitando al final, para que no salte el volumen
+            a.ganancia *= Float(p.nivelA)
+            b.ganancia *= Float(1 + (p.nivelB - 1) * (1 - k))
+            // Si las dos suenan juntas, un mismo margen evita que la suma sature (lo aplica el tap, una sola vez)
+            let suma = Double(a.ganancia * a.ganancia + b.ganancia * b.ganancia)
+            ParametrosTap.compartidos.fijarHeadroom(Float(min(1, 1 / max(1, suma.squareRoot()))))
             platoCopia.fijar { $0 = a }
             platoB.fijar { $0 = b }
             if !platoCopia.enUso { mezclador.volume = Float(volumen) * a.ganancia }
             if !platoB.enUso { jugador.volume = Float(volumen) * b.ganancia } else if !locutorActivo { jugador.volume = Float(volumen) }
             try? await Task.sleep(for: .milliseconds(personal ? 15 : 30))
         }
+        // La mezcla ya terminó: la canción que sigue suena a su volumen normal
+        ParametrosTap.compartidos.fijarHeadroom(1)
         let cola = personal ? TransicionDJ.cola(p.piezas, barra: p.barra) : 0
         if cola > 0, !Task.isCancelled, intencionSonar, jugador.currentItem === sig {
             // La nueva ya suena normal; de la otra solo queda la cola del efecto
@@ -1685,6 +1697,7 @@ final class Reproductor {
     private func terminarMezcla() {
         tareaMezcla = nil
         soltarMezclador()
+        ParametrosTap.compartidos.fijarHeadroom(1)
         jugador.automaticallyWaitsToMinimizeStalling = true
         if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
         if !locutorActivo { jugador.volume = Float(volumen) }
@@ -1702,6 +1715,7 @@ final class Reproductor {
         tareaMezcla?.cancel(); tareaMezcla = nil
         tareaTempo?.cancel(); tareaTempo = nil
         soltarMezclador()
+        ParametrosTap.compartidos.fijarHeadroom(1)
         jugador.automaticallyWaitsToMinimizeStalling = true
         if let it = jugador.currentItem { PlatoDJ.de(it).neutro() }
         if jugador.rate > 0, jugador.rate != 1 { jugador.rate = 1 }

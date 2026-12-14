@@ -2,39 +2,59 @@ import SwiftUI
 
 /// Editor de la transición entre dos canciones de una playlist con Mix: las dos ondas sincronizadas, estilos de un
 /// toque y, por separado, volumen, ecualizador, filtro, efectos y bucles. Se escucha aquí mismo; nada se guarda
-/// hasta tocar «Guardar» y al cerrar vuelve la música que sonaba.
+/// hasta tocar «Guardar» y al cerrar vuelve la música que sonaba. Con las flechas de arriba se pasa a la transición
+/// anterior o siguiente, y con el pellizco se acerca la onda para afinar mezclas largas.
 struct EditorTransicionVista: View {
     let mix: MixPlaylist
     let canciones: [Cancion]
-    let i: Int
 
+    @State private var indice: Int
     @State private var t: TransicionMezcla
-    private let inicial: TransicionMezcla
+    @State private var inicial: TransicionMezcla
     @State private var pasos: [TransicionMezcla] = []
     @State private var pieza: PiezaDJ?
     @State private var personal: PiezasDJ?
     @State private var elegida = LienzoTransicion.Pista.b
+    @State private var zoom = 1.0
+    @State private var centro = 0.5
     @State private var confirmarSalir = false
     @State private var confirmarTodas = false
+    @State private var confirmarCambio = false
+    @State private var irA: Int?
     @State private var tareaOir: Task<Void, Never>?
+    @State private var repetir = false
+    @State private var paradaManual = false
+    @State private var estilos: [EstiloPropio] = EstiloPropio.cargar()
+    @State private var pidiendoNombre = false
+    @State private var nombreEstilo = ""
     @State private var reproductor = Reproductor.compartido
     @State private var avisos = Avisos.compartido
     @AppStorage("mixEscucharAlCambiarV2") private var alCambiar = false
+    @AppStorage("mixAjustarTiempoV1") private var ajustar = true
     @Environment(\.dismiss) private var cerrar
 
     init(mix: MixPlaylist, canciones: [Cancion], i: Int, pieza: PiezaDJ? = nil) {
         self.mix = mix
         self.canciones = canciones
-        self.i = i
-        let guardada = mix.transiciones["\(canciones[i].id)-\(canciones[i + 1].id)"] ?? TransicionMezcla()
-        inicial = guardada
+        let k = min(max(0, i), max(0, canciones.count - 2))
+        let guardada: TransicionMezcla
+        if canciones.count > k + 1 {
+            guardada = mix.transiciones["\(canciones[k].id)-\(canciones[k + 1].id)"] ?? TransicionMezcla()
+        } else {
+            guardada = TransicionMezcla()
+        }
+        _indice = State(initialValue: k)
         _t = State(initialValue: guardada)
+        _inicial = State(initialValue: guardada)
         _pieza = State(initialValue: pieza)
     }
 
-    private var a: Cancion { canciones[i] }
-    private var b: Cancion { canciones[i + 1] }
+    private var i: Int { min(max(indice, 0), max(0, canciones.count - 2)) }
+    private var a: Cancion { canciones[min(i, max(0, canciones.count - 1))] }
+    private var b: Cancion { canciones[min(i + 1, max(0, canciones.count - 1))] }
     private var cambiada: Bool { t != inicial && !(t.vacia && inicial.vacia) }
+    private var puedeAnterior: Bool { i > 0 }
+    private var puedeSiguiente: Bool { i + 1 < canciones.count - 1 }
 
     private static let estilosRapidos = ["auto", "fundido", "subida", "mezcla", "filtro", "eco", "corte"]
     private static let duraciones = [32, 16, 8, 4, 2, 1]
@@ -65,9 +85,28 @@ struct EditorTransicionVista: View {
             .animation(.spring(duration: 0.3), value: avisos.texto)
         }
         .preferredColorScheme(.dark)
-        .task { await mix.pedirOnda(a.id) }
-        .task { await mix.pedirOnda(b.id) }
-        .onDisappear { tareaOir?.cancel(); reproductor.cerrarPrevia() }
+        .task(id: "\(a.id)-\(b.id)") {
+            await mix.pedirOnda(a.id)
+            await mix.pedirOnda(b.id)
+        }
+        .onChange(of: reproductor.previaSonando) { _, sonando in
+            guard !sonando, repetir, !paradaManual else { return }
+            guard let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
+            let plan = AutomixPlan.planear(A, B, t)
+            let saliente = a, entrante = b
+            tareaOir?.cancel()
+            tareaOir = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, repetir, !reproductor.previaSonando else { return }
+                reproductor.escucharTransicion(saliente, entrante, plan)
+            }
+        }
+        .onDisappear {
+            tareaOir?.cancel()
+            repetir = false
+            reproductor.cerrarPrevia()
+        }
+        .sensoryFeedback(.selection, trigger: t.estilo)
         .confirmationDialog("¿Salir sin guardar los cambios?", isPresented: $confirmarSalir, titleVisibility: .visible) {
             Button("Descartar cambios", role: .destructive) { cerrar() }
             Button("Guardar") { guardar() }
@@ -80,6 +119,25 @@ struct EditorTransicionVista: View {
                 cerrar()
             }
         } message: { Text("Reemplaza el estilo y la duración de cada una. Los puntos de salida y entrada no cambian.") }
+        .confirmationDialog("¿Guardar los cambios de esta transición?", isPresented: $confirmarCambio, titleVisibility: .visible) {
+            Button("Guardar y seguir") {
+                guardarSilencioso()
+                if let d = irA { moverA(d) }
+                irA = nil
+            }
+            Button("Descartar y seguir", role: .destructive) {
+                if let d = irA { moverA(d) }
+                irA = nil
+            }
+            Button("Cancelar", role: .cancel) { irA = nil }
+        } message: { Text("Solo cambia la transición que estás editando.") }
+        .alert("Guardar estilo", isPresented: $pidiendoNombre) {
+            TextField("Nombre del estilo", text: $nombreEstilo)
+            Button("Guardar") { guardarEstiloActual() }
+            Button("Cancelar", role: .cancel) { nombreEstilo = "" }
+        } message: {
+            Text("Se guarda como está ahora: volumen, ecualizador, filtro, efectos y bucle.")
+        }
     }
 
     // MARK: Barra
@@ -89,18 +147,31 @@ struct EditorTransicionVista: View {
             Button { if cambiada { confirmarSalir = true } else { cerrar() } } label: { Image(systemName: "xmark") }
                 .accessibilityLabel("Cerrar")
         }
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: 16) {
+                Button { pedirIr(i - 1) } label: { Image(systemName: "chevron.left") }
+                    .disabled(!puedeAnterior)
+                    .accessibilityLabel("Transición anterior")
+                Text("\(i + 1) de \(max(1, canciones.count - 1))")
+                    .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Tema.secundario)
+                Button { pedirIr(i + 1) } label: { Image(systemName: "chevron.right") }
+                    .disabled(!puedeSiguiente)
+                    .accessibilityLabel("Transición siguiente")
+            }
+        }
         if mix.editable {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { deshacer() } label: { Image(systemName: "arrow.uturn.backward") }
+                    .disabled(pasos.isEmpty)
+                    .accessibilityLabel("Deshacer")
                 Menu {
-                    Button { deshacer() } label: { Label("Deshacer", systemImage: "arrow.uturn.backward") }.disabled(pasos.isEmpty)
                     Button { cambio { $0 = TransicionMezcla() } } label: { Label("Volver a automática", systemImage: "sparkles") }.disabled(t.vacia)
                     Button { confirmarTodas = true } label: { Label("Aplicar a toda la playlist", systemImage: "square.stack.3d.down.right") }
                     Divider()
+                    Toggle(isOn: $ajustar) { Label("Ajustar al tiempo", systemImage: "metronome") }
                     Toggle(isOn: $alCambiar) { Label("Escuchar al cambiar", systemImage: "ear") }
                 } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Más opciones")
-            }
-            ToolbarItem(placement: .confirmationAction) {
                 Button("Guardar") { guardar() }.bold().tint(.mint).disabled(!cambiada)
             }
         }
@@ -117,6 +188,7 @@ struct EditorTransicionVista: View {
                     if pieza == nil {
                         cancion(b, B)
                         fichas(p)
+                        explicacion(A, B, p)
                         if mix.editable { filasPiezas(p) } else {
                             Text("Solo quien edita la playlist puede cambiar sus transiciones.").font(.footnote).foregroundStyle(Tema.secundario)
                         }
@@ -146,7 +218,8 @@ struct EditorTransicionVista: View {
     private func ondas(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: AutomixPlan.Plan) -> some View {
         VStack(spacing: 12) {
             LienzoTransicion(A: A, B: B, ondaA: mix.ondas[a.id], ondaB: mix.ondas[b.id], plan: p, sonando: reproductor.previaSonando,
-                             editable: mix.editable, elegida: $elegida, posicion: { reproductor.posicionPrevia }, mover: { pista, s in
+                             editable: mix.editable, ajustar: ajustar, elegida: $elegida, zoom: $zoom, centro: $centro,
+                             posicion: { reproductor.posicionPrevia }, mover: { pista, s in
                 cambio { x in
                     if pista == .a { x.salida = s } else { x.entrada = s }
                 }
@@ -156,12 +229,29 @@ struct EditorTransicionVista: View {
                 Button { alternar(p) } label: {
                     Label(reproductor.previaSonando ? "Detener" : "Escuchar", systemImage: reproductor.previaSonando ? "stop.fill" : "play.fill")
                         .font(.subheadline.weight(.bold)).foregroundStyle(.black)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 132, height: 42)
+                        .frame(width: 108, height: 42)
                         .background(Capsule().fill(.white))
                 }
                 .buttonStyle(.plain)
+                Button { repetir.toggle() } label: {
+                    Image(systemName: repetir ? "repeat.1" : "repeat")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(repetir ? .black : Tema.texto)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(repetir ? Color.mint : Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(repetir ? "Repetir activado" : "Repetir la transición")
+                .accessibilityAddTraits(repetir ? .isSelected : [])
             }
+            HStack(spacing: 8) {
+                zoomControls(p)
+                Spacer(minLength: 4)
+                nudgeControls(A, B, p)
+            }
+            .padding(.horizontal, 4)
         }
     }
 
@@ -189,14 +279,79 @@ struct EditorTransicionVista: View {
 
     private func compases(_ n: Int) -> String { n == 1 ? "1 compás" : "\(n) compases" }
 
-    /// Estilos de un toque.
+    /// Acercar y alejar las ondas. El centro se mueve arrastrando la franja de tiempos.
+    private func zoomControls(_ p: AutomixPlan.Plan) -> some View {
+        let maxZoom = max(1, p.largo / max(2, p.barra))
+        return HStack(spacing: 6) {
+            botonZoom("minus.magnifyingglass", activo: zoom > 1.01) { zoom = max(1, zoom / 1.6) }
+                .accessibilityLabel("Alejar las ondas")
+            Text("\(zoom, specifier: "%.1f")×")
+                .font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(Tema.secundario)
+                .frame(minWidth: 32)
+            botonZoom("plus.magnifyingglass", activo: zoom < maxZoom - 0.01) { zoom = min(maxZoom, zoom * 1.6) }
+                .accessibilityLabel("Acercar las ondas")
+            if zoom > 1.01 {
+                botonZoom("arrow.counterclockwise", activo: true) { zoom = 1; centro = 0.5 }
+                    .accessibilityLabel("Ver la mezcla completa")
+            }
+        }
+    }
+
+    private func botonZoom(_ icono: String, activo: Bool, _ accion: @escaping () -> Void) -> some View {
+        Button(action: accion) {
+            Image(systemName: icono).font(.footnote.weight(.bold))
+                .foregroundStyle(activo ? Tema.texto : Tema.secundario)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!activo)
+    }
+
+    /// Afinar el punto de mezcla de 10 en 10 milisegundos, sin ajustar al tiempo.
+    private func nudgeControls(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: AutomixPlan.Plan) -> some View {
+        HStack(spacing: 6) {
+            Text(elegida == .a ? "Sale" : "Entra")
+                .font(.caption2.weight(.bold)).foregroundStyle(Tema.secundario)
+            botonFino("−10 ms") { moverFino(A, B, p, elegida, -0.01) }
+            botonFino("+10 ms") { moverFino(A, B, p, elegida, 0.01) }
+        }
+    }
+
+    private func botonFino(_ texto: String, _ accion: @escaping () -> Void) -> some View {
+        Button(action: accion) {
+            Text(texto).font(.caption2.weight(.bold)).monospacedDigit()
+                .foregroundStyle(Tema.texto)
+                .padding(.horizontal, 8).frame(height: 30)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!mix.editable)
+        .accessibilityLabel("Mover la canción \(texto)")
+    }
+
+    private func moverFino(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: AutomixPlan.Plan, _ pista: LienzoTransicion.Pista, _ d: Double) {
+        let base = pista == .a ? p.salida : p.entrada
+        let limite = pista == .a ? (A.duracion ?? base) : (B.duracion ?? base)
+        let nuevo = min(max(0, base + d), max(0, limite - 0.5))
+        guard nuevo != base else { return }
+        cambio { x in
+            if pista == .a { x.salida = nuevo } else { x.entrada = nuevo }
+        }
+    }
+
+    /// Estilos de un toque, tus estilos guardados y el azar.
     private func fichas(_ p: AutomixPlan.Plan) -> some View {
         let actual = t.estilo ?? "auto"
         return ScrollViewReader { lector in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ficha("Personalizada", "slider.vertical.3", actual == TransicionDJ.personalizada) {
-                        if actual != TransicionDJ.personalizada { personalizar(p, personal ?? p.piezas) }
+                        if actual != TransicionDJ.personalizada {
+                            personalizar(p, personal ?? p.piezas)
+                        } else {
+                            withAnimation(.snappy) { pieza = .volumen }
+                        }
                     }
                     .id(TransicionDJ.personalizada)
                     ForEach(Self.estilosRapidos, id: \.self) { e in
@@ -206,6 +361,28 @@ struct EditorTransicionVista: View {
                         }
                         .id(e)
                     }
+                    ForEach(estilos) { e in
+                        ficha(e.nombre, "star.fill", actual == TransicionDJ.personalizada && p.piezas == e.piezas) {
+                            personalizar(p, e.piezas)
+                            Avisos.compartido.mostrar("Estilo \(e.nombre)")
+                        }
+                        .contextMenu {
+                            Button("Eliminar \(e.nombre)", role: .destructive) {
+                                estilos.removeAll { $0.id == e.id }
+                                EstiloPropio.guardar(estilos)
+                            }
+                        }
+                        .id("estilo-\(e.id.uuidString)")
+                    }
+                    ficha("Guardar estilo", "plus", false) {
+                        nombreEstilo = ""
+                        pidiendoNombre = true
+                    }
+                    .id("guardar-estilo")
+                    ficha("Sorpréndeme", "dice", false) {
+                        personalizar(p, .aleatoria())
+                    }
+                    .id("sorprendeme")
                 }
                 .padding(.horizontal)
             }
@@ -218,7 +395,7 @@ struct EditorTransicionVista: View {
         Button(action: accion) {
             HStack(spacing: 7) {
                 if let icono { Image(systemName: icono).font(.footnote.weight(.bold)) }
-                Text(nombre).font(.subheadline.weight(.semibold))
+                Text(nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
             }
             .foregroundStyle(activa ? Color.black : Tema.texto)
             .padding(.horizontal, 16).frame(height: 40)
@@ -264,6 +441,19 @@ struct EditorTransicionVista: View {
         .disabled(!p.tempoOk || !mix.editable)
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Tema.tarjeta))
+        .padding(.horizontal)
+    }
+
+    /// Qué tan bien combinan las dos canciones y qué se va a hacer con ellas.
+    private func explicacion(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: AutomixPlan.Plan) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(AutomixPlan.explicacion(A, B, p))
+            if t.estilo == TransicionDJ.personalizada {
+                Text("En la web y en Android esta transición se oye como un fundido simple.")
+            }
+        }
+        .font(.caption).foregroundStyle(Tema.secundario)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
     }
 
@@ -336,6 +526,7 @@ struct EditorTransicionVista: View {
 
     /// Pasa a «Personalizada» partiendo de lo que se ve: la duración y los puntos de mezcla no se mueven.
     private func personalizar(_ p: AutomixPlan.Plan, _ piezas: PiezasDJ) {
+        personal = piezas
         cambio { x in
             if x.estilo != TransicionDJ.personalizada {
                 x.compases = p.compases
@@ -376,7 +567,16 @@ struct EditorTransicionVista: View {
     private func deshacer() {
         guard let x = pasos.popLast() else { return }
         t = x
+        Avisos.compartido.mostrar("Cambio deshecho")
         oirSiToca(x)
+    }
+
+    /// Guarda sin cerrar (al pasar a la transición anterior o siguiente).
+    private func guardarSilencioso() {
+        guard cambiada else { return }
+        mix.cambiar(a, b, t)
+        inicial = t
+        pasos = []
     }
 
     private func guardar() {
@@ -385,11 +585,65 @@ struct EditorTransicionVista: View {
         cerrar()
     }
 
+    private func guardarEstiloActual() {
+        guard let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
+        let plan = AutomixPlan.planear(A, B, t)
+        let nombre = nombreEstilo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nuevo = EstiloPropio(nombre: nombre.isEmpty ? "Mi estilo \(estilos.count + 1)" : nombre, piezas: plan.piezas)
+        if let idx = estilos.firstIndex(where: { $0.nombre.caseInsensitiveCompare(nuevo.nombre) == .orderedSame }) {
+            estilos[idx].piezas = nuevo.piezas
+        } else {
+            estilos.append(nuevo)
+            if estilos.count > 12 { estilos.removeFirst() }
+        }
+        EstiloPropio.guardar(estilos)
+        nombreEstilo = ""
+        Avisos.compartido.mostrar("Estilo guardado")
+    }
+
+    // MARK: Navegación entre transiciones
+
+    private func pedirIr(_ destino: Int) {
+        guard destino >= 0, destino < canciones.count - 1, destino != i else { return }
+        if cambiada {
+            irA = destino
+            confirmarCambio = true
+        } else {
+            moverA(destino)
+        }
+    }
+
+    private func moverA(_ destino: Int) {
+        guard destino >= 0, destino < canciones.count - 1 else { return }
+        tareaOir?.cancel()
+        tareaOir = nil
+        reproductor.detenerPrevia()
+        paradaManual = false
+        repetir = false
+        indice = destino
+        let clave = "\(canciones[destino].id)-\(canciones[destino + 1].id)"
+        let nueva = mix.transiciones[clave] ?? TransicionMezcla()
+        inicial = nueva
+        t = nueva
+        pasos = []
+        pieza = nil
+        personal = nil
+        elegida = .b
+        zoom = 1
+        centro = 0.5
+    }
+
     // MARK: Escuchar
 
     private func alternar(_ p: AutomixPlan.Plan) {
         tareaOir?.cancel()
-        if reproductor.previaSonando { reproductor.detenerPrevia() } else { reproductor.escucharTransicion(a, b, p) }
+        if reproductor.previaSonando {
+            paradaManual = true
+            reproductor.detenerPrevia()
+        } else {
+            paradaManual = false
+            reproductor.escucharTransicion(a, b, p)
+        }
     }
 
     /// Lo que suena siempre es lo que se ve: si se cambia algo mientras suena, vuelve a empezar (con una pausa breve
@@ -398,6 +652,7 @@ struct EditorTransicionVista: View {
         guard alCambiar || reproductor.previaSonando, let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
         let p = AutomixPlan.planear(A, B, nueva)
         tareaOir?.cancel()
+        paradaManual = false
         tareaOir = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
             if !Task.isCancelled { reproductor.escucharTransicion(a, b, p) }

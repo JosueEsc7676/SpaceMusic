@@ -69,6 +69,8 @@ final class ParametrosTap: @unchecked Sendable {
     private var _ganancias: [Float] = [0, 0, 0, 0, 0]
     private var _version = 0
     private var _nivel: Float = 0
+    /// Ganancia común para que dos canciones que se cruzan no saturen (1 = sin cambio).
+    private var _headroom: Float = 1
 
     func actualizar(activo: Bool, ganancias: [Float]) {
         candado.lock(); _activo = activo; _ganancias = ganancias; _version += 1; candado.unlock()
@@ -80,6 +82,16 @@ final class ParametrosTap: @unchecked Sendable {
     var nivel: Float {
         get { candado.lock(); defer { candado.unlock() }; return _nivel }
         set { candado.lock(); _nivel = newValue; candado.unlock() }
+    }
+    func fijarHeadroom(_ h: Float) {
+        let v = min(1, max(0.2, h))
+        candado.lock()
+        if abs(v - _headroom) > 0.001 { _headroom = v }
+        candado.unlock()
+    }
+    func leerHeadroom() -> Float {
+        candado.lock(); defer { candado.unlock() }
+        return _headroom
     }
 
     static func crearMezcla(_ pista: AVAssetTrack, plato: PlatoDJ? = nil) -> AVAudioMix? {
@@ -193,6 +205,7 @@ final class ContextoTap {
         if v.reverberacion > 0.001 { salaActiva = true }
         let retardo = max(1, min(Int(muestreo * 2) - 1, Int(Double(v.retardo) * muestreo)))
         let g0 = gananciaPrevia, g1 = v.ganancia
+        let headroom = ParametrosTap.compartidos.leerHeadroom()
         for (c, buffer) in lista.enumerated() {
             guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
@@ -221,6 +234,11 @@ final class ContextoTap {
                 vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
             }
             if conSala { salas[c].sumar(datos, n) }
+            // Dos platos a la vez no deben saturar: el mismo margen para los dos
+            if headroom < 0.999 {
+                var k = headroom
+                vDSP_vsmul(datos, 1, &k, datos, 1, vDSP_Length(n))
+            }
         }
         if eco, let tam = ecos.first?.count, tam > 0 { posEco = (posEco + cuadros) % tam }
         gananciaPrevia = g1

@@ -2,11 +2,12 @@ import XCTest
 @testable import ModelosSpaceMusic
 
 final class TransicionDJTests: XCTestCase {
-    private func analisis(bpm: Double, duracion: Double, salida: Double, entrada: Double) throws -> AnalisisMezcla {
+    private func analisis(bpm: Double, duracion: Double, salida: Double, entrada: Double, energia: Double? = nil) throws -> AnalisisMezcla {
         let p = 60 / bpm
         let compases = stride(from: 0.5, to: duracion - p * 4, by: p * 4).map { $0 }
-        let o: [String: Any] = ["valido": true, "duracion": duracion, "bpm": bpm, "periodo": p, "entrada": entrada, "salida": salida,
+        var o: [String: Any] = ["valido": true, "duracion": duracion, "bpm": bpm, "periodo": p, "entrada": entrada, "salida": salida,
                                 "camelot": "3A", "compases": compases, "graves": compases.map { _ in 0.8 }]
+        if let energia { o["energia"] = energia }
         return try JSONDecoder().decode(AnalisisMezcla.self, from: JSONSerialization.data(withJSONObject: o))
     }
 
@@ -79,5 +80,48 @@ final class TransicionDJTests: XCTestCase {
         let p = try XCTUnwrap(o.pico(0.5, 1.5))
         XCTAssertEqual(p.graves, 1); XCTAssertEqual(p.medios, 0.4, accuracy: 0.001); XCTAssertEqual(p.agudos, 0)
         XCTAssertNil(o.pico(5, 6)); XCTAssertNil(o.pico(-2, -1))
+    }
+
+    /// La canción más fuerte baja y la más suave sube un poco, sin pasarse de ±3 dB.
+    func testNivelesAcercanElVolumen() throws {
+        let fuerte = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0, energia: 0.9)
+        let suave = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0, energia: 0.3)
+        let p = AutomixPlan.planear(fuerte, suave)
+        XCTAssertLessThan(p.nivelA, 1)
+        XCTAssertGreaterThan(p.nivelB, 1)
+        XCTAssertGreaterThanOrEqual(p.nivelA, 0.75)
+        XCTAssertLessThanOrEqual(p.nivelB, 1.15)
+
+        // Sin energía en el análisis no se toca el volumen
+        let x = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0)
+        let y = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0)
+        XCTAssertEqual(AutomixPlan.planear(x, y).nivelA, 1)
+        XCTAssertEqual(AutomixPlan.planear(x, y).nivelB, 1)
+    }
+
+    func testEstiloAleatorioEsValido() {
+        for _ in 0..<200 {
+            let p = PiezasDJ.aleatoria()
+            XCTAssertTrue(PiezaDJ.volumen.opciones.contains { $0.id == p.volumen })
+            XCTAssertTrue(PiezaDJ.ecualizador.opciones.contains { $0.id == p.ecualizador })
+            XCTAssertTrue(PiezaDJ.filtro.opciones.contains { $0.id == p.filtro })
+            XCTAssertTrue(PiezaDJ.efecto.opciones.contains { $0.id == p.efecto })
+            XCTAssertTrue([0, 1, 2, 4, 8, 16].contains(p.bucle))
+        }
+    }
+
+    func testExplicacionDeLaTransicion() throws {
+        let A = try analisis(bpm: 104, duracion: 174, salida: 140, entrada: 0.5)
+        let B = try analisis(bpm: 107, duracion: 220, salida: 200, entrada: 9.5)
+        let texto = AutomixPlan.explicacion(A, B, AutomixPlan.planear(A, B))
+        XCTAssertTrue(texto.contains("104"))
+        XCTAssertTrue(texto.contains("107"))
+        XCTAssertTrue(texto.contains("tonos"))
+    }
+
+    func testPiezasSeGuardan() throws {
+        let p = PiezasDJ(volumen: "corte", ecualizador: "graves", filtro: "cruce", efecto: "eco", bucle: 4)
+        let datos = try JSONEncoder().encode(p)
+        XCTAssertEqual(try JSONDecoder().decode(PiezasDJ.self, from: datos), p)
     }
 }

@@ -89,6 +89,9 @@ enum AutomixPlan {
         var tempoOk: Bool
         var tono: Double
         var auto: Bool
+        /// Corrección de volumen para que las dos canciones se sientan parejas (1 = sin cambio).
+        var nivelA: Double = 1
+        var nivelB: Double = 1
         var piezas = PiezasDJ()
         /// Segundos reales que dura la mezcla.
         var largo: Double { Double(compases) * barra }
@@ -99,6 +102,15 @@ enum AutomixPlan {
         var r = y / x
         if r > 1.6 { r /= 2 } else if r < 0.62 { r *= 2 }
         return r
+    }
+
+    /// Niveles para acercar el volumen de las dos canciones (máximo ±3 dB) sin que una tape a la otra.
+    /// La energía del análisis es el RMS medio; si falta o es casi cero, no se toca nada.
+    static func niveles(_ a: Double?, _ b: Double?) -> (a: Double, b: Double) {
+        guard let a, let b, a > 0.01, b > 0.01 else { return (1, 1) }
+        let objetivo = (a + b) / 2
+        func factor(_ e: Double) -> Double { min(1.15, max(0.75, sqrt(objetivo / e))) }
+        return (factor(a), factor(b))
     }
 
     static func compatCamelot(_ a: String?, _ b: String?) -> Double {
@@ -189,7 +201,25 @@ enum AutomixPlan {
             let quedan = Int((fin - salida) / barraA)
             compases = max(libre ? 1 : 4, min(compases, quedan))
         }
+        let (nivelA, nivelB) = niveles(A.energia, B.energia)
         return Plan(estilo: e, compases: compases, salida: salida, entrada: entrada, ritmo: ritmo, barra: barraA / ritmo,
-                    tempoOk: tempoOk, tono: tono, auto: auto, piezas: o.piezas(estiloReal: e))
+                    tempoOk: tempoOk, tono: tono, auto: auto, nivelA: nivelA, nivelB: nivelB, piezas: o.piezas(estiloReal: e))
+    }
+
+    /// Por qué suena así esta transición, en palabras (para mostrarlo en el editor).
+    static func explicacion(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: Plan) -> String {
+        let x = Int((A.bpm ?? 0).rounded()), y = Int((B.bpm ?? 0).rounded())
+        var partes: [String] = []
+        if p.tempoOk {
+            partes.append(abs(p.ritmo - 1) < 0.002 ? "mismo tempo (\(y) bpm)" : "de \(x) a \(y) bpm sin cambiar el tono")
+        } else {
+            partes.append("tempos distintos (\(x) y \(y) bpm)")
+        }
+        partes.append(p.tono >= 0.85 ? "tonos compatibles" : p.tono >= 0.6 ? "tonos vecinos" : "tonos distintos")
+        if let ea = A.energia, let eb = B.energia, abs(ea - eb) >= 0.2 {
+            partes.append(ea > eb ? "la que entra es más suave" : "la que entra tiene más energía")
+        }
+        if p.auto { partes.append("elegida sola") }
+        return partes.joined(separator: " · ")
     }
 }

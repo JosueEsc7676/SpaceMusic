@@ -17,7 +17,7 @@ struct ValoresDJ: Equatable {
 }
 
 /// Piezas de una transición «Personalizada»: cada una se elige por separado en el editor.
-struct PiezasDJ: Equatable {
+struct PiezasDJ: Codable, Hashable {
     var volumen = "cruzado"
     var ecualizador = "ninguno"
     var filtro = "ninguno"
@@ -100,6 +100,38 @@ enum PiezaDJ: String, CaseIterable, Identifiable {
     }
 
     func nombreValor(_ p: PiezasDJ) -> String { opciones.first { $0.id == valor(p) }?.nombre ?? "Ninguno" }
+}
+
+extension PiezasDJ {
+    /// Combinación al azar pero siempre válida, para el botón «Sorpréndeme».
+    static func aleatoria() -> PiezasDJ {
+        var p = PiezasDJ()
+        p.volumen = PiezaDJ.volumen.opciones.map(\.id).randomElement() ?? "cruzado"
+        p.ecualizador = ["ninguno", "graves", "medios", "agudos", "completo"].randomElement() ?? "ninguno"
+        p.filtro = ["ninguno", "ninguno", "apagar", "abrir", "cruce", "subida"].randomElement() ?? "ninguno"
+        p.efecto = ["ninguno", "ninguno", "ninguno", "eco", "ecoCorto", "ecoLargo", "reverberacion"].randomElement() ?? "ninguno"
+        p.bucle = [0, 0, 0, 0, 1, 2, 4, 8].randomElement() ?? 0
+        return p
+    }
+}
+
+/// Estilo guardado a mano en el editor («Mis estilos»). Vive en el iPhone, no en el servidor.
+struct EstiloPropio: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var nombre: String
+    var piezas: PiezasDJ
+
+    private static let clave = "mixEstilosPropiosV1"
+
+    static func cargar() -> [EstiloPropio] {
+        guard let datos = UserDefaults.standard.data(forKey: clave),
+              let lista = try? JSONDecoder().decode([EstiloPropio].self, from: datos) else { return [] }
+        return lista
+    }
+
+    static func guardar(_ lista: [EstiloPropio]) {
+        if let datos = try? JSONEncoder().encode(lista) { UserDefaults.standard.set(datos, forKey: clave) }
+    }
 }
 
 enum TransicionDJ {

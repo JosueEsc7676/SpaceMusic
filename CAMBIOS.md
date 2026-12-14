@@ -1,3 +1,12 @@
+## Mejoras del editor de mezclas (13/12/2026)
+
+- Flechas ‹ › entre transiciones con «3 de 12» y aviso de guardar o descartar; deshacer a la vista en la barra.
+- Zoom de las ondas con pellizco y botones, desplazamiento de la franja de tiempos; al acercar aparecen los golpes.
+- «Ajustar al tiempo» apagable, ±10 ms para afinar la salida o la entrada y repetir la previa.
+- Explicación de la mezcla (tempo, tono, energía), estilos propios guardados en el iPhone, «Sorpréndeme» y aviso del fundido en web y Android.
+- Niveles por `energia` (±3 dB) y margen común al superponer para no saturar.
+- Pendiente de compilar en GitHub Actions y probar en un iPhone real. Sin publicar.
+
 ## 3.44 — DJ a mano y voz clara
 
 - DJ Sci-Fi en la primera fila derecha de accesos, debajo del Mix del día. Navegación nativa directa.
