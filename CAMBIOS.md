@@ -1,3 +1,11 @@
+## Samples en las mezclas, barra que parpadea y portadas con fundido (14/12/2026)
+
+- **Samples** (`SamplesDJ`, `EstudioSamples`, `SamplesVista`): trozos de 1 a 16 beats de la canción que sale, la que entra u otra de la biblioteca; suenan solo dentro de la mezcla. Se arman antes en una sola pista y se suman dentro del audio de la que entra (`CapaSamples`), exactos a la muestra.
+- Se adaptan al tempo sin cambiar el tono (WSOLA propio). Volumen, tono, repeticiones, al revés, eco, cortado y solo voz o solo música (en prueba, con el aislador de voz de Apple).
+- Ocho botones en vivo, ajustados a 1/4 de beat, y grabación sobre la mezcla. «Mis samples» (hasta 60, en el iPhone), «Sorpréndeme» y «Puente» (las dos canciones callan en el centro y solo suenan samples).
+- **Reproductor**: sin el cartel flotante de Automix; la barra de avance parpadea durante la mezcla (fija con «Reducir movimiento») y la portada cambia con un fundido (`ImagenSuave`).
+- Necesita el servidor 3.72 para guardar los samples. Web y Android tocan la mezcla sin ellos.
+
 ## iPhone 1.129: mezclas sin saltos de volumen (13/12/2026)
 
 - La canción que sale llega a su nivel durante el primer 30 % de la mezcla (`AutomixPlan.nivelesEn`); antes bajaba de golpe hasta 2,5 dB.
