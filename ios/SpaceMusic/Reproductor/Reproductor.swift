@@ -1496,9 +1496,10 @@ final class Reproductor {
             var a = platoCopia.leer(), b = platoB.leer()
             if personal { TransicionDJ.curvas(p.piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
             else { Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b) }
-            // Niveles parejos: la corrección de la que entra se va quitando al final, para que no salte el volumen
-            a.ganancia *= Float(p.nivelA)
-            b.ganancia *= Float(1 + (p.nivelB - 1) * (1 - k))
+            // Niveles parejos, siempre poco a poco para que no salte el volumen
+            let nivel = AutomixPlan.nivelesEn(p, k: k)
+            a.ganancia *= Float(nivel.a)
+            b.ganancia *= Float(nivel.b)
             // Si las dos suenan juntas, un mismo margen evita que la suma sature (lo aplica el tap, una sola vez)
             let suma = Double(a.ganancia * a.ganancia + b.ganancia * b.ganancia)
             ParametrosTap.compartidos.fijarHeadroom(Float(min(1, 1 / max(1, suma.squareRoot()))))

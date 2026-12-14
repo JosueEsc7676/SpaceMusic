@@ -99,6 +99,33 @@ final class TransicionDJTests: XCTestCase {
         XCTAssertEqual(AutomixPlan.planear(x, y).nivelB, 1)
     }
 
+    /// Al empezar la mezcla la que sale sigue a su volumen y al terminar la que entra ya está en el suyo, sin escalones.
+    func testNivelesEntranPocoAPoco() throws {
+        let fuerte = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0, energia: 0.9)
+        let suave = try analisis(bpm: 120, duracion: 200, salida: 150, entrada: 0, energia: 0.1)
+        let p = AutomixPlan.planear(fuerte, suave)
+        XCTAssertEqual(AutomixPlan.nivelesEn(p, k: 0).a, 1, accuracy: 0.0001)
+        XCTAssertEqual(AutomixPlan.nivelesEn(p, k: 0.3).a, p.nivelA, accuracy: 0.0001)
+        XCTAssertEqual(AutomixPlan.nivelesEn(p, k: 1).a, p.nivelA, accuracy: 0.0001)
+        XCTAssertEqual(AutomixPlan.nivelesEn(p, k: 0).b, p.nivelB, accuracy: 0.0001)
+        XCTAssertEqual(AutomixPlan.nivelesEn(p, k: 1).b, 1, accuracy: 0.0001)
+        for i in 0..<200 {
+            let x = AutomixPlan.nivelesEn(p, k: Double(i) / 200), y = AutomixPlan.nivelesEn(p, k: Double(i + 1) / 200)
+            XCTAssertLessThan(abs(x.a - y.a), 0.01)
+            XCTAssertLessThan(abs(x.b - y.b), 0.01)
+        }
+    }
+
+    func testMargenSinSaltos() {
+        // Un cruce de 30 ms casi no mueve el volumen; uno largo llega al margen completo y luego vuelve a 1
+        XCTAssertGreaterThan(AutomixPlan.suavizarMargen(1, hacia: 0.7, segundos: 0.03), 0.98)
+        var m: Float = 1
+        for _ in 0..<150 { m = AutomixPlan.suavizarMargen(m, hacia: 0.7, segundos: 0.01) }
+        XCTAssertEqual(m, 0.7, accuracy: 0.0001)
+        for _ in 0..<150 { m = AutomixPlan.suavizarMargen(m, hacia: 1, segundos: 0.01) }
+        XCTAssertEqual(m, 1, accuracy: 0.0001)
+    }
+
     func testEstiloAleatorioEsValido() {
         for _ in 0..<200 {
             let p = PiezasDJ.aleatoria()

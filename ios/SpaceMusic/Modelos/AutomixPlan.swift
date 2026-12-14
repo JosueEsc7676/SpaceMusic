@@ -113,6 +113,20 @@ enum AutomixPlan {
         return (factor(a), factor(b))
     }
 
+    /// Nivel de cada canción en el punto `k` (0 a 1) de la mezcla, sin escalones: la que sale llega a su nivel durante
+    /// el primer 30 % y la que entra vuelve a su volumen normal al final.
+    static func nivelesEn(_ p: Plan, k: Double) -> (a: Double, b: Double) {
+        let k = min(1, max(0, k)), x = min(1, k / 0.3)
+        return (1 + (p.nivelA - 1) * x * x * (3 - 2 * x), 1 + (p.nivelB - 1) * (1 - k))
+    }
+
+    /// Acerca el margen de volumen a su objetivo poco a poco (3 dB tardan cerca de un segundo): en un cambio brusco
+    /// de canción casi no se mueve y en una mezcla larga no se nota cuándo baja.
+    static func suavizarMargen(_ actual: Float, hacia objetivo: Float, segundos: Double) -> Float {
+        let paso = Float(max(0, segundos) * 0.3)
+        return actual + min(paso, max(-paso, objetivo - actual))
+    }
+
     static func compatCamelot(_ a: String?, _ b: String?) -> Double {
         func partes(_ s: String?) -> (Int, Character)? {
             guard let s, let l = s.last, l == "A" || l == "B", let n = Int(s.dropLast()) else { return nil }

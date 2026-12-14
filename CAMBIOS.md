@@ -1,3 +1,8 @@
+## iPhone 1.129: mezclas sin saltos de volumen (13/12/2026)
+
+- La canción que sale llega a su nivel durante el primer 30 % de la mezcla (`AutomixPlan.nivelesEn`); antes bajaba de golpe hasta 2,5 dB.
+- El margen contra la saturación se mueve poco a poco dentro del audio (`suavizarMargen`); antes bajaba hasta 3,5 dB en el golpe de «Subida», «Eco» y «Corte».
+
 ## Mejoras del editor de mezclas (13/12/2026)
 
 - Flechas ‹ › entre transiciones con «3 de 12» y aviso de guardar o descartar; deshacer a la vista en la barra.

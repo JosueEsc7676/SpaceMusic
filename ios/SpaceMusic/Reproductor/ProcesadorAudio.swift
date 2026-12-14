@@ -138,6 +138,7 @@ final class ContextoTap {
     private var retardosDJ: [[Float]] = []
     private var firmaDJ: [Float] = []
     private var gananciaPrevia: Float = 1
+    private var margenPrevio: Float = 1
     private var ecos: [[Float]] = []
     private var posEco = 0
     private var salas: [ReverberacionDJ] = []
@@ -205,7 +206,8 @@ final class ContextoTap {
         if v.reverberacion > 0.001 { salaActiva = true }
         let retardo = max(1, min(Int(muestreo * 2) - 1, Int(Double(v.retardo) * muestreo)))
         let g0 = gananciaPrevia, g1 = v.ganancia
-        let headroom = ParametrosTap.compartidos.leerHeadroom()
+        let m0 = margenPrevio
+        let m1 = AutomixPlan.suavizarMargen(m0, hacia: ParametrosTap.compartidos.leerHeadroom(), segundos: Double(cuadros) / muestreo)
         for (c, buffer) in lista.enumerated() {
             guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
@@ -235,13 +237,14 @@ final class ContextoTap {
             }
             if conSala { salas[c].sumar(datos, n) }
             // Dos platos a la vez no deben saturar: el mismo margen para los dos
-            if headroom < 0.999 {
-                var k = headroom
-                vDSP_vsmul(datos, 1, &k, datos, 1, vDSP_Length(n))
+            if m0 < 0.9999 || m1 < 0.9999 {
+                var inicio = m0, paso = (m1 - m0) / Float(n)
+                vDSP_vrampmul(datos, 1, &inicio, &paso, datos, 1, vDSP_Length(n))
             }
         }
         if eco, let tam = ecos.first?.count, tam > 0 { posEco = (posEco + cuadros) % tam }
         gananciaPrevia = g1
+        margenPrevio = m1
     }
 
     /// Coeficientes RBJ (los mismos tipos de filtro que BiquadFilterNode de la web).

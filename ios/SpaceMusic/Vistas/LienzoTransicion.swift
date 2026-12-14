@@ -238,8 +238,9 @@ struct LienzoTransicion: View {
             let s = s0 + (s1 - s0) * Double(i) / Double(n)
             TransicionDJ.curvas(plan.piezas, s: s, largo: L, beat: plan.barra / 4, A: &a, B: &b)
             let valores = esA ? a : b
-            // El nivel parejo se ve en la línea; en la que entra se quita poco a poco hasta el final
-            let nivel = esA ? plan.nivelA : 1 + (plan.nivelB - 1) * (1 - min(1, s / L))
+            // El nivel parejo se ve en la línea, igual que lo aplica el motor
+            let niveles = AutomixPlan.nivelesEn(plan, k: s / L)
+            let nivel = esA ? niveles.a : niveles.b
             let x = v.x(s)
             let eq = 1 + Double(min(valores.graves, valores.medios, valores.agudos)) / 26
             let altos = 1 - log(Double(valores.pasaAltos) / 20) / log(80.0)
