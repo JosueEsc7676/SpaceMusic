@@ -1,0 +1,57 @@
+# Temporal: capturas del editor de mezclas en el simulador, con datos inventados.
+name: Capturas
+on:
+  push:
+    branches: [capturas-prueba]
+permissions:
+  contents: write
+jobs:
+  capturas:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Todo
+        run: |
+          mkdir -p out w && set +e
+          (
+          python3 -m venv w/v && w/v/bin/pip -q install numpy
+          w/v/bin/python .github/capturas/servidor.py > out/servidor.log 2>&1 &
+          curl -fsSL -o w/onnxruntime_c_api.h https://raw.githubusercontent.com/microsoft/onnxruntime/v1.20.2/include/onnxruntime/core/session/onnxruntime_c_api.h
+          curl -fsSL -o w/onnxruntime_ep_c_api.h https://raw.githubusercontent.com/microsoft/onnxruntime/v1.20.2/include/onnxruntime/core/session/onnxruntime_ep_c_api.h || true
+          cd ios
+          sed -i '' 's/^@main//' SpaceMusic/App/SpaceMusicApp.swift
+          sed -i '' 's#"https://spacemusic.tail8ccfdf.ts.net"#"http://127.0.0.1:8099"#' SpaceMusic/Red/Sesion.swift
+          sed -i '' 's#^            n = total$#            n = total; NSLog("CAPTURA BUCLE n=\\(total) inicio=\\(inicio) t0=\\(t0) paso=\\(paso) salto=\\(salto)")#' SpaceMusic/Reproductor/ProcesadorAudio.swift
+          echo '#include "onnxruntime_c_api.h"
+          const OrtApiBase* ORT_API_CALL OrtGetApiBase(void) { return 0; }' > ../w/ort.c
+          sed -i '' 's#^            p = avance == 1 ? debido.rounded() : debido$#            p = avance == 1 ? debido.rounded() : debido; NSLog("CAPTURA CAPA empieza t0=\\(t0) inicio=\\(inicio) p=\\(p) muestras=\\(izq.count) avance=\\(avance)")#' SpaceMusic/Reproductor/ProcesadorAudio.swift
+          SDK=$(xcrun -sdk iphonesimulator --show-sdk-path)
+          xcrun -sdk iphonesimulator clang -target arm64-apple-ios26.0-simulator -I ../w -c ../w/ort.c -o ../w/ort.o
+          APP=../w/Capturas.app; mkdir -p $APP
+          time xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -sdk "$SDK" -swift-version 5 -parse-as-library -D DEBUG -Onone -wmo \
+            -module-name SpaceMusic -import-objc-header SpaceMusic/Puente-ONNX.h -Xcc -I../w $(find SpaceMusic -name '*.swift') ../.github/capturas/Capturas.swift ../w/ort.o -o $APP/SpaceMusic > ../out/swiftc.log 2>&1
+          cp SpaceMusic/Info.plist $APP/Info.plist
+          P="/usr/libexec/PlistBuddy"
+          for c in "Add :CFBundleIdentifier string com.prueba.capturas" "Add :CFBundleExecutable string SpaceMusic" "Add :CFBundleName string Capturas" "Add :CFBundlePackageType string APPL" "Add :CFBundleVersion string 1" "Add :CFBundleShortVersionString string 1.0" "Add :MinimumOSVersion string 17.0" "Add :LSRequiresIPhoneOS bool true" "Add :UILaunchScreen dict" "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"; do $P -c "$c" $APP/Info.plist; done
+          codesign -f -s - $APP
+          cd ..
+          test -f w/Capturas.app/SpaceMusic || { grep -E "error:" out/swiftc.log | sort -u | head -60; exit 0; }
+          T=$(xcrun simctl list devices available | grep -E "iPhone 17 Pro \(" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot $T; xcrun simctl bootstatus $T -b > /dev/null
+          xcrun simctl install $T w/Capturas.app
+          cat w/v/pyvenv.cfg > /dev/null
+          foto() { # modo, espera
+            SIMCTL_CHILD_PANTALLA=$1 xcrun simctl launch --terminate-running-process --stderr=$PWD/out/$1.log --stdout=$PWD/out/$1.txt $T com.prueba.capturas
+            sleep $2; xcrun simctl io $T screenshot out/$1.png; }
+          foto efectos 15
+          foto fluidez 100
+          foto salida 95
+          foto player 45
+          ls ~/Library/Logs/DiagnosticReports/ | head; for f in ~/Library/Logs/DiagnosticReports/SpaceMusic*; do head -c 6000 "$f" > out/caida.txt; done
+          for f in out/*.png; do sips -Z 900 $f > /dev/null; done
+          ) > out/todo.log 2>&1
+          git config user.name capturas; git config user.email capturas@example.invalid
+          git checkout -q --orphan capturas-resultado; git rm -rfq --cached . ; git add -f out; git commit -qm capturas; git push -qf origin capturas-resultado
