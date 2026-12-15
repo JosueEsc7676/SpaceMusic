@@ -1,3 +1,11 @@
+## iPhone · Editor, Automix y sampler (14/12/2026)
+
+- La prueba espera la posición inicial, sin rebobinado automático. Al volver se recupera la cola y se respeta la pausa anterior.
+- Automix busca frases de 8 o 16 compases, atenúa graves simultáneos y muestra la barra blanca con parpadeo opcional.
+- Mantén pulsado un estilo rápido para oírlo sin aplicarlo. En Sale o Entra puedes mover un compás.
+- Sampler a pantalla completa con bucles, favoritos, orden y barrido. Nuevos efectos locales de iPhone para las transiciones personalizadas.
+- Pruebas de curvas, audio sintético y tempos. Falta valoración en dispositivo real.
+
 ## Samples en las mezclas, barra que parpadea y portadas con fundido (14/12/2026)
 
 - **Samples** (`SamplesDJ`, `EstudioSamples`, `SamplesVista`): trozos de 1 a 16 beats de la canción que sale, la que entra u otra de la biblioteca; suenan solo dentro de la mezcla. Se arman antes en una sola pista y se suman dentro del audio de la que entra (`CapaSamples`), exactos a la muestra.

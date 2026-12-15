@@ -2,6 +2,9 @@ import Foundation
 
 /// Lo que hace el «plato» de una canción en un instante (lo aplica el hilo de audio, ver ProcesadorAudio).
 struct ValoresDJ: Equatable {
+    var textura = TexturaDJ.normal
+    var intensidad: Float = 0
+    var resonancia: Float = 0.7071
     var ganancia: Float = 1
     /// Graves (180 Hz), medios (1 kHz) y agudos (3,5 kHz) en dB.
     var graves: Float = 0
@@ -66,6 +69,13 @@ enum PiezaDJ: String, CaseIterable, Identifiable {
             .init(id: "subida", nombre: "Subida", desc: "La que sale se queda sin graves y crea tensión")]
         case .efecto: [
             .init(id: "ninguno", nombre: "Ninguno", desc: "Sin efectos"),
+            .init(id: "freno", nombre: "Freno de vinilo", desc: "El último golpe pierde velocidad"),
+            .init(id: "giro", nombre: "Giro atrás", desc: "Devuelve el último golpe"),
+            .init(id: "barrido", nombre: "Barrido", desc: "Resalta el borde del filtro al abrirlo"),
+            .init(id: "flanger", nombre: "Flanger", desc: "Ondulaciones al compás"),
+            .init(id: "ruido", nombre: "Subida", desc: "Ruido blanco que crece hasta el relevo"),
+            .init(id: "pulsos", nombre: "Cortes", desc: "Pulsos de medio tiempo"),
+            .init(id: "estela", nombre: "Eco suave", desc: "El eco se apaga al entrar la nueva"),
             .init(id: "eco", nombre: "Eco", desc: "La que sale termina en eco, a ritmo"),
             .init(id: "ecoCorto", nombre: "Eco corto", desc: "Repeticiones rápidas y breves"),
             .init(id: "ecoLargo", nombre: "Eco largo", desc: "Una repetición por tiempo, tarda en irse"),
@@ -214,7 +224,33 @@ enum TransicionDJ {
 
         // Los efectos recogen el último tiempo de la que sale (en el corte, justo antes de la mitad)
         let salida = p.volumen == "corte" ? L / 2 : p.volumen == puente ? L / 4 : L
+        let fin = min(salida, L * 0.75)
+        let tramo = min(fin, min(0.85, b * 2))
+        let avance = limite((s - fin + tramo) / tramo)
         switch p.efecto {
+        case "freno", "giro":
+            A.textura = p.efecto == "freno" ? .freno : .giro
+            A.intensidad = Float(avance)
+            A.ganancia *= baja(avance)
+        case "flanger":
+            A.textura = .flanger
+            A.intensidad = Float(limite(s / b) * limite((salida - s) / b))
+            A.retardo = Float(b * 4)
+        case "ruido":
+            A.textura = .ruido
+            A.intensidad = Float(limite(s / fin) * limite((fin - s) / (0.25 * b)))
+        case "barrido":
+            let u = limite(s / salida)
+            A.pasaAltos = Float(20 * pow(160, u))
+            A.resonancia = Float(0.7071 + 0.65 * sin(.pi * u))
+        case "pulsos":
+            let fase = (s * 2 / b).truncatingRemainder(dividingBy: 1)
+            A.ganancia *= Float(1 - 0.85 * limite((fase - 0.45) * 10) * limite((1 - fase) * 10))
+        case "estela":
+            let u = limite(s / fin)
+            A.retardo = Float(b * 0.5)
+            A.envio = Float(0.32 * sin(.pi * u) * (1 - u))
+            A.retro = Float(0.5 * (1 - u))
         case "eco", "ecoCorto", "ecoLargo":
             A.retardo = Float(b * (p.efecto == "ecoCorto" ? 0.25 : p.efecto == "ecoLargo" ? 1 : 0.75))
             A.retro = p.efecto == "ecoCorto" ? 0.6 : p.efecto == "ecoLargo" ? 0.68 : 0.55
@@ -228,7 +264,7 @@ enum TransicionDJ {
 
     /// Segundos que hay que dejar sonar la cola del efecto cuando la mezcla ya terminó.
     static func cola(_ p: PiezasDJ, barra: Double) -> Double {
-        p.efecto == "ninguno" ? 0 : min(6, barra * (p.efecto == "ecoLargo" ? 3 : 2))
+        !["eco", "ecoCorto", "ecoLargo", "reverberacion"].contains(p.efecto) ? 0 : min(6, barra * (p.efecto == "ecoLargo" ? 3 : 2))
     }
 }
 
@@ -249,5 +285,61 @@ struct OndaDetalle: Decodable {
             r.0 = max(r.0, datos[base + i * 3]); r.1 = max(r.1, datos[base + i * 3 + 1]); r.2 = max(r.2, datos[base + i * 3 + 2])
         }
         return (Double(r.0) / 255, Double(r.1) / 255, Double(r.2) / 255)
+    }
+}
+
+enum TexturaDJ { case normal, freno, giro, flanger, ruido }
+
+/// Una memoria por canal. El cabezal fraccional cambia de velocidad sin saltar de muestra.
+final class CabezalDJ {
+    private var memoria: [Float]
+    private var cursor = 0, disponibles = 0
+    private var retraso = 0.0, fase = 0.0
+    private var anterior: Float = 0
+    private var semilla: UInt32 = 31271
+    private let hz: Double
+
+    init(_ hz: Double) {
+        self.hz = hz
+        memoria = Array(repeating: 0, count: Int(hz * 2) + 4)
+    }
+
+    func procesar(_ datos: UnsafeMutablePointer<Float>, _ n: Int, _ v: ValoresDJ) {
+        guard v.textura != .normal else {
+            disponibles = 0; retraso = 0; anterior = 0
+            return
+        }
+        let capacidad = memoria.count
+        let paso = 1 / (hz * max(0.1, Double(v.retardo)))
+        for i in 0..<n {
+            let k = anterior + (v.intensidad - anterior) * Float(i + 1) / Float(n)
+            let x = datos[i]
+            if v.textura == .ruido {
+                semilla = 1664525 &* semilla &+ 1013904223
+                datos[i] += Float(Int32(bitPattern: semilla)) * (0.045 / 2147483648.0) * k
+                continue
+            }
+            memoria[cursor] = x
+            var mezcla: Float = 1
+            switch v.textura {
+            case .flanger:
+                fase += paso
+                if fase >= 1 { fase -= 1 }
+                retraso = hz * (0.003 + 0.0025 * sin(2 * .pi * fase))
+                mezcla = k * 0.4
+            case .freno: retraso += Double(k)
+            case .giro:
+                if k > 0 { retraso += 2 }
+                mezcla = min(1, k * 25)
+            default: break
+            }
+            let d = min(retraso, Double(disponibles))
+            let j = (cursor + capacidad - Int(d)) % capacidad
+            let y = memoria[j] + (memoria[(j + capacidad - 1) % capacidad] - memoria[j]) * Float(d - floor(d))
+            datos[i] = x + mezcla * (y - x)
+            cursor = (cursor + 1) % capacidad
+            disponibles = min(capacidad - 2, disponibles + 1)
+        }
+        anterior = v.intensidad
     }
 }

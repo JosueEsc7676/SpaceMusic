@@ -19,6 +19,14 @@ struct SamplesVista: View {
     @State private var elegido: String?
     @State private var origen: Cancion?
     @State private var buscando = false
+    @AppStorage("ordenSamples") private var ordenSamples = 0
+    private var ordenados: [SampleDJ] {
+        mios.sorted {
+            if ordenSamples == 0 && $0.favorito != $1.favorito { return $0.favorito }
+            if ordenSamples == 2 && $0.bpm != $1.bpm { return $0.bpm < $1.bpm }
+            return $0.nombre.localizedStandardCompare($1.nombre) == .orderedAscending
+        }
+    }
     @State private var mios = MisSamples.cargar()
     @State private var botones: [SampleDJ?] = []
     @State private var nombrando: SampleDJ?
@@ -38,7 +46,7 @@ struct SamplesVista: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    CarrilSamples(plan: plan, elegido: $elegido, sonando: r.previaSonando, posicion: { r.posicionPrevia }, mover: mover)
+                    CarrilSamples(plan: plan, elegido: $elegido, sonando: r.previaSonando, posicion: { r.posicionVisualPrevia }, mover: mover)
                         .padding(.horizontal)
                     acciones
                     if let s = samples.first(where: { $0.id == elegido }) {
@@ -197,6 +205,17 @@ struct SamplesVista: View {
                 boton("Guardar", "star") { nombre = s.nombre; nombrando = s }
                 boton("Quitar", "trash") { elegido = nil; cambiar(samples.filter { $0.id != s.id }, false) }
             }
+            Menu {
+                ForEach([1, 2, 4, 8, 16], id: \.self) { cuartos in
+                    Button(cuartos == 1 ? "¼ beat" : cuartos == 2 ? "½ beat" : "\(cuartos / 4) beats") {
+                        editar(s.id) {
+                            $0.beats = max(1, cuartos / 4)
+                            $0.cortes = cuartos < 4 ? 4 / cuartos : 0
+                            $0.veces = max(2, 4 / $0.beats)
+                        }
+                    }
+                }
+            } label: { Label("Bucle a tempo", systemImage: "repeat") }
             opcionLargo(s.beats) { n in editar(s.id) { $0.beats = n } }
             Stepper(value: Binding(get: { s.veces }, set: { v in editar(s.id) { $0.veces = v } }), in: 1...32) {
                 dato("Se repite", s.veces == 1 ? "1 vez" : "\(s.veces) veces")
@@ -222,6 +241,7 @@ struct SamplesVista: View {
                     Text("En prueba: lo separa el iPhone y el resultado cambia según la canción.").font(.caption).foregroundStyle(Tema.secundario)
                 }
             }
+            Toggle("Barrido de filtro", isOn: Binding(get: { s.barrido }, set: { v in editar(s.id) { $0.barrido = v } })).tint(.mint)
             Toggle("Al revés", isOn: Binding(get: { s.reves }, set: { v in editar(s.id) { $0.reves = v } })).tint(.mint)
             Toggle("Eco al final", isOn: Binding(get: { s.eco }, set: { v in editar(s.id) { $0.eco = v } })).tint(.mint)
         }
@@ -307,7 +327,12 @@ struct SamplesVista: View {
                 .frame(height: 220)
         } else {
             VStack(spacing: 0) {
-                ForEach(mios) { s in
+                Picker("Orden", selection: $ordenSamples) {
+                    Text("Favoritos").tag(0)
+                    Text("Nombre").tag(1)
+                    Text("BPM").tag(2)
+                }.pickerStyle(.segmented).padding(10)
+                ForEach(ordenados) { s in
                     HStack(spacing: 12) {
                         Button { Task { await tablero.oir(s, beat: beat) } } label: {
                             Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Self.color).frame(width: 36, height: 44)
@@ -318,6 +343,14 @@ struct SamplesVista: View {
                             Text("\(s.beats) beats · \(Int(s.bpm.rounded())) bpm").font(.caption).foregroundStyle(Tema.secundario)
                         }
                         Spacer()
+                        Button {
+                            if let i = mios.firstIndex(where: { $0.id == s.id }) {
+                                mios[i].favorito.toggle()
+                                MisSamples.guardar(mios)
+                            }
+                        } label: {
+                            Image(systemName: s.favorito ? "star.fill" : "star").frame(width: 32, height: 44)
+                        }.accessibilityLabel(s.favorito ? "Quitar de favoritos" : "Marcar favorito")
                         Button { mios.removeAll { $0.id == s.id }; MisSamples.guardar(mios) } label: {
                             Image(systemName: "trash").foregroundStyle(Tema.secundario).frame(width: 36, height: 44)
                         }
@@ -326,7 +359,7 @@ struct SamplesVista: View {
                             .accessibilityLabel("Añadir \(s.nombre) a la mezcla")
                     }
                     .buttonStyle(.plain).padding(.horizontal, 14).frame(height: 58)
-                    if s.id != mios.last?.id { Divider().overlay(Tema.linea).padding(.leading, 60) }
+                    if s.id != ordenados.last?.id { Divider().overlay(Tema.linea).padding(.leading, 60) }
                 }
             }
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Tema.tarjeta))

@@ -98,6 +98,7 @@ enum AutomixPlan {
         var nivelB: Double = 1
         var piezas = PiezasDJ()
         var samples: [SampleDJ] = []
+        var separarGraves = false
         /// Segundos reales que dura la mezcla.
         var largo: Double { Double(compases) * barra }
     }
@@ -193,7 +194,7 @@ enum AutomixPlan {
         let tempoOk = r.map { abs($0 - 1) <= 0.08 } ?? false
         let ritmo = tempoOk && o.tempo != false ? (r ?? 1) : 1
         var salida = o.salida ?? A.salida ?? max(0, durA - 20)
-        let entrada = o.entrada ?? B.entrada ?? 0
+        var entrada = o.entrada ?? B.entrada ?? 0
         let barraA = (A.periodo ?? 0.5) * 4
         let tono = compatCamelot(A.camelot, B.camelot)
         var estilo = (o.estilo == nil || o.estilo == "auto") ? nil : o.estilo
@@ -220,13 +221,33 @@ enum AutomixPlan {
             let quedan = Int((fin - salida) / barraA)
             compases = max(libre ? 1 : 4, min(compases, quedan))
         }
+        if auto {
+            // La primera entrada del análisis es el ancla de frase. Nunca cambiar un punto manual.
+            if o.entrada == nil, let comp = B.compases, !comp.isEmpty {
+                let cercana = alCompas(B, entrada)
+                if abs(cercana - entrada) < 0.3 { entrada = cercana }
+            }
+            if o.salida == nil, let comp = A.compases, !comp.isEmpty {
+                let ancla = comp.firstIndex { $0 >= (A.entrada ?? 0) - 0.05 } ?? 0
+                let limite = durA - 0.5 - Double(compases) * barraA
+                for n in [16, 8] {
+                    let candidatos = stride(from: ancla, to: comp.count, by: n).map { comp[$0] }
+                    if let punto = candidatos.last(where: { $0 <= limite && $0 <= salida + barraA && $0 >= durA * 0.55 }),
+                       abs(punto - salida) <= barraA * (n == 16 ? 3 : 8) {
+                        salida = punto
+                        break
+                    }
+                }
+            }
+        }
+        let separar = auto && gravesEn(A, salida) > 0.55 && gravesEn(B, entrada) > 0.55
         let (nivelA, nivelB) = niveles(A.energia, B.energia)
         let samples = o.samples ?? []
         var piezas = o.piezas(estiloReal: e)
         // El puente solo tiene sentido con samples: sin ellos quedaría en silencio
         if piezas.volumen == TransicionDJ.puente, samples.isEmpty { piezas.volumen = "cruzado" }
         return Plan(estilo: e, compases: compases, salida: salida, entrada: entrada, ritmo: ritmo, barra: barraA / ritmo,
-                    tempoOk: tempoOk, tono: tono, auto: auto, nivelA: nivelA, nivelB: nivelB, piezas: piezas, samples: samples)
+                    tempoOk: tempoOk, tono: tono, auto: auto, nivelA: nivelA, nivelB: nivelB, piezas: piezas, samples: samples, separarGraves: separar)
     }
 
     /// Por qué suena así esta transición, en palabras (para mostrarlo en el editor).

@@ -30,7 +30,7 @@ final class MixPlaylist {
 
     func cargar(_ canciones: [Cancion]) async {
         if let d: Datos = try? await API.get("/api/playlists/\(playlistId)/mezcla") {
-            transiciones = d.transiciones ?? [:]
+            transiciones = AjustesMixLocal.aplicar(playlistId, d.transiciones ?? [:])
             editable = d.editable ?? false
             activo = editable ? (d.activo ?? false) : ((d.activo ?? false) || UserDefaults.standard.bool(forKey: claveLocal))
         }
@@ -104,6 +104,7 @@ final class MixPlaylist {
     private func guardar() {
         Reproductor.compartido.fijarTransiciones(playlistId, transiciones, activo: activo)
         guard editable else { return }
+        AjustesMixLocal.guardar(playlistId, transiciones)
         var cuerpo: [String: Any] = [:]
         for (k, v) in transiciones {
             var x: [String: Any] = ["estilo": v.estilo ?? "auto"]
@@ -113,7 +114,7 @@ final class MixPlaylist {
             if let tm = v.tempo { x["tempo"] = tm }
             if v.estilo == TransicionDJ.personalizada {
                 for (campo, valor) in [("volumen", v.volumen), ("ecualizador", v.ecualizador), ("filtro", v.filtro), ("efecto", v.efecto)] {
-                    if let valor { x[campo] = valor }
+                    if let valor, campo != "efecto" || !AjustesMixLocal.exclusivos.contains(valor) { x[campo] = valor }
                 }
                 if let n = v.bucle { x["bucle"] = n }
             }
@@ -301,5 +302,38 @@ struct TransicionMixFila: View {
         .buttonStyle(.plain)
         .disabled(p == nil)
         .accessibilityLabel("Transición de \(a.nombre) a \(b.nombre): \(p.map { $0.auto ? "automática" : AutomixPlan.nombre($0.estilo) } ?? "analizando")")
+    }
+}
+
+/// Solo los parámetros que el servidor aún no reconoce quedan en este dispositivo.
+@MainActor enum AjustesMixLocal {
+    static let exclusivos: Set<String> = ["freno","giro","barrido","flanger","ruido","pulsos","estela"]
+    private static func clave(_ id: Int) -> String { "ajustesDJ-\(Sesion.compartida.usuario?.id ?? -1)-\(id)" }
+
+    static func guardar(_ id: Int, _ lista: [String: TransicionMezcla]) {
+        let locales = lista.filter { exclusivos.contains($0.value.efecto ?? "") || $0.value.samples?.contains(where: { $0.barrido }) == true }
+        UserDefaults.standard.set(try? JSONEncoder().encode(locales), forKey: clave(id))
+    }
+
+    static func aplicar(_ id: Int, _ lista: [String: TransicionMezcla]) -> [String: TransicionMezcla] {
+        guard let data = UserDefaults.standard.data(forKey: clave(id)),
+              let locales = try? JSONDecoder().decode([String: TransicionMezcla].self, from: data) else { return lista }
+        var salida = lista
+        for (k, local) in locales {
+            guard var v = lista[k] else { continue }
+            if v.estilo == TransicionDJ.personalizada, v.efecto == nil, exclusivos.contains(local.efecto ?? ""),
+               v.compases == local.compases, v.volumen == local.volumen, v.filtro == local.filtro, v.ecualizador == local.ecualizador {
+                v.efecto = local.efecto
+            }
+            if var samples = v.samples {
+                for i in samples.indices {
+                    let s = samples[i]
+                    samples[i].barrido = local.samples?.contains(where: { $0.id == s.id && $0.cancion == s.cancion && $0.barrido }) == true
+                }
+                v.samples = samples
+            }
+            salida[k] = v
+        }
+        return salida
     }
 }

@@ -134,9 +134,23 @@ final class ContextoTap {
     var compensacion: Float = 1
     // Plato de DJ (Automix): filtros, graves/agudos, ganancia con rampa y eco con realimentación
     var plato: PlatoDJ?
-    private var filtrosDJ: vDSP_biquad_Setup?
-    private var retardosDJ: [[Float]] = []
-    private var firmaDJ: [Float] = []
+    private struct Filtro {
+        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
+        func aplicar(_ datos: UnsafeMutablePointer<Float>, _ n: Int, _ estado: inout (Double, Double)) {
+            var (z1,z2) = estado
+            for i in 0..<n {
+                let x = Double(datos[i]), y = x * b0 + z1
+                z1 = x * b1 - y * a1 + z2
+                z2 = x * b2 - y * a2
+                datos[i] = Float(y)
+            }
+            estado = (z1,z2)
+        }
+    }
+    private var filtrosDJ = Array(repeating: Filtro(), count: 5)
+    private var estadosDJ: [(Double, Double)] = []
+    private var cabezales: [CabezalDJ] = []
+    private var firmaDJ: SIMD8<Float>?
     private var gananciaPrevia: Float = 1
     private var margenPrevio: Float = 1
     private var ecos: [[Float]] = []
@@ -146,28 +160,29 @@ final class ContextoTap {
 
     deinit {
         if let c = configuracion { vDSP_biquad_DestroySetup(c) }
-        if let c = filtrosDJ { vDSP_biquad_DestroySetup(c) }
     }
 
     func preparar(muestreo: Double, canales: Int) {
         self.muestreo = muestreo > 0 ? muestreo : 44100
         self.canales = max(1, canales)
         versionAplicada = -1
-        firmaDJ = []
-        ecos = Array(repeating: Array(repeating: 0, count: Int(self.muestreo * 2)), count: self.canales)
+        firmaDJ = nil
+        estadosDJ = Array(repeating: (0,0), count: self.canales * 5)
+        cabezales = (0..<self.canales).map { _ in CabezalDJ(self.muestreo) }
+        ecos = (0..<self.canales).map { _ in Array(repeating: 0, count: Int(self.muestreo * 2)) }
         posEco = 0
         salas = (0..<self.canales).map { ReverberacionDJ(muestreo: self.muestreo, canal: $0) }
         salaActiva = false
     }
 
     /// Coeficientes RBJ de un filtro (mismas fórmulas que BiquadFilterNode de la web).
-    static func coeficientes(_ tipo: Int, _ f: Double, _ db: Double, _ sr: Double) -> [Double] {
+    private static func coeficientes(_ tipo: Int, _ f: Double, _ db: Double, _ sr: Double, _ q: Double = 0.7071) -> Filtro {
         let w0 = 2 * Double.pi * min(max(f, 10), sr * 0.45) / sr
         let cw = cos(w0), sw = sin(w0)
         var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
         switch tipo {
         case 0, 1: // 0 pasa-altos, 1 pasa-bajos (Q = 0,707)
-            let alfa = sw / (2 * 0.7071)
+            let alfa = sw / (2 * q)
             if tipo == 0 { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2 } else { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2 }
             a0 = 1 + alfa; a1 = -2 * cw; a2 = 1 - alfa
         case 4: // pico ancho (medios)
@@ -186,20 +201,22 @@ final class ContextoTap {
                 a0 = (A + 1) - (A - 1) * cw + r; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - r
             }
         }
-        return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+        return Filtro(b0: b0/a0, b1: b1/a0, b2: b2/a0, a1: a1/a0, a2: a2/a0)
     }
 
     private func aplicarPlato(_ lista: UnsafeMutableAudioBufferListPointer, cuadros: Int, _ v: PlatoDJ.Valores) {
         // Filtros: solo si no están neutros (se reconstruyen cuando cambian; el estado de los filtros se conserva)
-        let firma = [v.pasaAltos, v.pasaBajos, v.graves, v.medios, v.agudos]
+        let firma = SIMD8<Float>(v.pasaAltos, v.pasaBajos, v.graves, v.medios, v.agudos, v.resonancia, 0, 0)
         let neutros = v.pasaAltos <= 21 && v.pasaBajos >= 19_999 && abs(v.graves) < 0.05 && abs(v.medios) < 0.05 && abs(v.agudos) < 0.05
-        if !neutros, firma != firmaDJ {
-            if let c = filtrosDJ { vDSP_biquad_DestroySetup(c) }
-            let c = Self.coeficientes(0, Double(v.pasaAltos), 0, muestreo) + Self.coeficientes(1, Double(v.pasaBajos), 0, muestreo)
-                + Self.coeficientes(2, 180, Double(v.graves), muestreo) + Self.coeficientes(3, 3500, Double(v.agudos), muestreo)
-                + Self.coeficientes(4, 1000, Double(v.medios), muestreo)
-            filtrosDJ = vDSP_biquad_CreateSetup(c, 5)
-            if retardosDJ.count != canales { retardosDJ = Array(repeating: Array(repeating: 0, count: 2 * 5 + 2), count: canales) }
+        if neutros, firmaDJ != nil {
+            firmaDJ = nil
+            for i in estadosDJ.indices { estadosDJ[i] = (0,0) }
+        } else if !neutros, firma != firmaDJ {
+            filtrosDJ[0] = v.pasaAltos <= 21 ? Filtro() : Self.coeficientes(0, Double(v.pasaAltos), 0, muestreo, Double(v.resonancia))
+            filtrosDJ[1] = v.pasaBajos >= 19999 ? Filtro() : Self.coeficientes(1, Double(v.pasaBajos), 0, muestreo)
+            filtrosDJ[2] = Self.coeficientes(2, 180, Double(v.graves), muestreo)
+            filtrosDJ[3] = Self.coeficientes(3, 3500, Double(v.agudos), muestreo)
+            filtrosDJ[4] = Self.coeficientes(4, 1000, Double(v.medios), muestreo)
             firmaDJ = firma
         }
         let eco = v.envio > 0.001 || v.retro > 0.001
@@ -210,8 +227,11 @@ final class ContextoTap {
             guard let datos = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = min(cuadros, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
             guard n > 0 else { continue }
-            if !neutros, let f = filtrosDJ, c < retardosDJ.count {
-                retardosDJ[c].withUnsafeMutableBufferPointer { r in vDSP_biquad(f, r.baseAddress!, datos, 1, datos, 1, vDSP_Length(n)) }
+            if c < cabezales.count {
+                cabezales[c].procesar(datos, n, v)
+                if !neutros {
+                    for i in 0..<5 { filtrosDJ[i].aplicar(datos, n, &estadosDJ[c * 5 + i]) }
+                }
             }
             // La reverberación recoge la señal antes de su volumen, como el eco, y se suma al final
             let conSala = salaActiva && c < salas.count

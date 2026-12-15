@@ -105,10 +105,11 @@ struct EditorTransicionVista: View {
         .onDisappear {
             tareaOir?.cancel()
             repetir = false
-            reproductor.cerrarPrevia()
+            guard !samplesAbierto else { return }
             BotonesSamples.compartido.cerrar()
+            reproductor.cerrarPrevia()
         }
-        .sheet(isPresented: $samplesAbierto) {
+        .fullScreenCover(isPresented: $samplesAbierto) {
             if let A = mix.analisis[a.id], let B = mix.analisis[b.id] {
                 let p = AutomixPlan.planear(A, B, t)
                 SamplesVista(mix: mix, a: a, b: b, A: A, B: B, plan: p, puedeDeshacer: !pasos.isEmpty,
@@ -230,7 +231,7 @@ struct EditorTransicionVista: View {
         VStack(spacing: 12) {
             LienzoTransicion(A: A, B: B, ondaA: mix.ondas[a.id], ondaB: mix.ondas[b.id], plan: p, sonando: reproductor.previaSonando,
                              editable: mix.editable, ajustar: ajustar, elegida: $elegida, zoom: $zoom, centro: $centro,
-                             posicion: { reproductor.posicionPrevia }, mover: { pista, s in
+                             posicion: { reproductor.posicionVisualPrevia }, mover: { pista, s in
                 cambio { x in
                     if pista == .a { x.salida = s } else { x.entrada = s }
                 }
@@ -323,7 +324,13 @@ struct EditorTransicionVista: View {
     /// Afinar el punto de mezcla de 10 en 10 milisegundos, sin ajustar al tiempo.
     private func nudgeControls(_ A: AnalisisMezcla, _ B: AnalisisMezcla, _ p: AutomixPlan.Plan) -> some View {
         HStack(spacing: 6) {
-            Text(elegida == .a ? "Sale" : "Entra")
+            let paso = p.barra * (elegida == .a ? p.ritmo : 1)
+            Menu {
+                Button("Adelantar un compás") { moverFino(A, B, p, elegida, paso) }
+                Button("Retroceder un compás") { moverFino(A, B, p, elegida, -paso) }
+            } label: {
+                Text(elegida == .a ? "Sale ▾" : "Entra ▾")
+            }.disabled(!mix.editable)
                 .font(.caption2.weight(.bold)).foregroundStyle(Tema.secundario)
             botonFino("−10 ms") { moverFino(A, B, p, elegida, -0.01) }
             botonFino("+10 ms") { moverFino(A, B, p, elegida, 0.01) }
@@ -370,6 +377,16 @@ struct EditorTransicionVista: View {
                         ficha(e == "auto" ? "Auto" : AutomixPlan.nombre(e), e == "auto" ? "sparkles" : nil, actual == e) {
                             if actual == TransicionDJ.personalizada { personal = p.piezas }
                             cambio { $0.usar(e) }
+                        }
+                        .contextMenu {
+                            Button("Escuchar sin aplicar", systemImage: "headphones") {
+                                guard let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
+                                tareaOir?.cancel()
+                                var prueba = t
+                                prueba.usar(e)
+                                paradaManual = true
+                                reproductor.escucharTransicion(a, b, AutomixPlan.planear(A, B, prueba))
+                            }
                         }
                         .id(e)
                     }
@@ -688,10 +705,8 @@ struct EditorTransicionVista: View {
         }
     }
 
-    /// Lo que suena siempre es lo que se ve: si se cambia algo mientras suena, vuelve a empezar (con una pausa breve
-    /// por si se siguen tocando cosas).
     private func oirSiToca(_ nueva: TransicionMezcla) {
-        guard alCambiar || reproductor.previaSonando, let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
+        guard alCambiar, let A = mix.analisis[a.id], let B = mix.analisis[b.id] else { return }
         let p = AutomixPlan.planear(A, B, nueva)
         tareaOir?.cancel()
         paradaManual = false

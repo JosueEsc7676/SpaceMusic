@@ -25,6 +25,8 @@ struct SampleDJ: Codable, Hashable, Identifiable {
     var reves = false
     /// Repite solo el principio, en pedacitos iguales (0 = entero).
     var cortes = 0
+    var barrido = false
+    var favorito = false
     var eco = false
     /// todo | voz | musica
     var parte = "todo"
@@ -35,7 +37,7 @@ struct SampleDJ: Codable, Hashable, Identifiable {
         self.cancion = cancion; self.nombre = nombre; self.inicio = inicio; self.beats = beats; self.bpm = bpm; self.en = en
     }
 
-    enum CodingKeys: String, CodingKey { case id, cancion, nombre, inicio, beats, bpm, en, veces, volumen, tono, reves, cortes, eco, parte }
+    enum CodingKeys: String, CodingKey { case id, cancion, nombre, inicio, beats, bpm, en, veces, volumen, tono, reves, cortes, eco, parte, barrido, favorito }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +53,8 @@ struct SampleDJ: Codable, Hashable, Identifiable {
         volumen = min(1.5, max(0, n(.volumen, 0.9)))
         tono = min(12, max(-12, Int(n(.tono, 0))))
         reves = (try? c.decode(Bool.self, forKey: .reves)) ?? false
+        barrido = (try? c.decode(Bool.self, forKey: .barrido)) ?? false
+        favorito = (try? c.decode(Bool.self, forKey: .favorito)) ?? false
         cortes = Self.cortesPosibles.contains(Int(n(.cortes, 0))) ? Int(n(.cortes, 0)) : 0
         eco = (try? c.decode(Bool.self, forKey: .eco)) ?? false
         let p = (try? c.decode(String.self, forKey: .parte)) ?? "todo"
@@ -291,6 +295,18 @@ enum AudioSamples {
                 var r = [Float](repeating: 0, count: m)
                 for k in 0..<s.cortes { for i in 0..<t.count where k * m / s.cortes + i < m { r[k * m / s.cortes + i] = t[i] } }
                 return r
+            }
+        }
+        if s.barrido {
+            for canal in y.indices {
+                var z: Float = 0
+                y[canal].withUnsafeMutableBufferPointer { datos in
+                    for i in datos.indices {
+                        let hz = 180 * pow(80.0, Double(i) / Double(m))
+                        z += Float(1 - exp(-2 * .pi * hz / muestreo)) * (datos[i] - z)
+                        datos[i] = z
+                    }
+                }
             }
         }
         return y.map { bordes($0, muestreo: muestreo) }

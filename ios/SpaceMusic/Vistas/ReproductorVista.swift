@@ -498,8 +498,8 @@ struct ReproductorVista: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.22))
                     // Mientras dos canciones se mezclan, la barra parpadea
-                    Capsule().fill(mezcla && !activa ? AnyShapeStyle(Color.mint) : AnyShapeStyle(.white.opacity(activa ? 1 : 0.8)))
-                        .shadow(color: .mint.opacity(mezcla && !activa ? 0.9 : 0), radius: 6)
+                    Capsule().fill(mezcla && !activa ? AnyShapeStyle(Color.white) : AnyShapeStyle(.white.opacity(activa ? 1 : 0.8)))
+                        .shadow(color: .white.opacity(mezcla && !activa ? 0.9 : 0), radius: 6)
                         .modifier(Parpadeo(activo: mezcla && !activa && !reducirMovimiento))
                         .frame(width: ancho * valor / total)
                 }

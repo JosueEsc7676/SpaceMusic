@@ -922,7 +922,10 @@ final class Reproductor {
     }
 
     private var inicioMedido: Double?
+    @ObservationIgnored private var turnoCarga = UUID()
     private func cargarActual(reproducir: Bool) {
+        let turno = UUID()
+        turnoCarga = turno
         inicioMedido = reproducir ? ProcessInfo.processInfo.systemUptime : nil
         esperandoRadioAlFinal = false
         intencionSonar = reproducir
@@ -935,7 +938,7 @@ final class Reproductor {
             cargando = true
             Task { @MainActor [weak self] in
                 let v = await SinServidor.compartido.buscarEnYouTube(c)
-                guard let self, self.actual?.id == c.id else { return }
+                guard let self, self.turnoCarga == turno, self.actual?.id == c.id else { return }
                 if v == nil { self.cargando = false; self.avisarNoSuena(c); return }
                 self.cargarActual(reproducir: reproducir)
             }
@@ -950,7 +953,7 @@ final class Reproductor {
             cargando = true
             Task { @MainActor [weak self] in
                 do { _ = try await DirectoYT.audio(v) } catch {
-                    guard let self, self.actual?.id == c.id else { return }
+                    guard let self, self.turnoCarga == turno, self.actual?.id == c.id else { return }
                     // Con servidor: se toca la del servidor; sin él, un aviso sencillo
                     if !SinServidor.compartido.activo, !self.forzarDirecto.contains(c.id) {
                         self.directoFallido.insert(c.id)
@@ -961,7 +964,7 @@ final class Reproductor {
                     self.avisarNoSuena(c)
                     return
                 }
-                guard let self, self.actual?.id == c.id else { return }
+                guard let self, self.turnoCarga == turno, self.actual?.id == c.id else { return }
                 self.cargarActual(reproducir: reproducir)
             }
             return
@@ -1279,7 +1282,7 @@ final class Reproductor {
         transiciones[pid] = [:]
         Task { @MainActor [weak self] in
             guard let r: RespuestaTransiciones = try? await API.get("/api/playlists/\(pid)/mezcla") else { self?.transiciones[pid] = nil; return }
-            self?.fijarTransiciones(pid, r.transiciones ?? [:], activo: r.activo ?? false)
+            self?.fijarTransiciones(pid, AjustesMixLocal.aplicar(pid, r.transiciones ?? [:]), activo: r.activo ?? false)
         }
     }
 
@@ -1408,7 +1411,9 @@ final class Reproductor {
         guard let copia = elemento(para: c) else { return false }
         copia.preferredForwardBufferDuration = 20
         let platoCopia = await conPlato(copia)
+        guard antes() else { return false }
         let platoB = await conPlato(sig)
+        guard antes() else { return false }
         platoB.neutro()
         platoB.capa = nil
         mezclador.automaticallyWaitsToMinimizeStalling = false
@@ -1454,12 +1459,12 @@ final class Reproductor {
         mezclador.setRate(rA, time: CMTime(seconds: desde, preferredTimescale: 44_100),
                           atHostTime: CMTime(seconds: hDesde, preferredTimescale: 1_000_000_000))
         try? await Task.sleep(for: .seconds(max(0, hDesde - ahoraHost())))
-        guard antes() else { soltarMezclador(); return false }
+        guard antes() else { return false }
         let limiteArranque = Date().addingTimeInterval(0.8)
         while mezclador.timeControlStatus != .playing && Date() < limiteArranque && antes() {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard antes(), mezclador.timeControlStatus == .playing else { soltarMezclador(); return false }
+        guard antes(), mezclador.timeControlStatus == .playing else { return false }
         mezclador.volume = Float(volumen)
         tareaTempo?.cancel(); tareaTempo = nil
         jugador.volume = 0
@@ -1490,6 +1495,7 @@ final class Reproductor {
         guard jugador.currentItem === sig else { soltarMezclador(); return true }
         jugador.rate = 0
         if p.entrada > 0.3, p.entrada < Double(cB.duracionSegundos) * 0.5 { _ = await buscarExacto(sig, p.entrada) }
+        guard !Task.isCancelled, jugador.currentItem === sig else { return true }
         mezclando = MezclaEnCurso(estilo: p.estilo, cancion: cB)
         let entradaReal = p.entrada > 0.3 && p.entrada < Double(cB.duracionSegundos) * 0.5 ? p.entrada : 0
         if let audioSamples { platoB.capa = CapaSamples(inicio: entradaReal, audio: audioSamples, muestreo: EstudioSamples.muestreo) }
@@ -1499,7 +1505,8 @@ final class Reproductor {
         } else {
             // Llegó tarde: entra en la posición que le corresponde ahora
             let tarde = ahoraHost() - hSalida
-            _ = await buscarExacto(sig, entradaReal + tarde + 0.05)
+            _ = await buscarExacto(sig, entradaReal + max(0, tarde) + 0.05)
+            guard !Task.isCancelled, jugador.currentItem === sig, intencionSonar else { return true }
             jugador.playImmediately(atRate: 1)
         }
         jugador.volume = platoB.enUso ? Float(volumen) : Float(volumen) * ganInicial
@@ -1510,9 +1517,14 @@ final class Reproductor {
             if s >= largo { break }
             let k = max(0, min(1, s / largo))
             if abs(progresoMezcla - k) >= 0.01 { progresoMezcla = k }
-            var a = platoCopia.leer(), b = platoB.leer()
+            var a = ValoresDJ(), b = ValoresDJ()
             if personal { TransicionDJ.curvas(piezas, s: max(0, s), largo: largo, beat: beat, A: &a, B: &b) }
             else { Self.curvas(p.estilo, k: k, s: max(0, s), beat: beat, barra: p.barra, largo: largo, tempoOk: p.tempoOk, A: &a, B: &b) }
+            if p.separarGraves {
+                let ajuste = Float(-4 * sin(.pi * k))
+                a.graves = min(a.graves, ajuste * Float(k * 2))
+                b.graves = min(b.graves, ajuste * Float((1 - k) * 2))
+            }
             // Niveles parejos, siempre poco a poco para que no salte el volumen
             let nivel = AutomixPlan.nivelesEn(p, k: k)
             a.ganancia *= Float(nivel.a)
@@ -1527,6 +1539,7 @@ final class Reproductor {
             if !platoB.enUso { jugador.volume = Float(volumen) * b.ganancia } else if !locutorActivo { jugador.volume = Float(volumen) }
             try? await Task.sleep(for: .milliseconds(personal ? 15 : 30))
         }
+        guard !Task.isCancelled else { return true }
         // La mezcla ya terminó: la canción que sigue suena a su volumen normal
         ParametrosTap.compartidos.fijarHeadroom(1)
         let cola = personal ? TransicionDJ.cola(p.piezas, barra: p.barra) : 0
@@ -1617,9 +1630,27 @@ final class Reproductor {
     }
     @ObservationIgnored private var respaldoPrevia: RespaldoPrevia?
 
-    /// Suena la transición tal como se ve en el editor, desde unos segundos antes. Si algo tarda en cargar, se
-    /// reintenta una vez con más margen.
-    func escucharTransicion(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double = 4.5) {
+    @ObservationIgnored private var relojPrevia: (Double, Double, Double)?
+    var posicionVisualPrevia: Double? {
+        guard let (p, t, velocidad) = relojPrevia else { return nil }
+        return p + min(0.08, ProcessInfo.processInfo.systemUptime - t) * velocidad
+    }
+
+    private func posicionar(_ punto: Double, version: UUID) async -> Bool {
+        for _ in 0..<240 {
+            guard !Task.isCancelled, versionCola == version else { return false }
+            if let item = jugador.currentItem, item === itemActual {
+                guard await esperarListo(item, segundos: 12), !Task.isCancelled, item === jugador.currentItem,
+                      await buscarExacto(item, punto), !Task.isCancelled, item === jugador.currentItem, versionCola == version else { return false }
+                tiempo = punto
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    func escucharTransicion(_ a: Cancion, _ b: Cancion, _ plan: AutomixPlan.Plan, margen: Double = 6) {
         guard remoto == nil, controlExterno == nil, contexto != "juntos-oyente" else {
             Avisos.compartido.mostrar("Para escuchar la transición, la música debe sonar solo en este iPhone")
             return
@@ -1647,8 +1678,9 @@ final class Reproductor {
         if vistaPrevia == nil {
             registrarEscucha()
             guardarEstado()
+            let pausada = BotonesSamples.compartido.transferirPausa()
             respaldoPrevia = cola.isEmpty ? nil : RespaldoPrevia(cola: cola, original: ordenOriginal, indice: indice, contexto: contexto,
-                                                                 playlist: playlistMezcla, tiempo: tiempo, sonaba: intencionSonar)
+                                                                 playlist: playlistMezcla, tiempo: tiempo, sonaba: intencionSonar || pausada)
         }
         let barraA = plan.barra * plan.ritmo
         let previo = plan.ritmo != 1 ? 2 * barraA : plan.estilo == "subida" ? min(Double(plan.compases) * barraA, 6) : 0
@@ -1664,22 +1696,38 @@ final class Reproductor {
             cargarActual(reproducir: false)
         }
         if !locutorActivo { jugador.volume = Float(volumen) }
-        buscar(max(0, plan.salida - max(previo, barraA) - margen))
-        intencionSonar = true
-        previaSonando = true
-        prepararSiguiente()
-        try? AVAudioSession.sharedInstance().setActive(true)
-        jugador.playImmediately(atRate: 1)
+        jugador.pause()
+        intencionSonar = false
+        preparandoPrevia = true
+        relojPrevia = nil
+        let version = versionCola
+        let punto = max(0, plan.salida - max(previo, barraA) - margen)
         tareaPrevia = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let lista = await self.posicionar(punto, version: version)
+            guard !Task.isCancelled, self.vistaPrevia != nil else { return }
+            self.preparandoPrevia = false
+            guard lista else {
+                self.detenerPrevia()
+                Avisos.compartido.mostrar("No se pudo preparar la prueba. Vuelve a intentarlo.")
+                return
+            }
+            self.intencionSonar = true
+            self.previaSonando = true
+            self.prepararSiguiente()
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.jugador.play()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard let self, !Task.isCancelled, let v = self.vistaPrevia else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let v = self.vistaPrevia else { return }
                 guard self.intencionSonar else { self.previaSonando = false; return }   // pausada desde otro lado
                 guard let s = self.posicionPrevia else { continue }
+                let avanza = self.jugador.timeControlStatus == .playing || self.mezclador.timeControlStatus == .playing
+                self.relojPrevia = (s, ProcessInfo.processInfo.systemUptime, avanza ? 1 : 0)
                 if s > v.plan.largo + max(4, TransicionDJ.cola(v.plan.piezas, barra: v.plan.barra)) { self.detenerPrevia(); return }
                 if s > 0.5, self.mezclando == nil, self.actual?.id == a.id {
-                    if margen < 10 { self.escucharTransicion(a, b, plan, margen: 11) }
-                    else { self.detenerPrevia(); Avisos.compartido.mostrar("La transición no cargó a tiempo. Prueba otra vez.") }
+                    self.detenerPrevia()
+                    Avisos.compartido.mostrar("La transición no cargó a tiempo. Prueba otra vez.")
                     return
                 }
             }
@@ -1701,6 +1749,7 @@ final class Reproductor {
     }
 
     func detenerPrevia() {
+        relojPrevia = nil
         if preparandoPrevia { tareaPrevia?.cancel(); tareaPrevia = nil; preparandoPrevia = false }
         guard vistaPrevia != nil else { return }
         tareaPrevia?.cancel(); tareaPrevia = nil
@@ -1723,12 +1772,22 @@ final class Reproductor {
         versionCola = UUID()
         cola = r.cola; ordenOriginal = r.original; indice = r.indice; contexto = r.contexto; playlistMezcla = r.playlist
         cargarActual(reproducir: false)
-        buscar(r.tiempo)
-        if r.sonaba { continuar() }
+        let version = versionCola
+        intencionSonar = r.sonaba
+        tareaPrevia = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let listo = await self.posicionar(r.tiempo, version: version)
+            guard !Task.isCancelled, self.versionCola == version, self.vistaPrevia == nil else { return }
+            if listo && r.sonaba && self.intencionSonar { self.continuar() }
+            if !listo { Avisos.compartido.mostrar("No se pudo recuperar la posición anterior") }
+        }
     }
 
     /// Se eligió otra música con el editor abierto: ya no hay nada que devolver.
     private func olvidarPrevia() {
+        tareaPrevia?.cancel()
+        preparandoPrevia = false
+        relojPrevia = nil
         guard vistaPrevia != nil else { return }
         tareaPrevia?.cancel(); tareaPrevia = nil
         vistaPrevia = nil; previaSonando = false; respaldoPrevia = nil

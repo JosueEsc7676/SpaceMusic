@@ -152,3 +152,59 @@ final class TransicionDJTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PiezasDJ.self, from: datos), p)
     }
 }
+
+extension TransicionDJTests {
+    func testTexturasDeAudio() {
+        for efecto in ["freno", "giro", "flanger", "ruido"] {
+            var a = ValoresDJ(), b = ValoresDJ()
+            let dsp = CabezalDJ(8000)
+            var diferencia: Float = 0
+            for j in 0..<200 {
+                TransicionDJ.curvas(PiezasDJ(efecto: efecto), s: Double(j)/100, largo: 2, beat: 0.5, A: &a, B: &b)
+                let fuente = (0..<80).map { Float(sin(Double($0) * .pi / 10) * 0.5) }
+                var y = fuente
+                y.withUnsafeMutableBufferPointer { dsp.procesar($0.baseAddress!, 80, a) }
+                for i in y.indices { diferencia += abs(y[i] - fuente[i]) }
+                XCTAssertTrue(y.allSatisfy { $0.isFinite && abs($0) <= 0.55 }, efecto)
+            }
+            XCTAssertGreaterThan(diferencia, 1, efecto)
+        }
+    }
+
+    func testBarridoCortesYEcoSuave() {
+        func valor(_ e: String, _ s: Double) -> ValoresDJ {
+            var a = ValoresDJ(), b = ValoresDJ()
+            TransicionDJ.curvas(PiezasDJ(efecto: e), s: s, largo: 8, beat: 0.5, A: &a, B: &b)
+            return a
+        }
+        XCTAssertGreaterThan(valor("barrido", 4).resonancia, 1)
+        XCTAssertGreaterThan(valor("barrido", 5).pasaAltos, valor("barrido", 1).pasaAltos)
+        XCTAssertLessThan(valor("pulsos", 0.18).ganancia, 0.2)
+        XCTAssertGreaterThan(valor("pulsos", 0.25).ganancia, 0.9)
+        XCTAssertGreaterThan(valor("estela", 2).envio, 0)
+        XCTAssertEqual(valor("estela", 7).retro, 0)
+        XCTAssertEqual(valor("estela", 7).envio, 0)
+    }
+
+    func testFrasesTempoYGraves() throws {
+        let a = try analisis(bpm: 120, duracion: 200, salida: 165, entrada: 0.5)
+        for bpm in [62.0, 124, 150] {
+            let b = try analisis(bpm: bpm, duracion: 180, salida: 150, entrada: 0.6)
+            let p = AutomixPlan.planear(a,b)
+            XCTAssertEqual(p.entrada, 0.5)
+            XCTAssertEqual(p.salida, 160.5)
+            XCTAssertTrue(p.separarGraves)
+            XCTAssertEqual(p.ritmo, bpm == 150 ? 1 : 124.0/120, accuracy: 0.001)
+            XCTAssertLessThan(p.salida + p.largo * p.ritmo, 200)
+        }
+    }
+
+    func testFiltroDelSampler() {
+        var muestra = SampleDJ(cancion: 1, nombre: "Prueba", inicio: 0, beats: 1, bpm: 120)
+        let x = [(0..<4000).map { $0 % 2 == 0 ? Float(0.5) : Float(-0.5) }]
+        muestra.barrido = true
+        let y = AudioSamples.pieza(x, muestra, beat: 0.5, muestreo: 8000)
+        XCTAssertEqual(y[0].count, 4000)
+        XCTAssertLessThan(abs(y[0][100]), abs(y[0][3700]))
+    }
+}

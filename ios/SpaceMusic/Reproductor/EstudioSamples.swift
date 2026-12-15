@@ -10,7 +10,7 @@ final class EstudioSamples {
 
     struct Clave: Hashable { let samples: [SampleDJ]; let largo: Int; let beat: Int }
     private struct ClavePieza: Hashable {
-        let cancion: Int, inicio: Int, beats: Int, bpm: Int, tono: Int, reves: Bool, cortes: Int, parte: String, beat: Int
+        let cancion: Int, inicio: Int, beats: Int, bpm: Int, tono: Int, reves: Bool, cortes: Int, barrido: Bool, parte: String, beat: Int
     }
 
     /// Canciones que se están trayendo (para la interfaz).
@@ -67,7 +67,7 @@ final class EstudioSamples {
     /// Un sample listo para sonar una vez, al tempo pedido.
     func pieza(_ s: SampleDJ, beat: Double) async -> [[Float]]? {
         let k = ClavePieza(cancion: s.cancion, inicio: Int(s.inicio * 1000), beats: s.beats, bpm: Int(s.bpm * 100), tono: s.tono,
-                           reves: s.reves, cortes: s.cortes, parte: s.parte, beat: Int(beat * 100_000))
+                           reves: s.reves, cortes: s.cortes, barrido: s.barrido, parte: s.parte, beat: Int(beat * 100_000))
         if let p = piezas.first(where: { $0.clave == k }) { return p.audio }
         guard let archivo = await archivo(s.cancion) else { return nil }
         let (audio, separado) = await Task.detached(priority: .userInitiated) { () -> ([[Float]]?, Bool) in
@@ -285,19 +285,23 @@ final class BotonesSamples {
         if r.previaSonando { r.detenerPrevia() }
         // La música que hubiera espera mientras se prueban samples; vuelve al cerrar el editor
         if r.vistaPrevia == nil, r.sonando { r.pausar(); pausoMusica = true }
+        let g = generacion
         cargando.insert(s.id)
         let a = await EstudioSamples.compartido.pieza(s, beat: beat)
         cargando.remove(s.id)
+        guard g == generacion, !Task.isCancelled else { return }
         guard let a else { Avisos.compartido.mostrar("No se pudo cargar ese trozo de la canción"); return }
         disparar(Self.cuantos, a, volumen: s.volumen, espera: 0)
     }
 
     /// Toca el botón `i`. Con la mezcla sonando cae en el cuarto de tiempo más cercano que aún se pueda alcanzar.
     func tocar(_ i: Int, _ s: SampleDJ, plan p: AutomixPlan.Plan) async {
+        let g = generacion
         let r = Reproductor.compartido, beat = p.barra / 4
         guard let a = await EstudioSamples.compartido.pieza(s, beat: beat) else {
             Avisos.compartido.mostrar("No se pudo cargar ese sample"); return
         }
+        guard g == generacion, !Task.isCancelled else { return }
         var espera = 0.0
         if r.previaSonando, let t = r.posicionPrevia {
             let paso = beat / 4
@@ -338,7 +342,14 @@ final class BotonesSamples {
         }
     }
 
+    private var generacion = 0
+    func transferirPausa() -> Bool {
+        defer { pausoMusica = false }
+        return pausoMusica
+    }
+
     func callar() {
+        generacion += 1
         for n in nodos { n.stop() }
         sonando = []
     }
