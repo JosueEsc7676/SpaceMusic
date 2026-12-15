@@ -1,0 +1,5 @@
+IOSurfaceClientSetSurfaceNotify failed e00002c7
+2026-12-15 03:57:24.271 SpaceMusic[8797:32869] CAPTURA CAPA empieza t0=6.877210884353741 inicio=8.88888888888889 p=-88715.0 muestras=894249 avance=1.0
+CAPTURA FLUIDEZ vuelta=0 muestras=1897 dur=23.323530125000048 linea_saltos=36 linea_peor=0.25773401148138575 linea_parada=1 audio_saltos=7 audio_peor=0.25860245196293574 audio_parado=3 hilo_tarde=8/1529 hilo_peor=2.1953186666666706 mezclo=true
+2026-12-15 03:57:49.992 SpaceMusic[8797:34768] CAPTURA CAPA empieza t0=6.898412698412699 inicio=8.88888888888889 p=-87780.0 muestras=894249 avance=1.0
+CAPTURA FLUIDEZ vuelta=1 muestras=2470 dur=29.710147458333267 linea_saltos=31 linea_peor=0.8568223092590834 linea_parada=0 audio_saltos=2 audio_peor=0.8567440489259108 audio_parado=2 hilo_tarde=1/1696 hilo_peor=0.08044120833343095 mezclo=true

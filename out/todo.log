@@ -1,0 +1,27 @@
+
+[notice] A new release of pip is available: 26.2.2 -> 26.3.1
+[notice] To update, run: /Users/runner/work/SpaceMusic/SpaceMusic/w/v/bin/python3.15 -m pip install --upgrade pip
+curl: (56) The requested URL returned error: 404
+
+real	2m56.610s
+user	2m27.339s
+sys	0m10.110s
+../w/Capturas.app: replacing existing signature
+com.prueba.capturas: 7494
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: C7D2470B-1CBA-4C69-9021-6FBD9D63A067 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/SpaceMusic/SpaceMusic/out/efectos.png
+com.prueba.capturas: 8797
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: C7D2470B-1CBA-4C69-9021-6FBD9D63A067 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/SpaceMusic/SpaceMusic/out/fluidez.png
+com.prueba.capturas: 12377
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: C7D2470B-1CBA-4C69-9021-6FBD9D63A067 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/SpaceMusic/SpaceMusic/out/salida.png
+com.prueba.capturas: 17222
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: C7D2470B-1CBA-4C69-9021-6FBD9D63A067 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/SpaceMusic/SpaceMusic/out/player.png
+Retired
+head: /Users/runner/Library/Logs/DiagnosticReports/SpaceMusic*: No such file or directory

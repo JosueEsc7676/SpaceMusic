@@ -1,0 +1,155 @@
+SpaceMusic/Reproductor/ArteBloqueo.swift:60:26: warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 58 | 
+ 59 |     @MainActor static func ajustarPantalla() {
+ 60 |         let b = UIScreen.main.bounds.size
+    |                          `- warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 61 |         let r = min(b.width, b.height) / max(1, max(b.width, b.height))
+ 62 |         visible = min(max(r, 0.42), 0.75)
+
+SpaceMusic/Reproductor/ArteAnimado.swift:80:17: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 78 |         let url = carpeta().appendingPathComponent("\(id).mp4")
+ 79 |         if FileManager.default.fileExists(atPath: url.path) { return url }
+ 80 |         candado.lock()
+    |                 `- warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 81 |         if let t = enCurso[id] { candado.unlock(); return await t.value }
+ 82 |         let tarea = Task.detached(priority: .userInitiated) { () -> URL? in
+
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+1 | class NSLock {
+2 | open func lock()}
+  |           `- note: 'lock()' declared here
+3 | 
+
+SpaceMusic/Reproductor/ArteAnimado.swift:81:42: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 79 |         if FileManager.default.fileExists(atPath: url.path) { return url }
+ 80 |         candado.lock()
+ 81 |         if let t = enCurso[id] { candado.unlock(); return await t.value }
+    |                                          `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 82 |         let tarea = Task.detached(priority: .userInitiated) { () -> URL? in
+ 83 |             guard let cg = previa.cgImage else { return nil }
+
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+1 | class NSLock {
+2 | open func unlock()}
+  |           `- note: 'unlock()' declared here
+3 | 
+
+SpaceMusic/Reproductor/ArteAnimado.swift:93:17: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 91 |         }
+ 92 |         enCurso[id] = tarea
+ 93 |         candado.unlock()
+    |                 `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 94 |         let r = await tarea.value
+ 95 |         candado.lock(); enCurso[id] = nil; candado.unlock()
+
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+1 | class NSLock {
+2 | open func unlock()}
+  |           `- note: 'unlock()' declared here
+3 | 
+
+SpaceMusic/Reproductor/ArteAnimado.swift:95:17: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 93 |         candado.unlock()
+ 94 |         let r = await tarea.value
+ 95 |         candado.lock(); enCurso[id] = nil; candado.unlock()
+    |                 `- warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 96 |         return r
+ 97 |     }
+
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+1 | class NSLock {
+2 | open func lock()}
+  |           `- note: 'lock()' declared here
+3 | 
+
+SpaceMusic/Reproductor/ArteAnimado.swift:95:52: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 93 |         candado.unlock()
+ 94 |         let r = await tarea.value
+ 95 |         candado.lock(); enCurso[id] = nil; candado.unlock()
+    |                                                    `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 96 |         return r
+ 97 |     }
+
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+1 | class NSLock {
+2 | open func unlock()}
+  |           `- note: 'unlock()' declared here
+3 | 
+
+SpaceMusic/Vistas/MensajesArchivos.swift:35:93: warning: 'allowBluetooth' was deprecated in iOS 8.0: renamed to 'AVAudioSession.CategoryOptions.allowBluetoothHFP' [#DeprecatedDeclaration]
+ 33 |         let s = AVAudioSession.sharedInstance()
+ 34 |         do {
+ 35 |             try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+    |                                                                                             |- warning: 'allowBluetooth' was deprecated in iOS 8.0: renamed to 'AVAudioSession.CategoryOptions.allowBluetoothHFP' [#DeprecatedDeclaration]
+    |                                                                                             `- note: use 'AVAudioSession.CategoryOptions.allowBluetoothHFP' instead
+ 36 |             try s.setActive(true)
+ 37 |             let ajustes: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
+
+SpaceMusic/Vistas/ColeccionVistas.swift:193:45: warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 191 |                         .padding(.bottom, 20)
+ 192 |                     }
+ 193 |                     .frame(height: UIScreen.main.bounds.width * 1.15)
+     |                                             `- warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 194 | 
+ 195 |                     VStack(alignment: .leading, spacing: 28) {
+
+SpaceMusic/Vistas/ColeccionVistas.swift:449:45: warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 447 |             VStack(alignment: .leading, spacing: 18) {
+ 448 |                 ImagenRemota(ruta: info?.imagen ?? a.portadaUrl, icono: "music.mic", pixeles: 1200, posicionVertical: 0.2)
+ 449 |                     .frame(height: UIScreen.main.bounds.width)
+     |                                             `- warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 450 |                     .frame(maxWidth: .infinity)
+ 451 |                     .clipped()
+
+SpaceMusic/Vistas/ColeccionVistas.swift:933:24: warning: no 'async' operations occur within 'await' expression
+ 931 |             let servidor: [Cancion]? = try? await API.get("/api/usuario/favoritos")
+ 932 |             // Lo marcado sin servidor se suma (y lo quitado se esconde) hasta que se sincronice
+ 933 |             return try await SinServidor.compartido.ajustarFavoritos(servidor)
+     |                        `- warning: no 'async' operations occur within 'await' expression
+ 934 |         }) { cs, recargar in
+ 935 |             ScrollView {
+
+SpaceMusic/Vistas/ComunidadVistas.swift:278:94: warning: '+' was deprecated in iOS 26.0: Use string interpolation on `Text` instead: `Text("Hello \(name)")` [#DeprecatedDeclaration]
+ 276 |             VStack(alignment: .leading, spacing: 6) {
+ 277 |                 Text(mes == nil ? "TU AÑO EN MÚSICA" : mes == 0 ? "TU SEMANA EN MÚSICA" : "TU MES EN MÚSICA").font(.caption.weight(.heavy)).tracking(1.4).opacity(0.85)
+ 278 |                 Text("\(Formato.numero(r.minutos))").font(.system(size: 58, weight: .black)) + Text(" minutos").font(.title3.weight(.bold))
+     |                                                                                              `- warning: '+' was deprecated in iOS 26.0: Use string interpolation on `Text` instead: `Text("Hello \(name)")` [#DeprecatedDeclaration]
+ 279 |                 if let a = r.topArtistas.first { Text("Tu artista: **\(a.nombre)**" + (r.auraNombre.map { " · Aura \($0.components(separatedBy: " con ").first ?? $0)" } ?? "")).font(.subheadline) }
+ 280 |                 if historiaLista(r) {
+
+SpaceMusic/Vistas/ComunidadVistas.swift:543:44: warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 541 |                 }
+ 542 |                 if diapositivas[i] == .final || (diapositivas[i] == .quiz && respuesta == nil) { return }
+ 543 |                 if g.location.x < UIScreen.main.bounds.width * 0.3 { ir(i - 1) } else { ir(i + 1) }
+     |                                            `- warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+ 544 |             })
+ 545 |         .task { await reloj() }
+
+SpaceMusic/Vistas/TraducirLetra.swift:20:19: warning: unnecessary check for 'iOS'; enclosing scope ensures guard will always be true
+16 | 
+17 |     func body(content: Content) -> some View {
+18 |         if #available(iOS 18.0, *) {
+   |         `- note: enclosing scope here
+19 |             content.modifier(TraducirLineas())
+20 |         } else if #available(iOS 17.4, *) {
+   |                   `- warning: unnecessary check for 'iOS'; enclosing scope ensures guard will always be true
+21 |             content.modifier(TraducirHoja())
+22 |         } else {
+
+SpaceMusic/Vistas/ReproductorVista.swift:606:11: warning: 'showsRouteButton' was deprecated in iOS 13.0: Use AVRoutePickerView instead. [#DeprecatedDeclaration]
+ 604 |     func makeUIView(context: Context) -> MPVolumeView {
+ 605 |         let v = MPVolumeView(frame: .zero)
+ 606 |         v.showsRouteButton = false
+     |           `- warning: 'showsRouteButton' was deprecated in iOS 13.0: Use AVRoutePickerView instead. [#DeprecatedDeclaration]
+ 607 |         v.tintColor = .white
+ 608 |         let punto = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14)).image { ctx in
+
+SpaceMusic/Vistas/ReproductorVista.swift:1026:26: warning: '+' was deprecated in iOS 26.0: Use string interpolation on `Text` instead: `Text("Hello \(name)")` [#DeprecatedDeclaration]
+1024 |         return palabras.reduce(Text("")) { texto, p in
+1025 |             let progreso = t.map { min(max(($0 - p.inicio) / max(p.fin - p.inicio, 0.05), 0), 1) } ?? 0
+1026 |             return texto + Text(p.texto).foregroundColor(.white.opacity(base + (1 - base) * progreso))
+     |                          `- warning: '+' was deprecated in iOS 26.0: Use string interpolation on `Text` instead: `Text("Hello \(name)")` [#DeprecatedDeclaration]
+1027 |         }
+1028 |     }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
