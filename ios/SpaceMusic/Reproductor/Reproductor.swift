@@ -923,12 +923,12 @@ final class Reproductor {
 
     private var inicioMedido: Double?
     @ObservationIgnored private var turnoCarga = UUID()
-    private func cargarActual(reproducir: Bool) {
+    private func cargarActual(reproducir: Bool, resolviendo: Bool = false) {
         let turno = UUID()
         turnoCarga = turno
         inicioMedido = reproducir ? ProcessInfo.processInfo.systemUptime : nil
         esperandoRadioAlFinal = false
-        intencionSonar = reproducir
+        if !resolviendo { intencionSonar = reproducir }
         if let c = actual, SinServidor.compartido.activo, SinServidor.compartido.idYouTube(c) == nil,
            Descargas.compartido.archivo(de: c.id) == nil {
             // Sin servidor y de la biblioteca (no descargada): se busca en YouTube por nombre y artista y suena de ahí
@@ -940,7 +940,7 @@ final class Reproductor {
                 let v = await SinServidor.compartido.buscarEnYouTube(c)
                 guard let self, self.turnoCarga == turno, self.actual?.id == c.id else { return }
                 if v == nil { self.cargando = false; self.avisarNoSuena(c); return }
-                self.cargarActual(reproducir: reproducir)
+                self.cargarActual(reproducir: reproducir && self.intencionSonar, resolviendo: true)
             }
             return
         }
@@ -957,7 +957,7 @@ final class Reproductor {
                     // Con servidor: se toca la del servidor; sin él, un aviso sencillo
                     if !SinServidor.compartido.activo, !self.forzarDirecto.contains(c.id) {
                         self.directoFallido.insert(c.id)
-                        self.cargarActual(reproducir: reproducir)
+                        self.cargarActual(reproducir: reproducir && self.intencionSonar, resolviendo: true)
                         return
                     }
                     self.cargando = false
@@ -965,7 +965,7 @@ final class Reproductor {
                     return
                 }
                 guard let self, self.turnoCarga == turno, self.actual?.id == c.id else { return }
-                self.cargarActual(reproducir: reproducir)
+                self.cargarActual(reproducir: reproducir && self.intencionSonar, resolviendo: true)
             }
             return
         }
@@ -1061,12 +1061,21 @@ final class Reproductor {
         return total > 0 && fin >= total - 1
     }
 
-    /// Una sola descarga a la vez: la siguiente canción (y guardar la actual para sin conexión) solo empiezan
-    /// cuando la actual ya bajó completa, o si le quedan menos de 40 s.
+    /// Las transiciones largas pueden comenzar mucho antes de los últimos 40 segundos.
+    private var prepararPorMezcla: Bool {
+        guard mezclaActiva, vistaPrevia == nil, repetir != .una, !dormirAlTerminar,
+              duracion >= 40, contexto != "radio-ia", contexto != "dj", contexto != "juntos-oyente",
+              let a = actual, let j = calcularSiguiente(manual: false), cola.indices.contains(j),
+              let A = analisisMezcla[a.id], let B = analisisMezcla[cola[j].id], A.esValido, B.esValido else { return false }
+        let t = playlistMezcla.flatMap { transiciones[$0]?["\(a.id)-\(cola[j].id)"] } ?? TransicionMezcla()
+        let p = AutomixPlan.planear(A, B, t, duracionA: duracion)
+        return tiempo >= p.precarga
+    }
+
     private func quizaPrecargar() {
         guard siguientePendiente, jugador.currentItem != nil else { return }
         let restante = duracion > 0 ? duracion - tiempo : .infinity
-        if restante < 40 || (actualCompleta && !Descargas.compartido.guardandoAlEscuchar) { prepararSiguiente() }
+        if restante < 40 || prepararPorMezcla || (actualCompleta && !Descargas.compartido.guardandoAlEscuchar) { prepararSiguiente() }
     }
 
     /// Deja lista la siguiente canción dentro del reproductor.
@@ -1074,7 +1083,7 @@ final class Reproductor {
         if remoto != nil { enviarColaRemota(); return }
         guard contexto != "juntos-oyente" else { return }
         let restante = duracion > 0 ? duracion - tiempo : .infinity
-        if jugador.currentItem != nil, itemActual != nil, !actualCompleta, restante >= 40, cola.count - indice > 1, vistaPrevia == nil {
+        if jugador.currentItem != nil, itemActual != nil, !actualCompleta, restante >= 40, cola.count - indice > 1, vistaPrevia == nil, !prepararPorMezcla {
             // Aún se está bajando la actual: se deja pendiente para no repartir la conexión entre dos canciones.
             for it in jugador.items() where it !== jugador.currentItem { jugador.remove(it) }
             itemSiguiente = nil
@@ -1095,9 +1104,11 @@ final class Reproductor {
         }
         if jugador.currentItem != nil, let j = calcularSiguiente(manual: false),
            let v = directo(cola[j]), DirectoYT.lista(v) == nil {
+            let turno = turnoCarga
+            let origen = jugador.currentItem
             // La siguiente de internet: se resuelve su audio y se vuelve a preparar
             Task { @MainActor [weak self] in
-                guard (try? await DirectoYT.audio(v)) != nil else { return }
+                guard (try? await DirectoYT.audio(v)) != nil, self?.turnoCarga == turno, self?.jugador.currentItem === origen else { return }
                 self?.prepararSiguiente()
             }
             return
@@ -1325,8 +1336,7 @@ final class Reproductor {
         } else if let A = analisisMezcla[c.id], let B = analisisMezcla[siguienteC.id], A.esValido, B.esValido {
             let o = playlistMezcla.flatMap { transiciones[$0]?["\(c.id)-\(siguienteC.id)"] } ?? TransicionMezcla()
             plan = AutomixPlan.planear(A, B, o, duracionA: duracion)
-            let barraA = (A.periodo ?? 0.5) * 4
-            previo = max(plan.ritmo != 1 ? 8 * barraA : 0, plan.estilo == "subida" ? Double(plan.compases) * barraA : 0)
+            previo = plan.anticipacion
         } else {
             if analisisMezcla[c.id] == nil || analisisMezcla[siguienteC.id] == nil { prepararAutomix() }
             // Sin análisis: fundido de 8 s al final (como respaldo)
@@ -1494,10 +1504,11 @@ final class Reproductor {
         jugador.advanceToNextItem()
         guard jugador.currentItem === sig else { soltarMezclador(); return true }
         jugador.rate = 0
-        if p.entrada > 0.3, p.entrada < Double(cB.duracionSegundos) * 0.5 { _ = await buscarExacto(sig, p.entrada) }
+        let totalB = sig.duration.seconds.isFinite ? sig.duration.seconds : Double(cB.duracionSegundos)
+        let entradaReal = totalB > 0 ? min(max(0, p.entrada), max(0, totalB - largo - 0.1)) : max(0, p.entrada)
+        if entradaReal > 0 { _ = await buscarExacto(sig, entradaReal) }
         guard !Task.isCancelled, jugador.currentItem === sig else { return true }
         mezclando = MezclaEnCurso(estilo: p.estilo, cancion: cB)
-        let entradaReal = p.entrada > 0.3 && p.entrada < Double(cB.duracionSegundos) * 0.5 ? p.entrada : 0
         if let audioSamples { platoB.capa = CapaSamples(inicio: entradaReal, audio: audioSamples, muestreo: EstudioSamples.muestreo) }
         if hSalida - ahoraHost() > 0.03 {
             jugador.setRate(1, time: CMTime(seconds: entradaReal, preferredTimescale: 44_100),
@@ -1643,6 +1654,8 @@ final class Reproductor {
                 guard await esperarListo(item, segundos: 12), !Task.isCancelled, item === jugador.currentItem,
                       await buscarExacto(item, punto), !Task.isCancelled, item === jugador.currentItem, versionCola == version else { return false }
                 tiempo = punto
+                ultimoTick = punto
+                actualizarNowPlaying()
                 return true
             }
             try? await Task.sleep(for: .milliseconds(50))
@@ -1789,7 +1802,7 @@ final class Reproductor {
         preparandoPrevia = false
         relojPrevia = nil
         guard vistaPrevia != nil else { return }
-        tareaPrevia?.cancel(); tareaPrevia = nil
+        tareaPrevia = nil
         vistaPrevia = nil; previaSonando = false; respaldoPrevia = nil
         cortarMezcla()
     }

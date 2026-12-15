@@ -101,6 +101,10 @@ enum AutomixPlan {
         var separarGraves = false
         /// Segundos reales que dura la mezcla.
         var largo: Double { Double(compases) * barra }
+        var anticipacion: Double {
+            max(ritmo != 1 ? 8 * barra * ritmo : 0, estilo == "subida" ? largo * ritmo : 0)
+        }
+        var precarga: Double { max(0, salida - anticipacion - (samples.isEmpty ? 25 : 100)) }
     }
 
     static func ritmoEntre(_ a: AnalisisMezcla, _ b: AnalisisMezcla) -> Double? {

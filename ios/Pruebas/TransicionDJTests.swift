@@ -199,6 +199,16 @@ extension TransicionDJTests {
         }
     }
 
+    func testPrecargaAntesDeUnaMezclaLarga() throws {
+        let a = try analisis(bpm: 120, duracion: 220, salida: 144, entrada: 0.5)
+        let b = try analisis(bpm: 124, duracion: 190, salida: 150, entrada: 0.5)
+        var p = AutomixPlan.planear(a, b, TransicionMezcla(compases: 32))
+        XCTAssertGreaterThan(p.largo, 40)
+        XCTAssertLessThan(p.precarga, p.salida - p.anticipacion - 22)
+        p.samples = [SampleDJ(cancion: 1, nombre: "Golpe", inicio: 0, beats: 1, bpm: 120)]
+        XCTAssertLessThanOrEqual(p.precarga, p.salida - 100)
+    }
+
     func testFiltroDelSampler() {
         var muestra = SampleDJ(cancion: 1, nombre: "Prueba", inicio: 0, beats: 1, bpm: 120)
         let x = [(0..<4000).map { $0 % 2 == 0 ? Float(0.5) : Float(-0.5) }]
