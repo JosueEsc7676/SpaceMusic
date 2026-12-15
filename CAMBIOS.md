@@ -1,3 +1,8 @@
+## iPhone · Barra blanca también en el mini reproductor (14/12/2026)
+
+- La barra de avance del mini reproductor seguía en verde durante la mezcla; ahora es blanca y parpadea como en el reproductor grande (`Principal.swift`).
+- Revisados los cambios de la 1.133: la prueba del editor espera su posición, la vuelta a la cola respeta la posición y la pausa, y la mezcla ya no suelta el segundo reproductor cuando tarda en arrancar.
+
 ## iPhone · Editor, Automix y sampler (14/12/2026)
 
 - La prueba espera la posición inicial, sin rebobinado automático. Al volver se recupera la cola y se respeta la pausa anterior.

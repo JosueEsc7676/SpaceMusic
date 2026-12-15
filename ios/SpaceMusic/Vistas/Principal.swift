@@ -224,7 +224,7 @@ struct MiniReproductor: View {
                 .padding(.vertical, 8)
                 ProgressView(value: r.duracion > 0 ? min(r.tiempo / r.duracion, 1) : 0)
                     .progressViewStyle(.linear)
-                    .tint(r.mezclando != nil ? .mint : .white)
+                    .tint(.white)
                     .scaleEffect(x: 1, y: 0.6)
                     .modifier(Parpadeo(activo: r.mezclando != nil && !reducirMovimiento))
                     .padding(.horizontal, 12)
