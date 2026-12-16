@@ -1,3 +1,11 @@
+## iPhone · Sin samples, transiciones fáciles de tocar, control estable y escuchar solo una parte (15/12/2026)
+
+- **Samples quitados** del editor de mezclas (botón y pantalla). `AutomixPlan.planear` ya no usa los samples guardados: esas mezclas suenan sin ellos y el «Puente» pasa a fundido cruzado. Los datos siguen guardados en el servidor.
+- **Transición en la playlist con Mix**: la pastilla entre dos canciones es su propio botón («Editar»), de 44 pt de alto, separado de la fila de la canción de arriba (cada canción y su transición van en un bloque).
+- **Control de otros dispositivos** (`ControlRemoto`): al volver a la app se rehace la conexión si murió con el iPhone bloqueado; ping cada 15 s y, si el servidor calla 35 s, se reconecta solo; reintentos cada 1–5 s (antes hasta 30 s); una orden que se pierde por un corte se manda otra vez; el dispositivo elegido no se suelta si desaparece de la lista menos de 90 s.
+- **Volumen remoto**: el control manda un cambio cada 120 ms (el último) y los botones físicos de volumen del iPhone suben o bajan el volumen de la TV o la PC que se controla.
+- **Escuchar solo una parte** (`Fragmentos`, `ParteCancionHoja`): en el menú de cada canción. Desde / Hasta, «Desde aquí», «Hasta aquí» y «Probar». Se guarda en el servidor (`/api/usuario/fragmentos`, servidor 3.74) y vale en todos los dispositivos. Con «Repetir una» repite la parte.
+
 ## iPhone · Barra blanca también en el mini reproductor (14/12/2026)
 
 - La barra de avance del mini reproductor seguía en verde durante la mezcla; ahora es blanca y parpadea como en el reproductor grande (`Principal.swift`).

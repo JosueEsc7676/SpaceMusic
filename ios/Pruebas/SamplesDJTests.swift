@@ -123,11 +123,12 @@ final class SamplesDJTests: XCTestCase {
         var t = TransicionMezcla()
         t.personalizar(PiezasDJ(volumen: "puente"))
         XCTAssertEqual(AutomixPlan.planear(an, an, t).piezas.volumen, "cruzado")
+        // Sin samples en la app: aunque la mezcla guardada los tenga, se oye con fundido cruzado
         t.samples = [sample()]
         let p = AutomixPlan.planear(an, an, t)
-        XCTAssertEqual(p.piezas.volumen, "puente"); XCTAssertEqual(p.samples.count, 1)
+        XCTAssertEqual(p.piezas.volumen, "cruzado"); XCTAssertTrue(p.samples.isEmpty)
         var A = ValoresDJ(), B = ValoresDJ()
-        TransicionDJ.curvas(p.piezas, s: 8, largo: 16, beat: 0.5, A: &A, B: &B)
+        TransicionDJ.curvas(PiezasDJ(volumen: "puente"), s: 8, largo: 16, beat: 0.5, A: &A, B: &B)
         XCTAssertEqual(A.ganancia, 0); XCTAssertEqual(B.ganancia, 0)
         t.usar("eco"); XCTAssertEqual(t.samples?.count, 1)
         XCTAssertFalse(TransicionMezcla(samples: [sample()]).vacia)

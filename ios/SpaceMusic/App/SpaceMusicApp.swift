@@ -32,6 +32,10 @@ struct SpaceMusicApp: App {
                 Despertador.compartido.vigilar()
                 Task { await Actualizaciones.compartida.revisar(avisar: false) }
                 Eventos.compartido.conectar()
+                // El control de otros dispositivos: la conexión pudo morir con el iPhone bloqueado
+                ControlRemoto.compartido.despertar()
+                // Partes de canciones marcadas (pudieron cambiar en otro dispositivo)
+                Task { await Fragmentos.compartidos.cargar() }
                 Task { await Eventos.compartido.actualizarResumen() }
                 Task { await Biblioteca.compartida.renovarSesionSiHaceFalta() }
                 // En casa (solo administradores): conexión directa al servidor por la Wi-Fi

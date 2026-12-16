@@ -264,6 +264,7 @@ final class Reproductor {
         jugador.removeAllItems()
         error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        vigilarBotonesVolumen(true)
         relojRemoto?.cancel()
         relojRemoto = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -278,6 +279,7 @@ final class Reproductor {
     /// para que quien llama ponga la música aquí (por ejemplo «Escuchar en este iPhone»).
     func salirDeRemoto(restaurar: Bool) {
         guard remoto != nil else { return }
+        vigilarBotonesVolumen(false)
         relojRemoto?.cancel()
         relojRemoto = nil
         remoto = nil
@@ -600,17 +602,48 @@ final class Reproductor {
     private(set) var volumen: Double = 1
 
     func fijarVolumen(_ v: Double) {
-        if let d = remoto {
+        if remoto != nil {
             volumenRemoto = min(1, max(0, v))
             optimistaHasta = Date().addingTimeInterval(2)
-            let nuevo = volumenRemoto
-            Task { @MainActor in
-                do { try await ControlRemoto.compartido.ordenar(d.id, "volumen", ["volumen": nuevo]) } catch { Avisos.compartido.error(error) }
-            }
+            mandarVolumenRemoto()
             return
         }
         volumen = min(1, max(0, v))
         jugador.volume = locutorActivo ? 0 : Float(volumen)
+    }
+
+    /// Volumen del otro dispositivo: al mover el control llegan decenas de cambios; se manda uno cada 120 ms
+    /// (siempre el último), así la TV o la PC lo siguen al momento sin saturar la conexión.
+    @ObservationIgnored private var volumenEnCamino = false
+    @ObservationIgnored private var volumenPendiente = false
+    private func mandarVolumenRemoto() {
+        guard let d = remoto else { return }
+        if volumenEnCamino { volumenPendiente = true; return }
+        volumenEnCamino = true
+        let nuevo = volumenRemoto
+        Task { @MainActor in
+            do { try await ControlRemoto.compartido.ordenar(d.id, "volumen", ["volumen": nuevo]) }
+            catch { if !self.volumenPendiente { Avisos.compartido.error(error) } }
+            try? await Task.sleep(for: .milliseconds(120))
+            self.volumenEnCamino = false
+            if self.volumenPendiente { self.volumenPendiente = false; self.optimistaHasta = Date().addingTimeInterval(2); self.mandarVolumenRemoto() }
+        }
+    }
+
+    /// Botones de volumen del iPhone mientras se controla otro dispositivo: suben o bajan el volumen de allá.
+    @ObservationIgnored private var vigiaVolumen: NSKeyValueObservation?
+    private func vigilarBotonesVolumen(_ activo: Bool) {
+        vigiaVolumen?.invalidate(); vigiaVolumen = nil
+        guard activo else { return }
+        let sesion = AVAudioSession.sharedInstance()
+        try? sesion.setActive(true)
+        vigiaVolumen = sesion.observe(\.outputVolume, options: [.old, .new]) { [weak self] _, cambio in
+            guard let viejo = cambio.oldValue, let nuevo = cambio.newValue, viejo != nuevo else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.remoto != nil else { return }
+                self.fijarVolumen(self.volumenRemoto + Double(nuevo - viejo))
+            }
+        }
     }
 
     func subirVolumenDurante(_ segundos: Int) {
@@ -1956,6 +1989,7 @@ final class Reproductor {
                         self.jugador.playImmediately(atRate: 1)
                     }
                     if dur.isFinite, dur > 0 { self.duracion = dur }
+                    self.saltarAlInicioDeLaParte(it)
                     self.actualizarNowPlaying()
                     ProcesadorAudio.compartido.conectar(it)
                     self.quizaPrecargar()
@@ -2056,6 +2090,7 @@ final class Reproductor {
         if let f = finReal, f.item === jugador.currentItem { duracion = f.fin }
         else if let d = jugador.currentItem?.duration.seconds, d.isFinite, d > 0 { duracion = d }
         revisarFinReal(t)
+        revisarFinDeLaParte(t)
         if sonando, t > ultimoTick, t - ultimoTick < 2.5 { escuchado += t - ultimoTick }
         ultimoTick = t
         let umbral = duracion > 0 ? min(30, duracion * 0.5) : 30
@@ -2087,6 +2122,29 @@ final class Reproductor {
             }
         }
         if Date().timeIntervalSince(ultimoGuardado) >= 5 { guardarEstado(); ultimoGuardado = Date() }
+    }
+
+    // MARK: Escuchar solo una parte
+
+    @ObservationIgnored private weak var parteIniciada: AVPlayerItem?
+    @ObservationIgnored private weak var parteTerminada: AVPlayerItem?
+
+    /// Canción con parte marcada que empieza desde el principio: salta al inicio de la parte.
+    private func saltarAlInicioDeLaParte(_ item: AVPlayerItem) {
+        guard parteIniciada !== item, vistaPrevia == nil, mezclando == nil, let f = Fragmentos.compartidos.de(actual?.id) else { return }
+        parteIniciada = item
+        let actualT = item.currentTime().seconds
+        guard f.inicio > 0.5, actualT.isFinite, actualT < 2, duracion <= 0 || f.inicio < duracion - 1 else { return }
+        buscar(f.inicio)
+    }
+
+    /// Al llegar al final de la parte se pasa a lo que sigue, igual que si la canción hubiera terminado.
+    private func revisarFinDeLaParte(_ t: Double) {
+        guard sonando, vistaPrevia == nil, mezclando == nil, let item = jugador.currentItem, item === itemActual,
+              parteTerminada !== item, let f = Fragmentos.compartidos.de(actual?.id), t >= f.fin else { return }
+        if repetir == .una { buscar(f.inicio); return }
+        parteTerminada = item
+        terminoNormalmente(item)
     }
 
     private func reiniciarConteo() {

@@ -119,6 +119,9 @@ struct OpcionesCancion: View {
                 ShareLink(item: url, subject: Text(cancion.nombre), message: Text("\(cancion.nombre) · \(cancion.artista)")) { Label("Compartir enlace", systemImage: "square.and.arrow.up") }
             }
         } label: { Label("Compartir", systemImage: "square.and.arrow.up") }
+        Button { hojas.parte = cancion } label: {
+            Label(Fragmentos.compartidos.de(cancion.id) == nil ? "Escuchar solo una parte" : "Cambiar la parte que suena", systemImage: "scissors")
+        }
         Menu {
             if descargas.descargada(cancion.id) {
                 Button(role: .destructive) { descargas.borrar(cancion) } label: { Label("Quitar descarga", systemImage: "trash") }
@@ -148,6 +151,8 @@ final class Hojas {
     var editarCancion: Cancion?
     var dedicar: Cancion?
     var reportar: Cancion?
+    /// «Escuchar solo una parte» de una canción.
+    var parte: Cancion?
     /// Elegir gustos (la primera vez, al crear la cuenta).
     var gustos: Bool = false
     var gustosInicial = false
@@ -179,6 +184,9 @@ private struct HojasGlobales: ViewModifier {
             }
             .sheet(isPresented: Binding(get: { activas && hojas.reportar != nil }, set: { if !$0 { hojas.reportar = nil } })) {
                 if let c = hojas.reportar { ReportarHoja(cancion: c) }
+            }
+            .sheet(isPresented: Binding(get: { activas && hojas.parte != nil }, set: { if !$0 { hojas.parte = nil } })) {
+                if let c = hojas.parte { ParteCancionHoja(cancion: c) }
             }
             .sheet(isPresented: Binding(get: { activas && hojas.gustos }, set: { if !$0 { hojas.gustos = false } })) {
                 GustosHoja(inicial: hojas.gustosInicial)

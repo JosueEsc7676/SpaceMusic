@@ -246,7 +246,8 @@ enum AutomixPlan {
         }
         let separar = auto && gravesEn(A, salida) > 0.55 && gravesEn(B, entrada) > 0.55
         let (nivelA, nivelB) = niveles(A.energia, B.energia)
-        let samples = o.samples ?? []
+        // Los samples se quitaron de la app: las mezclas que los tenían suenan sin ellos (se conservan guardados).
+        let samples: [SampleDJ] = []
         var piezas = o.piezas(estiloReal: e)
         // El puente solo tiene sentido con samples: sin ellos quedaría en silencio
         if piezas.volumen == TransicionDJ.puente, samples.isEmpty { piezas.volumen = "cruzado" }

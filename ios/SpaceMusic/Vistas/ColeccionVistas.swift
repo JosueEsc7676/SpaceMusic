@@ -642,6 +642,8 @@ struct PlaylistVista: View {
                 } else {
                     LazyVStack(spacing: mix?.activo == true ? 4 : 10) {
                         ForEach(Array(p.canciones.enumerated()), id: \.element.id) { i, c in
+                            // Canción y transición en un solo bloque: cada una con su propia zona para tocar
+                            VStack(spacing: 4) {
                             FilaCancion(cancion: c, mezcla: mix?.activo == true ? DatosMezcla(analisis: mix?.analisis[c.id], duracion: c.duracionSegundos) : nil) {
                                 Reproductor.compartido.reproducir(p.canciones, desde: i, contexto: "playlist")
                             }
@@ -655,6 +657,8 @@ struct PlaylistVista: View {
                             }
                             if let mix, mix.activo, i + 1 < p.canciones.count {
                                 TransicionMixFila(mix: mix, a: c, b: p.canciones[i + 1]) { transicionAbierta = IndiceMix(id: i) }
+                                    .zIndex(1)
+                            }
                             }
                         }
                     }

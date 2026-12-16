@@ -267,20 +267,24 @@ struct TransicionMixFila: View {
     var body: some View {
         let p = mix.plan(a, b)
         let sonando = Reproductor.compartido.mezclando?.cancion.id == b.id
-        Button(action: abrir) {
-            HStack(spacing: 0) {
+        HStack(spacing: 0) {
+            // El hilo que une las dos canciones
+            Rectangle().fill(Color.white.opacity(0.14)).frame(width: 2, height: 44).padding(.leading, 23).padding(.trailing, 10)
+                .allowsHitTesting(false)
+            Button(action: abrir) {
                 HStack(spacing: 8) {
                     if let p {
                         Image(systemName: p.auto ? "sparkles" : p.estilo == TransicionDJ.personalizada ? "slider.vertical.3" : "waveform")
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(p.auto ? .black : .mint)
-                            .frame(width: 22, height: 22)
+                            .frame(width: 24, height: 24)
                             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.auto ? Color.mint : Color.mint.opacity(0.18)))
                             .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && sonando)
                         Text(p.auto ? "Auto" : AutomixPlan.nombre(p.estilo)).font(.subheadline.weight(.semibold))
                         Text("\(Int(p.largo.rounded())) s").font(.footnote).foregroundStyle(Tema.secundario).monospacedDigit()
                         // Qué tan bien combinan sus tonalidades
                         Circle().fill(p.tono >= 0.85 ? Color.green : p.tono >= 0.6 ? .yellow : .orange).frame(width: 6, height: 6)
+                        Text("Editar").font(.footnote.weight(.bold)).foregroundStyle(.mint)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario)
                     } else {
                         ProgressView().controlSize(.mini)
@@ -288,20 +292,19 @@ struct TransicionMixFila: View {
                     }
                 }
                 .lineLimit(1).fixedSize()
-                .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 6)
+                .padding(.leading, 8).padding(.trailing, 12)
+                .frame(minHeight: 40)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.11)))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(sonando ? Color.mint : Tema.linea))
-                Spacer(minLength: 0)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .padding(.leading, 8).padding(.vertical, 5)
-            .background(alignment: .leading) {
-                Rectangle().fill(Color.white.opacity(0.14)).frame(width: 2).padding(.leading, 23).padding(.vertical, -6)
-            }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(p == nil)
+            .accessibilityLabel("Transición de \(a.nombre) a \(b.nombre): \(p.map { $0.auto ? "automática" : AutomixPlan.nombre($0.estilo) } ?? "analizando")")
+            .accessibilityHint("Abre el editor de esta transición")
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .disabled(p == nil)
-        .accessibilityLabel("Transición de \(a.nombre) a \(b.nombre): \(p.map { $0.auto ? "automática" : AutomixPlan.nombre($0.estilo) } ?? "analizando")")
+        .frame(minHeight: 44)
     }
 }
 

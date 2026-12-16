@@ -64,6 +64,7 @@ final class ControlRemoto {
         guard Sesion.compartida.conectado, !EscuchaJuntos.compartida.enSyncPlay else { return nil }
         let r = Reproductor.compartido
         if let elegido, let d = otros.first(where: { $0.id == elegido }) { return d }
+        if let elegido, let v = elegidoVisto, v.d.id == elegido { return v.d }
         // Si aquí suena música, la música es de aquí
         guard r.remoto != nil || !r.sonando else { return nil }
         guard let a = activo, a != id, a != ignorado, let d = otros.first(where: { $0.id == a }), d.cancion != nil else { return nil }
@@ -89,6 +90,7 @@ final class ControlRemoto {
             r.sinControlExterno { r.pausar() }
         }
         elegido = d.id
+        elegidoVisto = (d, Date())
         ignorado = nil
         reflejar()
         Avisos.compartido.mostrar("Ahora suena en \(d.nombre)")
@@ -139,6 +141,10 @@ final class ControlRemoto {
     @ObservationIgnored private var ultimo: (cancion: Int?, sonando: Bool, segundo: Double, volumen: Double, cola: [Int], cuando: Date)?
     @ObservationIgnored private var ultimoLatido = Date.distantPast
     @ObservationIgnored private var ultimoPing = Date.distantPast
+    /// Último mensaje que llegó por el WebSocket: si calla mucho, la conexión está muerta aunque parezca abierta.
+    @ObservationIgnored private var ultimoMensaje = Date.distantPast
+    /// El dispositivo elegido tal como se vio por última vez: si desaparece unos segundos de la lista no se suelta.
+    @ObservationIgnored private var elegidoVisto: (d: DispositivoRemoto, cuando: Date)?
     @ObservationIgnored private var seq = Int(Date().timeIntervalSince1970 * 1000)
     @ObservationIgnored private var version = -1
     /// Diferencia con la hora del servidor (ms) y la menor demora medida (como NTP).
@@ -193,6 +199,25 @@ final class ControlRemoto {
         }
     }
 
+    /// Al volver a la app (o al recuperar la red): la conexión pudo morir mientras estaba bloqueada.
+    func despertar() {
+        guard vigilancia != nil, Sesion.compartida.conectado else { iniciar(); return }
+        espera = 1
+        if socket == nil || Date().timeIntervalSince(ultimoMensaje) > 10 { reconectarYa() } else { ping() }
+        Task { await informar(forzar: true); await cargar() }
+    }
+
+    /// Cierra la conexión actual y abre otra al momento.
+    private func reconectarYa() {
+        let viejo = socket
+        socket = nil
+        conectadoEnVivo = false
+        lectura?.cancel(); lectura = nil
+        viejo?.cancel(with: .goingAway, reason: nil)
+        fallarPendientes("Se perdió la conexión")
+        conectar()
+    }
+
     // MARK: WebSocket
 
     private func urlWS() -> URL? {
@@ -208,6 +233,7 @@ final class ControlRemoto {
         guard socket == nil, Sesion.compartida.conectado, let url = urlWS() else { return }
         let t = sesionWS.webSocketTask(with: url)
         socket = t
+        ultimoMensaje = Date()
         t.resume()
         lectura = Task { [weak self] in await self?.leer(t) }
         Task { [weak self] in
@@ -223,6 +249,7 @@ final class ControlRemoto {
         while !Task.isCancelled {
             do {
                 let m = try await t.receive()
+                ultimoMensaje = Date()
                 if !conectadoEnVivo { conectadoEnVivo = true; espera = 1 }
                 switch m {
                 case .string(let s): recibir(Data(s.utf8))
@@ -240,7 +267,7 @@ final class ControlRemoto {
         fallarPendientes("Se perdió la conexión")
         guard vigilancia != nil, Sesion.compartida.conectado else { return }
         let s = espera
-        espera = min(espera * 2, 30)
+        espera = min(espera * 2, 5)
         try? await Task.sleep(for: .seconds(s))
         if vigilancia != nil { conectar() }
     }
@@ -293,7 +320,12 @@ final class ControlRemoto {
                 ignorado = nil
             }
         }
-        if let e = elegido, !lista.contains(where: { $0.id == e }) { elegido = nil }
+        if let e = elegido {
+            if let d = lista.first(where: { $0.id == e }) { elegidoVisto = (d, Date()) }
+            // Desapareció un momento (la TV se reconecta): se sigue controlando; si no vuelve en 90 s, se suelta
+            else if let v = elegidoVisto, v.d.id == e, Date().timeIntervalSince(v.cuando) < 90 { }
+            else { elegido = nil; elegidoVisto = nil }
+        }
         reflejar()
     }
 
@@ -320,7 +352,9 @@ final class ControlRemoto {
     private func revisar() async {
         guard Sesion.compartida.conectado else { return }
         if socket == nil { conectar() }
-        if conectadoEnVivo, Date().timeIntervalSince(ultimoPing) > 25 { ping() }
+        // Conexión muerta (sin respuesta al ping): se rehace ya, sin esperar a que iOS lo note
+        if socket != nil, Date().timeIntervalSince(ultimoMensaje) > 35 { reconectarYa() }
+        if conectadoEnVivo, Date().timeIntervalSince(ultimoPing) > 15 { ping() }
         let r = Reproductor.compartido
         let cola = r.siguientes.prefix(10).map(\.id)
         var cambio = Date().timeIntervalSince(ultimoLatido) > 30
@@ -414,6 +448,7 @@ final class ControlRemoto {
         case "cola":
             r.reemplazarSiguientes((try? JSONDecoder().decode(OrdenCanciones.self, from: datos))?.canciones ?? [])
         case "reproducir", "transferir":
+            Task { await Fragmentos.compartidos.cargar(forzar: true) }
             if let canciones = (try? JSONDecoder().decode(OrdenCanciones.self, from: datos))?.canciones, !canciones.isEmpty {
                 let indice = min(max(0, Int(numero("indice"))), canciones.count - 1)
                 r.reproducir(canciones, desde: indice, contexto: "remoto")
@@ -463,6 +498,16 @@ final class ControlRemoto {
 
     /// Envía una orden a otro dispositivo y espera su confirmación (máximo 5 s). «activo» = el que está sonando.
     func ordenar(_ dispositivo: String, _ accion: String, _ extra: [String: Any] = [:]) async throws {
+        do {
+            try await ordenarUnaVez(dispositivo, accion, extra)
+        } catch let e as ErrorControl where e.mensaje == "Se perdió la conexión" {
+            // La conexión se cayó justo: se espera a que se rehaga y se manda otra vez
+            for _ in 0..<20 where !conectadoEnVivo { try? await Task.sleep(for: .milliseconds(100)) }
+            try await ordenarUnaVez(dispositivo, accion, extra)
+        }
+    }
+
+    private func ordenarUnaVez(_ dispositivo: String, _ accion: String, _ extra: [String: Any]) async throws {
         let ref = String(UUID().uuidString.prefix(8))
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             Task { @MainActor in self.registrarOrden(ref, c, dispositivo, accion, extra) }
