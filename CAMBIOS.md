@@ -1,3 +1,14 @@
+## iPhone · Importar música ordenado y descargas de Me gusta (17/12/2026, Claude)
+
+- **Importar música, todo en un solo lugar** (antes: un botón de YouTube Music y otra sección de Spotify sueltos en la Biblioteca). Pantalla «Importar música» por pasos:
+  1. **Elegir de dónde**: Spotify, YouTube Music, Deezer (nuevo), Apple Music (nuevo), Archivo (JSON de Spotify, y nuevo: CSV de Exportify/TuneMyMusic/Soundiiz o TXT) y Lista escrita (nuevo: pegar «Artista - Canción», una por línea). Al pegar un enlace se reconoce la plataforma sola; botón «Pegar».
+  2. **Buscar**: cada canción por título y artista, 4 a la vez (antes de una en una), con número, porcentaje, barra y contadores de encontradas y sin coincidencia. Se puede detener y revisar lo encontrado. Las repetidas se quitan.
+  3. **Revisar**: nombre de la lista editable, «Encontradas» con casillas (elegir o quitar cada una, o todas) y «Sin coincidencia» con «Buscar» (segundo intento solo con el título, más flexible). Opciones «Agregar también a Me gusta» y «Descargar en el dispositivo».
+  - Las listas importadas salen en la Biblioteca con portadas, plataforma, cuántas se encontraron y fecha; se pueden reproducir, descargar, pasar a Me gusta, renombrar y quitar. YouTube Music sigue guardándose como acceso en la biblioteca (lo hace el servidor).
+- **Descargar Me gusta**: tarjeta nueva en blanco y negro con interruptor, barra de progreso total («12 de 80 en el iPhone · 15 %»), la canción que se está bajando con su porcentaje, «Reintentar» las que fallaron o «Descargar las que faltan».
+- **Portada de Me gusta en blanco y negro** (antes rosa/lila), en la pantalla de Me gusta y en la Biblioteca.
+- Archivos: `Vistas/Importar.swift` (nuevo: plataformas, lectores de Spotify, Deezer, Apple Music, JSON, CSV y texto, búsqueda y revisión), `Vistas/InternetGuardadas.swift` (la Biblioteca usa `SeccionImportadas`), `Reproductor/DescargasAutomaticas.swift` (tarjeta de descarga y `PortadaMeGusta`). Las listas que ya habías importado en la 1.144 siguen (mismo archivo).
+
 ## iPhone · Biblioteca y portadas sin servidor (17/12/2026)
 
 - Biblioteca y Favoritos comparten la misma lista. Descarga opcional de favoritos actuales y nuevos con progreso. Historial de 12 canciones que se reutiliza al descargar.
