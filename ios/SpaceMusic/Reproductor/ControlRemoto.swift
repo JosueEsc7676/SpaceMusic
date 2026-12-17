@@ -17,6 +17,11 @@ struct DispositivoRemoto: Decodable, Identifiable, Hashable {
     var activo: Bool? = nil
     /// Lo que sigue en su cola.
     var cola: [Cancion]? = nil
+    /// Aleatorio y repetir (off | all | one) de ese dispositivo.
+    var aleatorio: Bool? = nil
+    var repetir: String? = nil
+    /// De dónde suena («Tus Me gusta», una playlist…), si lo informa.
+    var contexto: String? = nil
 }
 
 private struct ListaDispositivos: Decodable { let dispositivos: [DispositivoRemoto]; var version: Int? = nil }
@@ -85,7 +90,8 @@ final class ControlRemoto {
             let lista = [actual] + r.siguientes.prefix(99)
             let segundo = r.tiempo
             do {
-                try await ordenar(d.id, "transferir", ["cancionIds": lista.map(\.id), "indice": 0, "segundo": segundo])
+                try await ordenar(d.id, "transferir", ["cancionIds": lista.map(\.id), "indice": 0, "segundo": segundo,
+                                                       "aleatorio": r.aleatorio, "repetir": r.repetir.clave])
             } catch {
                 Avisos.compartido.error(error)
                 return
@@ -347,6 +353,7 @@ final class ControlRemoto {
             // En un SyncPlay la música la decide SyncPlay: no compite por ser «el activo» de la cuenta
             "sonando": r.sonando && !EscuchaJuntos.compartida.enSyncPlay,
             "cola": r.siguientes.prefix(10).map(\.id),
+            "aleatorio": r.aleatorio, "repetir": r.repetir.clave,
         ]
         if let c = r.actual?.id { e["cancionId"] = c }
         return e
@@ -448,6 +455,8 @@ final class ControlRemoto {
         case "prev": r.anterior()
         case "seek": r.buscar(numero("segundo"))
         case "volumen": r.fijarVolumen(numero("volumen"))
+        case "aleatorio": r.fijarModos(aleatorio: o["activo"] as? Bool ?? false, repetir: nil)
+        case "repetir": r.fijarModos(aleatorio: nil, repetir: o["modo"] as? String ?? "off")
         case "cola":
             r.reemplazarSiguientes((try? JSONDecoder().decode(OrdenCanciones.self, from: datos))?.canciones ?? [])
         case "reproducir", "transferir":
@@ -455,6 +464,7 @@ final class ControlRemoto {
             if let canciones = (try? JSONDecoder().decode(OrdenCanciones.self, from: datos))?.canciones, !canciones.isEmpty {
                 let indice = min(max(0, Int(numero("indice"))), canciones.count - 1)
                 r.reproducir(canciones, desde: indice, contexto: "remoto")
+                r.tomarModosRecibidos(aleatorio: o["aleatorio"] as? Bool, repetir: o["repetir"] as? String)
                 buscarCuandoEsteLista(numero("segundo"))
                 Avisos.compartido.mostrar("Sonando aquí por orden de \(nombreDe(o["de"] as? String))")
             } else { ok = false; error = "No llegaron las canciones" }
@@ -561,7 +571,8 @@ final class ControlRemoto {
         let r = Reproductor.compartido
         guard let actual = r.actual else { return }
         let lista = [actual] + r.siguientes.prefix(99)
-        try await ordenar(d.id, "transferir", ["cancionIds": lista.map(\.id), "indice": 0, "segundo": r.tiempo])
+        try await ordenar(d.id, "transferir", ["cancionIds": lista.map(\.id), "indice": 0, "segundo": r.tiempo,
+                                               "aleatorio": r.aleatorio, "repetir": r.repetir.clave])
         r.pausar()
         Avisos.compartido.mostrar("Ahora suena en \(d.nombre)")
     }

@@ -5,6 +5,10 @@ import UIKit
 
 enum ModoRepetir: Int, CaseIterable {
     case no, todo, una
+
+    /// Como lo entiende el control remoto (web y TV): off | all | one.
+    var clave: String { self == .todo ? "all" : self == .una ? "one" : "off" }
+    init(clave: String?) { self = clave == "all" ? .todo : clave == "one" ? .una : .no }
 }
 
 /// Reproductor de música con cola, radio automática y controles en la pantalla bloqueada.
@@ -221,6 +225,8 @@ final class Reproductor {
     @ObservationIgnored private var relojRemoto: Task<Void, Never>?
     /// Lo que había aquí antes de controlar el otro dispositivo (vuelve si se deja de controlar sin traer la música).
     @ObservationIgnored private var guardadoLocal: (cola: [Cancion], indice: Int, tiempo: Double, contexto: String)?
+    /// Aleatorio y repetir de este iPhone mientras se muestran los del otro dispositivo.
+    @ObservationIgnored private var modosLocales: (aleatorio: Bool, repetir: ModoRepetir)?
 
     /// Segundo en que va el otro dispositivo ahora (con el reloj del servidor).
     private var tiempoRemoto: Double {
@@ -266,12 +272,15 @@ final class Reproductor {
         sonando = d.sonando
         cargando = false
         volumenRemoto = d.volumen
+        aleatorio = d.aleatorio ?? false
+        repetir = ModoRepetir(clave: d.repetir)
         anclaRemota = (ControlRemoto.compartido.posicion(d), Date())
         tiempo = anclaRemota.segundo
     }
 
     private func entrarEnRemoto() {
         if !cola.isEmpty { guardadoLocal = (cola, indice, tiempo, contexto) }
+        modosLocales = (aleatorio, repetir)
         vigilante?.cancel()
         intencionSonar = false
         jugador.pause()
@@ -305,6 +314,8 @@ final class Reproductor {
         cargando = false
         let g = guardadoLocal
         guardadoLocal = nil
+        if let m = modosLocales { aleatorio = m.aleatorio; repetir = m.repetir }
+        modosLocales = nil
         if restaurar, let g, g.cola.indices.contains(g.indice) {
             cola = g.cola
             indice = g.indice
@@ -931,6 +942,17 @@ final class Reproductor {
     }
 
     func cambiarAleatorio() {
+        // Controlando otro dispositivo: el cambio se hace allá (como Spotify Connect)
+        if let d = remoto {
+            aleatorio.toggle()
+            optimistaHasta = Date().addingTimeInterval(2)
+            let activo = aleatorio
+            Task { @MainActor in
+                do { try await ControlRemoto.compartido.ordenar(d.id, "aleatorio", ["activo": activo]) }
+                catch { self.optimistaHasta = .distantPast; Avisos.compartido.error(error); ControlRemoto.compartido.reflejar() }
+            }
+            return
+        }
         aleatorio.toggle()
         guard let a = actual else { return }
         if aleatorio {
@@ -950,6 +972,31 @@ final class Reproductor {
     func cambiarRepetir() {
         let todos = ModoRepetir.allCases
         repetir = todos[(repetir.rawValue + 1) % todos.count]
+        if let d = remoto {
+            optimistaHasta = Date().addingTimeInterval(2)
+            let modo = repetir.clave
+            Task { @MainActor in
+                do { try await ControlRemoto.compartido.ordenar(d.id, "repetir", ["modo": modo]) }
+                catch { self.optimistaHasta = .distantPast; Avisos.compartido.error(error); ControlRemoto.compartido.reflejar() }
+            }
+            return
+        }
+        prepararSiguiente()
+    }
+
+    /// Orden de otro dispositivo o música que llega pasada desde otro: toma su aleatorio y repetir
+    /// (la lista ya viene en el orden en que sonaba allá, por eso no se vuelve a mezclar).
+    func fijarModos(aleatorio a: Bool?, repetir r: String?) {
+        if let a, a != aleatorio {
+            if actual != nil, remoto == nil, cola.count > 1 { cambiarAleatorio() } else { aleatorio = a }
+        }
+        if let r { repetir = ModoRepetir(clave: r); prepararSiguiente() }
+    }
+
+    /// Música recibida de otro dispositivo: sus modos, sin volver a mezclar la lista.
+    func tomarModosRecibidos(aleatorio a: Bool?, repetir r: String?) {
+        if let a { aleatorio = a; if a { ordenOriginal = [] } }
+        if let r { repetir = ModoRepetir(clave: r) }
         prepararSiguiente()
     }
 

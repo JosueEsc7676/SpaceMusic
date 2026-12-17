@@ -4,6 +4,7 @@
 - «Reproducir» en el otro dispositivo: si allá no quedó nada cargado, se le manda la canción que se ve aquí desde el mismo segundo en vez de mostrar «No hay nada para reproducir».
 - Poner música en otro dispositivo espera hasta 15 s (puede tener que abrir la app de la TV).
 - El error al elegir la TV con una canción de internet sonando era del servidor (3.75 lo arregla).
+- Aleatorio y repetir viajan con la música al pasarla a otro dispositivo, y se ven y se cambian desde el iPhone mientras controla la TV o la PC (como Spotify Connect).
 
 ## iPhone · Sin samples, transiciones fáciles de tocar, control estable y escuchar solo una parte (15/12/2026)
 
