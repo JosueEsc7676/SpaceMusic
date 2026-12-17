@@ -23,7 +23,15 @@ struct BibliotecaVista: View {
 
             if filtro == .todo {
                 Section {
-                    acceso("Tus favoritos", "\(biblioteca.visibles.count) canciones", "heart.fill", Tema.rosa, .favoritos)
+                    NavigationLink(value: Destino.favoritos) {
+                        HStack(spacing: 12) {
+                            PortadaMeGusta(tamano: 56, radio: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Tus favoritos").font(.body.weight(.medium))
+                                Text("\(biblioteca.visibles.count) canciones").font(.subheadline).foregroundStyle(Tema.secundario)
+                            }
+                        }
+                    }
                     acceso("Historial", "Lo que escuchaste", "clock.fill", Tema.lila, .historial)
                 }
             }

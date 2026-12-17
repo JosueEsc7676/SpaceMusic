@@ -953,10 +953,7 @@ struct FavoritosVista: View {
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: "Tus favoritos", detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos") {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12).fill(LinearGradient(colors: [Tema.lila, Tema.rosa], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            Image(systemName: "heart.fill").font(.system(size: 80)).foregroundStyle(.white)
-                        }
+                        PortadaMeGusta()
                     } extra: {
                         EmptyView()
                     }
