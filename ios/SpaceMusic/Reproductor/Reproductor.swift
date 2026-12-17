@@ -230,8 +230,25 @@ final class Reproductor {
 
     /// Lo llama `ControlRemoto` cada vez que cambia el estado de la cuenta: refleja el dispositivo (o nil para dejarlo).
     func reflejar(_ d: DispositivoRemoto?) {
-        guard let d, let c = d.cancion else {
+        guard let d else {
             if remoto != nil { salirDeRemoto(restaurar: true) }
+            return
+        }
+        guard let c = d.cancion else {
+            // Elegido a propósito aunque allá no suene nada (como Spotify Connect): se queda apuntando a ese
+            // dispositivo y lo próximo que se ponga suena allá
+            guard ControlRemoto.compartido.esElegido(d.id) else {
+                if remoto != nil { salirDeRemoto(restaurar: true) }
+                return
+            }
+            let entrando = remoto == nil
+            remoto = d
+            if entrando { entrarEnRemoto() }
+            guard entrando || Date() >= optimistaHasta else { return }
+            if !cola.isEmpty { cola = []; indice = 0 }
+            duracion = 0; sonando = false; cargando = false
+            volumenRemoto = d.volumen
+            anclaRemota = (0, Date()); tiempo = 0
             return
         }
         let entrando = remoto == nil
@@ -324,8 +341,16 @@ final class Reproductor {
         let id = d.id
         func mandar(_ accion: String, _ datos: [String: Any] = [:]) {
             optimistaHasta = Date().addingTimeInterval(2)
+            // Lo que se ve aquí, por si allá no quedó nada cargado (la app de la TV se cerró y se volvió a abrir)
+            let visible = Array(cola.dropFirst(indice).prefix(100)).map(\.id)
+            let segundo = tiempoRemoto
             Task { @MainActor in
-                do { try await ControlRemoto.compartido.ordenar(id, accion, datos) }
+                do {
+                    do { try await ControlRemoto.compartido.ordenar(id, accion, datos) }
+                    catch let e as ErrorControl where accion == "play" && e.mensaje.contains("nada para reproducir") && !visible.isEmpty {
+                        try await ControlRemoto.compartido.ordenar(id, "reproducir", ["cancionIds": visible, "indice": 0, "segundo": segundo])
+                    }
+                }
                 catch {
                     self.optimistaHasta = .distantPast
                     Avisos.compartido.error(error)

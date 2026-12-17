@@ -71,6 +71,9 @@ final class ControlRemoto {
         return d
     }
 
+    /// ¿Se eligió ese dispositivo a propósito en «Dispositivos»?
+    func esElegido(_ dispositivo: String) -> Bool { elegido == dispositivo }
+
     /// Pone el reproductor en el dispositivo que corresponde (o lo devuelve a este iPhone).
     func reflejar() { Reproductor.compartido.reflejar(destino) }
 
@@ -533,7 +536,8 @@ final class ControlRemoto {
             }
         }
         Task {
-            try? await Task.sleep(for: .seconds(5))
+            // Poner música puede abrir la app de la TV si estaba cerrada (tarda unos segundos más)
+            try? await Task.sleep(for: .seconds(accion == "reproducir" || accion == "transferir" ? 15 : 5))
             if let pendiente = porRef.removeValue(forKey: ref) {
                 refDeId = refDeId.filter { $0.value != ref }
                 pendiente.resume(throwing: ErrorControl(mensaje: "El dispositivo no respondió"))

@@ -1,3 +1,10 @@
+## iPhone · Elegir la TV aunque esté sin música (16/12/2026)
+
+- Al elegir en «Dispositivos» un equipo donde no suena nada, el reproductor queda apuntando a él (como Spotify Connect) y lo próximo que se ponga suena allá.
+- «Reproducir» en el otro dispositivo: si allá no quedó nada cargado, se le manda la canción que se ve aquí desde el mismo segundo en vez de mostrar «No hay nada para reproducir».
+- Poner música en otro dispositivo espera hasta 15 s (puede tener que abrir la app de la TV).
+- El error al elegir la TV con una canción de internet sonando era del servidor (3.75 lo arregla).
+
 ## iPhone · Sin samples, transiciones fáciles de tocar, control estable y escuchar solo una parte (15/12/2026)
 
 - **Samples quitados** del editor de mezclas (botón y pantalla). `AutomixPlan.planear` ya no usa los samples guardados: esas mezclas suenan sin ellos y el «Puente» pasa a fundido cruzado. Los datos siguen guardados en el servidor.
