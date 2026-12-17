@@ -165,8 +165,12 @@ enum API {
             let (datos, resp): (Data, URLResponse)
             if r.httpMethod == "GET" {
                 // Dos pantallas que piden lo mismo a la vez comparten una sola petición
-                (datos, resp) = try await MemoriaGET.compartida.traer(r, reutilizar: CopiaLocal.admite(ruta) && !ruta.hasPrefix("/api/mensajes")) {
-                    try await traerConRespaldo(r)
+                if ruta.hasPrefix("/api/usuario/favoritos") {
+                    (datos, resp) = try await traerConRespaldo(r)
+                } else {
+                    (datos, resp) = try await MemoriaGET.compartida.traer(r, reutilizar: CopiaLocal.admite(ruta) && !ruta.hasPrefix("/api/mensajes")) {
+                        try await traerConRespaldo(r)
+                    }
                 }
             } else {
                 (datos, resp) = try await traerConRespaldo(r)

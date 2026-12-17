@@ -89,6 +89,11 @@ struct Cancion: Codable, Identifiable, Hashable {
         tieneLetra = c.bool("tieneLetra") ?? false
         fechaAgregada = c.texto("fechaAgregada")
         ytId = c.texto("ytId")
+        #if os(iOS) && !SWIFT_PACKAGE
+        if id < 0, ytId != nil, let ruta = portadaUrl, PortadaMusical.esMiniatura(ruta) {
+            PortadaMusical.registrar(self, ruta: ruta)
+        }
+        #endif
     }
 
     static func == (a: Cancion, b: Cancion) -> Bool { a.id == b.id }
@@ -314,7 +319,15 @@ struct Mix: Decodable, Identifiable, Hashable {
     }
 }
 
-struct Letra: Decodable {
+struct Letra: Codable {
+    init(plana: String, sincronizada: String, instrumental: Bool) {
+        letra = plana
+        letraSincronizada = sincronizada
+        fuente = "LRCLIB"
+        encontrada = !plana.isEmpty || !sincronizada.isEmpty
+        self.instrumental = instrumental
+    }
+
     var sincroniaGlobalSegundos: Double = 0
     var revisionSincronia: String = ""
     var letra: String
@@ -933,5 +946,31 @@ struct VigilanciaCargaAudio {
         if segundos.isFinite, segundos > cargado + 0.1 { cargado = segundos; sinAvance = 0 }
         else { sinAvance += 1 }
         return sinAvance >= 5
+    }
+}
+
+enum EstadoCorazones {
+    static func combinar(_ recibidos: Set<Int>, actuales: Set<Int>, pendientes: Set<Int>) -> Set<Int> {
+        recibidos.subtracting(pendientes).union(actuales.intersection(pendientes))
+    }
+}
+
+enum CoincidenciaMusical {
+    static func normal(_ texto: String) -> String {
+        texto.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    static func titulo(_ texto: String) -> String {
+        texto.replacingOccurrences(of: #"(?i)\s*[\(\[]\s*(?:feat\.?|ft\.?|official|video oficial|audio oficial|lyrics|letra)[^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+    }
+    static func artista(_ texto: String) -> String {
+        texto.components(separatedBy: ",").first?.components(separatedBy: " feat. ").first ?? texto
+    }
+    static func coincide(_ c: Cancion, _ pista: String, _ autor: String, _ segundos: Double?) -> Bool {
+        let a = normal(artista(c.artista)), b = normal(artista(autor))
+        guard !a.isEmpty, !b.isEmpty, a == b || a.hasPrefix(b + " ") || b.hasPrefix(a + " "),
+              normal(titulo(c.nombre)) == normal(titulo(pista)) else { return false }
+        if let segundos, segundos > 0, c.duracionSegundos > 0 && abs(segundos - Double(c.duracionSegundos)) > 12 { return false }
+        return true
     }
 }

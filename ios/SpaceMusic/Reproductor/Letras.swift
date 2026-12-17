@@ -159,21 +159,30 @@ final class Letras {
         mensaje = nil
         tarea?.cancel()
         cargando = false
-        guard c.tieneLetra || forzar else { return }
+        if !forzar, let local = LetraDirecta.copia(c) { aplicar(local) }
+        guard c.tieneLetra || forzar || c.ytId != nil || SinServidor.compartido.activo else { return }
+        if SinServidor.compartido.activo && hayLetra && !forzar { return }
         cargando = true
         tarea = Task {
-            defer { if cancionId == c.id { cargando = false } }
-            guard let l: Letra = try? await API.get("/api/letras/\(c.id)"), cancionId == c.id else { return }
-            aplicar(l)
+            defer { if !Task.isCancelled, cancionId == c.id { cargando = false } }
+            if let l: Letra = try? await API.get("/api/letras/\(c.id)", tiempo: 7),
+               !Task.isCancelled, cancionId == c.id, !l.letra.isEmpty || !l.letraSincronizada.isEmpty {
+                aplicar(l)
+            } else if !Task.isCancelled, cancionId == c.id, !hayLetra, SinServidor.compartido.activo,
+                      let l = try? await LetraDirecta.buscar(c), !Task.isCancelled, cancionId == c.id {
+                aplicar(l)
+            }
         }
     }
 
     /// Busca la letra en internet (la guarda el servidor).
     func buscarEnInternet(_ c: Cancion, forzar: Bool = false) async {
+        tarea?.cancel()
+        mensaje = nil
         cargando = true
         defer { if cancionId == c.id { cargando = false } }
         do {
-            let l: Letra = try await API.enviar("POST", "/api/letras/\(c.id)/buscar" + (forzar ? "?forzar=true" : ""))
+            let l = try await LetraDirecta.resolver(c, forzar: forzar)
             guard cancionId == c.id else { return }
             if l.encontrada == false {
                 mensaje = l.instrumental == true ? "Es una canción instrumental" : (l.message ?? "No se encontró la letra")
@@ -188,6 +197,7 @@ final class Letras {
     }
 
     private func aplicar(_ l: Letra) {
+        mensaje = nil
         sincroniaGlobal = l.sincroniaGlobalSegundos
         revisionSincronia = l.revisionSincronia
         lineas = Letras.leerLRC(l.letraSincronizada)
@@ -203,4 +213,64 @@ final class Letras {
     }
 
     static func leerLRC(_ texto: String) -> [LineaLetra] { LectorLRC.leer(texto) }
+}
+
+enum LetraDirecta {
+    struct Resultado: Decodable {
+        let trackName: String
+        let artistName: String
+        let duration: Double?
+        let plainLyrics: String?
+        let syncedLyrics: String?
+        let instrumental: Bool?
+    }
+
+    static func archivo(_ c: Cancion) -> URL? {
+        CopiaLocal.archivo("letra-directa-\(c.id)-\(c.artista)-\(c.nombre)")
+    }
+    static func copia(_ c: Cancion) -> Letra? {
+        guard let url = archivo(c), let datos = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Letra.self, from: datos)
+    }
+
+    @MainActor static func resolver(_ c: Cancion, forzar: Bool) async throws -> Letra {
+        if !SinServidor.compartido.activo {
+            do {
+                let l: Letra = try await API.enviar("POST", "/api/letras/\(c.id)/buscar" + (forzar ? "?forzar=true" : ""))
+                if l.encontrada != false || l.instrumental == true { return l }
+            } catch is CancellationError { throw CancellationError() }
+            catch { try Task.checkCancellation() }
+        }
+        if !forzar, let l = copia(c) { return l }
+        return try await buscar(c)
+    }
+
+    static func buscar(_ c: Cancion) async throws -> Letra {
+        let destino = archivo(c)
+        var u = URLComponents(string: "https://lrclib.net/api/search")!
+        u.queryItems = [URLQueryItem(name: "track_name", value: CoincidenciaMusical.titulo(c.nombre)),
+                        URLQueryItem(name: "artist_name", value: CoincidenciaMusical.artista(c.artista))]
+        guard let url = u.url else { throw URLError(.badURL) }
+        var r = URLRequest(url: url, timeoutInterval: 10)
+        r.setValue("SpaceMusic iOS (https://github.com/JosueEsc7676/SpaceMusic)", forHTTPHeaderField: "User-Agent")
+        let (d, respuesta) = try await URLSession.shared.data(for: r)
+        guard (respuesta as? HTTPURLResponse)?.statusCode == 200 else {
+            throw ErrorAPI(mensaje: "El servicio de letras no responde. Inténtalo más tarde.", estado: 503)
+        }
+        let opciones = try JSONDecoder().decode([Resultado].self, from: d)
+        func coste(_ x: Resultado) -> Double {
+            abs((x.duration ?? 0) - Double(c.duracionSegundos)) + ((x.syncedLyrics ?? "").isEmpty ? 4 : 0)
+        }
+        let validas = opciones.filter {
+            CoincidenciaMusical.coincide(c, $0.trackName, $0.artistName, $0.duration)
+            && (!($0.syncedLyrics ?? "").isEmpty || !($0.plainLyrics ?? "").isEmpty || $0.instrumental == true)
+        }
+        guard let x = validas.min(by: { coste($0) < coste($1) }) else {
+            throw ErrorAPI(mensaje: "No se encontró una letra para esta versión.", estado: 404)
+        }
+        let l = Letra(plana: x.plainLyrics ?? "", sincronizada: x.syncedLyrics ?? "", instrumental: x.instrumental ?? false)
+        try Task.checkCancellation()
+        if l.encontrada == true, let datos = try? JSONEncoder().encode(l) { CopiaLocal.guardar(datos, en: destino) }
+        return l
+    }
 }

@@ -34,15 +34,33 @@ actor CacheImagenes {
 
     /// Guarda la portada (640 px) de una canción descargada.
     func guardarOffline(_ ruta: String) async {
+        if PortadaMusical.cancion(ruta) != nil {
+            if let img = await imagen(ruta), let destino = CacheImagenes.archivoOffline(ruta) {
+                try? img.jpegData(compressionQuality: 0.94)?.write(to: destino, options: .atomic)
+            }
+            return
+        }
         guard let destino = CacheImagenes.archivoOffline(ruta), !FileManager.default.fileExists(atPath: destino.path),
               var r = try? API.peticion(CacheImagenes.rutaReducida(ruta, pixeles: 640)) else { return }
         r.setValue("image/*", forHTTPHeaderField: "Accept")
         guard let (d, resp) = try? await API.sesionURL.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 500 else { return }
         try? d.write(to: destino, options: .atomic)
     }
-    nonisolated func enMemoria(_ ruta: String) -> UIImage? { memoria.object(forKey: clave(ruta) as NSString) }
+    nonisolated func enMemoria(_ ruta: String) -> UIImage? { PortadaMusical.cancion(ruta) != nil ? nil : memoria.object(forKey: clave(ruta) as NSString) }
 
     func imagen(_ ruta: String) async -> UIImage? {
+        if let c = PortadaMusical.cancion(ruta) {
+            if let oficial = await PortadaMusical.compartida.resolver(c) {
+                if let img = await descargar(oficial) { return img }
+            }
+            if let f = Self.archivoOffline(ruta), let img = UIImage(contentsOfFile: f.path) { return img }
+            guard await MainActor.run(body: { SinServidor.compartido.activo }) else { return nil }
+            return await descargar(ruta)
+        }
+        return await descargar(ruta)
+    }
+
+    private func descargar(_ ruta: String) async -> UIImage? {
         let llave = clave(ruta)
         if let i = memoria.object(forKey: llave as NSString) { return i }
         if let t = enCurso[llave] { return await t.value }
@@ -106,7 +124,7 @@ struct ImagenRemota: View {
           .clipped()
         }
         .clipShape(redonda ? AnyShape(Circle()) : AnyShape(Rectangle()))
-        .task(id: ruta.map { CacheImagenes.rutaReducida($0, pixeles: pixeles) }) {
+        .task(id: ruta.map { CacheImagenes.rutaReducida($0, pixeles: pixeles) + (SinServidor.compartido.activo ? "|local" : "") }) {
             guard let ruta, !ruta.isEmpty else { imagen = nil; return }
             let reducida = CacheImagenes.rutaReducida(ruta, pixeles: pixeles)
             if let i = CacheImagenes.compartida.enMemoria(reducida) { imagen = i; return }
@@ -144,7 +162,7 @@ struct ImagenSuave: View {
             .frame(width: g.size.width, height: g.size.height)
             .clipped()
         }
-        .task(id: ruta.map { CacheImagenes.rutaReducida($0, pixeles: pixeles) }) {
+        .task(id: ruta.map { CacheImagenes.rutaReducida($0, pixeles: pixeles) + (SinServidor.compartido.activo ? "|local" : "") }) {
             var nueva: UIImage?
             if let ruta, !ruta.isEmpty {
                 let r = CacheImagenes.rutaReducida(ruta, pixeles: pixeles)
@@ -245,5 +263,105 @@ struct Avatar: View {
         }
         .frame(width: tamano, height: tamano)
         .clipShape(Circle())
+    }
+}
+
+
+/// La miniatura original sigue en la canción para el modo sin servidor.
+actor PortadaMusical {
+    static let compartida = PortadaMusical()
+    private final class Registro: NSObject {
+        let pista: Cancion
+        init(_ pista: Cancion) { self.pista = pista }
+    }
+    private nonisolated(unsafe) static let registros: NSCache<NSString, Registro> = {
+        let cache = NSCache<NSString, Registro>()
+        cache.countLimit = 12000
+        return cache
+    }()
+    nonisolated static func esMiniatura(_ ruta: String) -> Bool {
+        guard let host = URL(string: ruta)?.host?.lowercased() else { return false }
+        return host.hasSuffix(".googleusercontent.com") || host.hasSuffix(".ytimg.com") || host.hasSuffix(".ggpht.com")
+    }
+    nonisolated static func registrar(_ c: Cancion, ruta: String) {
+        registros.setObject(Registro(c), forKey: ruta as NSString)
+    }
+    nonisolated static func cancion(_ ruta: String) -> Cancion? {
+        registros.object(forKey: ruta as NSString)?.pista
+    }
+
+    private var consultas: [Int: Task<String?, Never>] = [:]
+    private var faltan: [Int: Date] = [:]
+    private var activas = 0
+    private struct Apple: Decodable {
+        struct Pista: Decodable {
+            let trackName: String?
+            let artistName: String?
+            let artworkUrl100: String?
+            let collectionName: String?
+            let trackTimeMillis: Double?
+        }
+        let results: [Pista]
+    }
+    private struct Deezer: Decodable {
+        struct Pista: Decodable {
+            struct Autor: Decodable { let name: String }
+            struct Disco: Decodable { let cover_xl: String? }
+            let title: String
+            let artist: Autor
+            let album: Disco
+            let duration: Double?
+        }
+        let data: [Pista]
+    }
+
+    func resolver(_ c: Cancion) async -> String? {
+        let archivo = CopiaLocal.archivo("arte-oficial-v1-\(c.id)")
+        if let archivo, let ruta = try? String(contentsOf: archivo, encoding: .utf8), ruta.hasPrefix("https://") { return ruta }
+        if await MainActor.run(body: { SinServidor.compartido.activo }) { return nil }
+        if let t = consultas[c.id] { return await t.value }
+        if let fecha = faltan[c.id], fecha > Date() { return nil }
+        let t = Task { await self.consultar(c) }
+        consultas[c.id] = t
+        let ruta = await t.value
+        consultas[c.id] = nil
+        if let ruta { CopiaLocal.guardar(Data(ruta.utf8), en: archivo) }
+        else { faltan[c.id] = Date().addingTimeInterval(60) }
+        return ruta
+    }
+
+    private func consultar(_ c: Cancion) async -> String? {
+        while activas >= 3 {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        activas += 1
+        defer { activas -= 1 }
+        let q = CoincidenciaMusical.artista(c.artista) + " " + CoincidenciaMusical.titulo(c.nombre)
+        if let a: Apple = await pedir("https://itunes.apple.com/search?entity=song&media=music&limit=12", "term", q) {
+            var primera: String?
+            for p in a.results {
+                guard let url = p.artworkUrl100, url.hasPrefix("https://"),
+                      CoincidenciaMusical.coincide(c, p.trackName ?? "", p.artistName ?? "", p.trackTimeMillis.map { $0 / 1000 }) else { continue }
+                let hd = url.replacingOccurrences(of: "100x100bb", with: "1000x1000bb")
+                if CoincidenciaMusical.normal(p.collectionName ?? "") == CoincidenciaMusical.normal(c.album) { return hd }
+                if primera == nil { primera = hd }
+            }
+            if let primera { return primera }
+        }
+        if let d: Deezer = await pedir("https://api.deezer.com/search?limit=10", "q", q) {
+            for p in d.data where CoincidenciaMusical.coincide(c, p.title, p.artist.name, p.duration) {
+                if let url = p.album.cover_xl, url.hasPrefix("https://") { return url }
+            }
+        }
+        return nil
+    }
+
+    private func pedir<T: Decodable>(_ base: String, _ parametro: String, _ valor: String) async -> T? {
+        guard var u = URLComponents(string: base) else { return nil }
+        u.queryItems = (u.queryItems ?? []) + [URLQueryItem(name: parametro, value: valor)]
+        guard let url = u.url, let (d, r) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5)),
+              (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
     }
 }

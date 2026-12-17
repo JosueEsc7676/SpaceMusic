@@ -137,6 +137,9 @@ struct BuscarVista: View {
             }
             registro = Task { _ = await t.value }
             if let r = await t.value, !Task.isCancelled, r.disponible, !r.canciones.isEmpty {
+                for (i, c) in r.canciones.enumerated() where r.meta.indices.contains(i) {
+                    if let local = r.meta[i].enBiblioteca { Biblioteca.compartida.vincular(c.id, con: local) }
+                }
                 externas = vuelta == 0 ? r : (externas.map { $0.agregando(r) } ?? r)
             }
             guard vuelta < 2, !Task.isCancelled, let sig = pagina.siguiente,

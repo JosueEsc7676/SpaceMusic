@@ -254,6 +254,7 @@ fileprivate final class EstadoRuleta {
     @ObservationIgnored private var cargado = Date.distantPast
     @ObservationIgnored private var ultimoColor = -1
     static let n = 10
+    private var cantidad: Int { max(1, candidatas.count) }
 
     /// Me gusta + escuchado hace poco + lo más escuchado + favoritas olvidadas; solo con portada y sin repetidas.
     func canciones() async -> [Cancion] {
@@ -277,7 +278,7 @@ fileprivate final class EstadoRuleta {
 
     /// Dónde queda la portada i respecto al puntero: 0 enfrente, +1 la de abajo.
     func distancia(_ i: Int) -> Double {
-        let n = Double(Self.n)
+        let n = Double(cantidad)
         var d = (Double(i) - reel).truncatingRemainder(dividingBy: n)
         if d < -n / 2 { d += n }
         if d >= n / 2 { d -= n }
@@ -309,7 +310,7 @@ fileprivate final class EstadoRuleta {
     }
 
     private func colorear() async {
-        let i = ((Int(reel.rounded()) % Self.n) + Self.n) % Self.n
+        let i = ((Int(reel.rounded()) % cantidad) + cantidad) % cantidad
         guard i != ultimoColor, candidatas.indices.contains(i), let ruta = candidatas[i].portadaUrl else { return }
         ultimoColor = i
         if let img = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: 120)) {
@@ -322,7 +323,7 @@ fileprivate final class EstadoRuleta {
     func derivar() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(33))
-            if !girando, !candidatas.isEmpty {
+            if !girando, elegida == nil, candidatas.count > 1 {
                 reel += 0.004
                 if Int(reel * 250) % 25 == 0 { await colorear() }
             }
@@ -344,17 +345,17 @@ fileprivate final class EstadoRuleta {
         if w < 0 { w = escondidas.randomElement() ?? 0; candidatas[w] = e }
         // Un largo distinto cada vez (de 3,5 a 9 s): vueltas completas primero y luego hasta la ganadora
         let dur = Double.random(in: 3.5...9)
-        let inicio = reel.rounded()
-        let vueltas = Double(Self.n * (2 + Int(dur / 2.5)))
-        let resto = (Double(w) - (inicio + vueltas)).truncatingRemainder(dividingBy: Double(Self.n))
-        let destino = inicio + vueltas + (resto < 0 ? resto + Double(Self.n) : resto)
+        let inicio = reel
+        let vueltas = Double(cantidad * max(2, Int(dur * 5 / Double(cantidad))))
+        let resto = (Double(w) - (inicio + vueltas)).truncatingRemainder(dividingBy: Double(cantidad))
+        let destino = inicio + vueltas + (resto < 0 ? resto + Double(cantidad) : resto)
         let t0 = Date()
         var ultimo = Int(inicio)
         let clic = UISelectionFeedbackGenerator()
         clic.prepare()
         while true {
             let p = min(1, Date().timeIntervalSince(t0) / dur)
-            reel = inicio + (destino - inicio) * (1 - pow(1 - p, 4.2))
+            reel = inicio + (destino - inicio) * (1 - pow(1 - p, 2.4))
             let r = Int(reel.rounded())
             if r != ultimo {
                 ultimo = r
@@ -366,7 +367,7 @@ fileprivate final class EstadoRuleta {
             if p >= 1 { break }
             try? await Task.sleep(for: .milliseconds(16))
         }
-        reel = destino
+        reel = destino.rounded()
         girando = false
         withAnimation(.spring(duration: 0.5, bounce: 0.5)) { elegida = e; chispas = true }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -386,16 +387,21 @@ private struct RuletaVista: View {
 
     var body: some View {
         GeometryReader { geo in
-            let abajo: CGFloat = 150
-            let zona = geo.size.height - abajo
-            let foco = min(150, zona * 0.6)
-            ZStack(alignment: .bottomLeading) {
-                fondo
-                tambor(foco: foco).frame(width: geo.size.width, height: zona).position(x: geo.size.width / 2, y: zona / 2 + 6)
-                puntero.position(x: geo.size.width / 2 - foco / 2 - 22, y: zona / 2 + 6)
-                chispas.position(x: geo.size.width / 2, y: zona / 2 + 6)
-                textos.padding(20)
+            VStack(alignment: .leading, spacing: 0) {
+                GeometryReader { area in
+                    let foco = max(1, min(166, area.size.height * 0.63, area.size.width * 0.60))
+                    ZStack {
+                        tambor(foco: foco)
+                        puntero.offset(x: -foco / 2 - 21)
+                        chispas
+                    }
+                    .frame(width: area.size.width, height: area.size.height)
+                    .clipped()
+                }
+                textos.padding(.horizontal, 20).padding(.bottom, 18)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background { fondo }
         }
         .foregroundStyle(.white)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -416,8 +422,8 @@ private struct RuletaVista: View {
     }
 
     private func tambor(foco: CGFloat) -> some View {
-        let resto = foco * 0.78
-        let pitch = resto + 14
+        let resto = foco * 0.68
+        let pitch = resto + 9
         return ZStack {
             ForEach(Array(estado.candidatas.enumerated()), id: \.offset) { i, c in
                 let d = estado.distancia(i)
@@ -434,8 +440,9 @@ private struct RuletaVista: View {
                     .zIndex(10 - abs(d))
             }
         }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
-                                     .init(color: .black, location: 0.82), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.10),
+                                     .init(color: .black, location: 0.90), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
     }
 
     private var puntero: some View {

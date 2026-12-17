@@ -172,7 +172,7 @@ struct EditarCancionHoja: View {
         guard !ocupada else { return }; ocupada = true; error = nil
         defer { ocupada = false }
         do {
-            let resultado: Letra = try await API.enviar("POST", "/api/letras/\(cancion.id)/buscar?forzar=true")
+            let resultado = try await LetraDirecta.resolver(cancion, forzar: true)
             if resultado.encontrada == false { error = resultado.message ?? "No se encontró letra"; return }
             letra = resultado.letraSincronizada.isEmpty ? resultado.letra : resultado.letraSincronizada
             if Reproductor.compartido.actual?.id == cancion.id {

@@ -16,9 +16,46 @@ final class SinServidor {
     @ObservationIgnored private var vigilancia: Task<Void, Never>?
     @ObservationIgnored private var fallos = 0
 
-    private struct Pendiente: Codable { var tipo: String; var cancion: Cancion }
+    private struct Pendiente: Codable { var tipo: String; var cancion: Cancion; var clave: UUID? = UUID() }
+    @ObservationIgnored private var sincronizando = false
+    @ObservationIgnored private var sesion = UUID()
+    @ObservationIgnored private var reintentar = Date.distantPast
+    @ObservationIgnored private var ultimaCuenta: URL?
 
-    private init() { leer() }
+    func cerrarCuenta() {
+        sesion = UUID()
+        vigilancia?.cancel()
+        activo = false
+        sincronizando = false
+        meGusta = []
+        pendientes = []
+        ultimaCuenta = nil
+    }
+
+    func tienePendiente(_ id: Int) -> Bool {
+        pendientes.contains { $0.tipo != "escucha" && $0.cancion.id == id }
+    }
+
+    func ajustarIds(_ ids: Set<Int>, enlaces: [Int:Int]) -> Set<Int> {
+        activarCuenta()
+        var resultado = ids
+        for p in pendientes where p.tipo != "escucha" {
+            let id = enlaces[p.cancion.id] ?? p.cancion.id
+            if p.tipo == "quitar" { resultado.remove(id) }
+            else { resultado.insert(id) }
+        }
+        return resultado
+    }
+
+    private func activarCuenta() {
+        guard let archivo, ultimaCuenta != archivo else { return }
+        ultimaCuenta = archivo
+        meGusta = []
+        pendientes = []
+        leer()
+    }
+
+    private init() { activarCuenta() }
 
     // MARK: Estado del servidor
 
@@ -33,9 +70,13 @@ final class SinServidor {
     /// El servidor contestó.
     func servidorResponde() {
         fallos = 0
-        guard activo else { return }
-        activo = false
-        vigilancia?.cancel(); vigilancia = nil
+        activarCuenta()
+        if activo {
+            activo = false
+            vigilancia?.cancel(); vigilancia = nil
+            reintentar = .distantPast
+        }
+        guard !sincronizando, !pendientes.isEmpty, Date() >= reintentar else { return }
         Task { await sincronizar() }
     }
 
@@ -58,15 +99,18 @@ final class SinServidor {
 
     /// Me gusta sin servidor (solo canciones de internet, que el iPhone puede volver a sonar solo).
     func marcar(_ c: Cancion, gusta: Bool) {
+        activarCuenta()
         meGusta.removeAll { $0.id == c.id }
         if gusta { meGusta.insert(c, at: 0) }
         pendientes.removeAll { $0.cancion.id == c.id && $0.tipo != "escucha" }
         pendientes.append(Pendiente(tipo: gusta ? "megusta" : "quitar", cancion: c))
         guardar()
+        if !activo { reintentar = .distantPast; vigilar() }
     }
 
     /// Los favoritos del servidor (o su copia) con lo marcado sin servidor encima.
     func ajustarFavoritos(_ servidor: [Cancion]?) throws -> [Cancion] {
+        activarCuenta()
         let quitadas = Set(pendientes.filter { $0.tipo == "quitar" }.map(\.cancion.id))
         guard let servidor else {
             if meGusta.isEmpty { throw ErrorAPI(mensaje: "El servidor no responde", estado: 0) }
@@ -92,12 +136,16 @@ final class SinServidor {
     func escuchada(_ c: Cancion) {
         guard activo else { return }
         pendientes.append(Pendiente(tipo: "escucha", cancion: c))
-        if pendientes.count > 300 { pendientes.removeFirst(pendientes.count - 300) }
+        if pendientes.count > 300, let i = pendientes.firstIndex(where: { $0.tipo == "escucha" }) { pendientes.remove(at: i) }
         guardar()
     }
 
     /// Al volver el servidor: registra las canciones de internet y manda los Me gusta y las escuchas.
     private func sincronizar() async {
+        guard !sincronizando else { return }
+        sincronizando = true
+        let turno = sesion
+        defer { if turno == sesion { sincronizando = false } }
         let lote = pendientes
         guard !lote.isEmpty else { return }
         var vistos = Set<Int>()
@@ -110,19 +158,25 @@ final class SinServidor {
         }
         struct Respuesta: Decodable {}
         if !metas.isEmpty { let _: Respuesta? = try? await API.enviarLista("/api/externo/registrar", metas) }
-        var quedan: [Pendiente] = []
+        var confirmados = Set<UUID>()
         for p in lote {
+            guard turno == sesion, !activo else { break }
+            guard let clave = p.clave, pendientes.contains(where: { $0.clave == clave }) else { continue }
             do {
                 switch p.tipo {
                 case "megusta": try await API.hacer("POST", "/api/usuario/favoritos/\(p.cancion.id)")
                 case "quitar": try await API.hacer("DELETE", "/api/usuario/favoritos/\(p.cancion.id)")
                 default: try await API.hacer("POST", "/api/reproducciones", ["cancionId": p.cancion.id, "contexto": "sin-servidor", "segundos": 60])
                 }
-            } catch let e as ErrorAPI where e.estado == 0 { quedan.append(p) } catch {}
+                confirmados.insert(clave)
+            } catch { continue }
         }
-        pendientes = quedan
-        if quedan.isEmpty { meGusta = [] }
+        guard turno == sesion else { return }
+        pendientes.removeAll { $0.clave.map(confirmados.contains) == true }
+        meGusta.removeAll { c in !pendientes.contains { $0.tipo == "megusta" && $0.cancion.id == c.id } }
+        reintentar = pendientes.isEmpty ? .distantPast : Date().addingTimeInterval(25)
         guardar()
+        if !pendientes.isEmpty { vigilar() }
         await Biblioteca.compartida.cargar()
         NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
     }
@@ -154,7 +208,9 @@ final class SinServidor {
     }
 
     private var archivo: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("sin-servidor.json")
+        guard let id = Sesion.compartida.usuario?.id else { return nil }
+        let key = CopiaLocal.huella(Sesion.compartida.servidor + "-" + String(id))
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("sin-servidor-" + key + ".json")
     }
     private struct Guardado: Codable { var meGusta: [Cancion]; var pendientes: [Pendiente] }
     private func guardar() {
@@ -163,7 +219,13 @@ final class SinServidor {
         try? d.write(to: archivo, options: .atomic)
     }
     private func leer() {
-        guard let archivo, let d = try? Data(contentsOf: archivo), let g = try? JSONDecoder().decode(Guardado.self, from: d) else { return }
+        guard let archivo else { return }
+        let anterior = archivo.deletingLastPathComponent().appendingPathComponent("sin-servidor.json")
+        if !FileManager.default.fileExists(atPath: archivo.path), FileManager.default.fileExists(atPath: anterior.path) {
+            try? FileManager.default.moveItem(at: anterior, to: archivo)
+        }
+        guard let d = try? Data(contentsOf: archivo), var g = try? JSONDecoder().decode(Guardado.self, from: d) else { return }
+        for i in g.pendientes.indices where g.pendientes[i].clave == nil { g.pendientes[i].clave = UUID() }
         meGusta = g.meGusta; pendientes = g.pendientes
     }
 }

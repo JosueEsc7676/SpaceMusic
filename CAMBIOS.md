@@ -1,3 +1,10 @@
+## iPhone · Continuidad y ruleta (16/12/2026)
+
+- Me gusta conserva los toques durante recargas y reúne los identificadores vinculados. Cola de sincronización separada por cuenta.
+- Letras desde LRCLIB directamente en el teléfono al fallar el servidor, con copia local.
+- Portadas de Apple y Deezer para resultados de internet. Se conserva la miniatura para caídas del servidor.
+- La máscara de la ruleta ocupa la zona disponible y el número de posiciones se adapta a las portadas.
+
 ## iPhone · Elegir la TV aunque esté sin música (16/12/2026)
 
 - Al elegir en «Dispositivos» un equipo donde no suena nada, el reproductor queda apuntando a él (como Spotify Connect) y lo próximo que se ponga suena allá.
