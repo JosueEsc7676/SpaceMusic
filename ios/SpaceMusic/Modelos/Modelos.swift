@@ -90,6 +90,7 @@ struct Cancion: Codable, Identifiable, Hashable {
         fechaAgregada = c.texto("fechaAgregada")
         ytId = c.texto("ytId")
         #if os(iOS) && !SWIFT_PACKAGE
+        PortadaMusical.sugerir(portadaUrl, artista + " " + nombre)
         if id < 0, ytId != nil, let ruta = portadaUrl, PortadaMusical.esMiniatura(ruta) {
             PortadaMusical.registrar(self, ruta: ruta)
         }
@@ -126,6 +127,9 @@ struct Album: Decodable, Identifiable, Hashable {
         portadaUrl = c.texto("portadaUrl")
         canciones = c.lista("canciones")
         ytId = c.texto("ytId")
+        #if os(iOS) && !SWIFT_PACKAGE
+        PortadaMusical.sugerir(portadaUrl, artista + " " + nombre)
+        #endif
     }
     static func == (a: Album, b: Album) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
@@ -149,6 +153,9 @@ struct Artista: Decodable, Identifiable, Hashable {
         totalReproducciones = c.entero("totalReproducciones") ?? 0
         portadaUrl = c.texto("portadaUrl")
         ytId = c.texto("ytId")
+        #if os(iOS) && !SWIFT_PACKAGE
+        PortadaMusical.sugerir(portadaUrl, nombre, artista: true)
+        #endif
     }
 }
 
@@ -227,6 +234,9 @@ struct Genero: Decodable, Identifiable, Hashable {
         nombre = c.texto("nombre") ?? "Género"
         totalCanciones = c.entero("totalCanciones") ?? 0
         portadaUrl = c.texto("portadaUrl")
+        #if os(iOS) && !SWIFT_PACKAGE
+        PortadaMusical.sugerir(portadaUrl, nombre, secundaria: true)
+        #endif
     }
 }
 
@@ -320,6 +330,9 @@ struct Mix: Decodable, Identifiable, Hashable {
         total = c.entero("total") ?? 0
         portadas = c.lista("portadas")
         artistas = c.lista("artistas")
+        #if os(iOS) && !SWIFT_PACKAGE
+        for (i, ruta) in portadas.enumerated() { PortadaMusical.sugerir(ruta, artistas.isEmpty ? titulo : artistas[i % artistas.count], secundaria: true) }
+        #endif
     }
 }
 

@@ -59,6 +59,13 @@ struct InicioVista: View {
             async let a: [Actividad]? = try? API.get("/api/amigos/actividad")
             let i: Inicio = try await API.get("/api/inicio", tiempo: 20)
             inicio = i
+            let rutas = i.mixes.flatMap(\.portadas) + i.artistas.compactMap(\.portadaUrl)
+            Task(priority: .utility) {
+                for ruta in rutas.prefix(48) {
+                    if Task.isCancelled || SinServidor.compartido.activo { break }
+                    _ = await CacheImagenes.compartida.imagen(CacheImagenes.rutaReducida(ruta, pixeles: 640))
+                }
+            }
             if let v = i.djVisible { djVisible = v }
             error = nil
             amigos = await a ?? []

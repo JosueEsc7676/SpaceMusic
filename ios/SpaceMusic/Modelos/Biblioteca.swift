@@ -8,6 +8,30 @@ final class Biblioteca {
     static let compartida = Biblioteca()
 
     private(set) var favoritos: Set<Int> = []
+    private(set) var visibles: [Cancion] = []
+    private var claveDescarga: String { "bajar-favoritos-" + (CopiaLocal.carpeta()?.path ?? "sin-cuenta") }
+    private var cambioDescarga = 0
+    var bajarFavoritos: Bool {
+        get { _ = cambioDescarga; return UserDefaults.standard.bool(forKey: claveDescarga) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: claveDescarga)
+            cambioDescarga += 1
+            if newValue { Descargas.compartido.descargar(visibles) }
+            else { Descargas.compartido.detenerEspera(Set(visibles.map(\.id))) }
+        }
+    }
+    private func mostrar(_ lista: [Cancion]) {
+        var vistos = Set<Int>()
+        visibles = lista.filter { vistos.insert(equivalencias[$0.id] ?? $0.id).inserted }
+    }
+    private func actualizarLista(_ c: Cancion, _ agregar: Bool) {
+        let id = equivalencias[c.id] ?? c.id
+        visibles.removeAll { (equivalencias[$0.id] ?? $0.id) == id }
+        if agregar {
+            visibles.insert(c, at: 0)
+            if bajarFavoritos { Descargas.compartido.descargar([c]) }
+        }
+    }
     private var equivalencias: [Int: Int] = [:]
     @ObservationIgnored private var revisionFavoritos = 0
     private var favoritosPendientes: Set<Int> = []
@@ -38,16 +62,26 @@ final class Biblioteca {
         let enCurso = favoritosPendientes
         if equivalencias.isEmpty, let archivo = CopiaLocal.archivo("enlaces-favoritos"),
            let datos = try? Data(contentsOf: archivo), let mapa = try? JSONDecoder().decode([Int:Int].self, from: datos) { equivalencias = mapa }
+        if visibles.isEmpty, let copia: [Cancion] = API.copiaGuardada("/api/usuario/favoritos"),
+           let lista = try? SinServidor.compartido.ajustarFavoritos(copia) { mostrar(lista) }
+        async let lista: [Cancion]? = try? API.get("/api/usuario/favoritos")
         async let f: [Int]? = try? API.get("/api/usuario/favoritos/ids")
         async let p: [Playlist]? = try? API.get("/api/playlists")
         async let g: Guardados? = try? API.get("/api/usuario/guardados")
-        let resultado = await (f, p, g)
+        let resultado = await (f, p, g, lista)
         guard !Task.isCancelled, cuenta == Sesion.compartida.usuario?.id, servidor == Sesion.compartida.servidor else { return }
         let base = Set(resultado.0 ?? Array(favoritos))
         let recibidos = SinServidor.compartido.ajustarIds(Set(base.map { equivalencias[$0] ?? $0 }), enlaces: equivalencias)
         var preservar = enCurso.union(favoritosPendientes)
         if revision != revisionFavoritos { preservar.formUnion(anteriores.symmetricDifference(favoritos)) }
         favoritos = EstadoCorazones.combinar(recibidos, actuales: favoritos, pendientes: preservar)
+        if revision == revisionFavoritos, enCurso.isEmpty, favoritosPendientes.isEmpty,
+           let filas = try? SinServidor.compartido.ajustarFavoritos(resultado.3 ?? API.copiaGuardada("/api/usuario/favoritos")) {
+            let validos = SinServidor.compartido.ajustarIds(Set(filas.map { equivalencias[$0.id] ?? $0.id }), enlaces: equivalencias)
+            mostrar(filas.filter { validos.contains(equivalencias[$0.id] ?? $0.id) })
+            favoritos.formUnion(visibles.map { equivalencias[$0.id] ?? $0.id })
+            if bajarFavoritos { Descargas.compartido.descargar(visibles) }
+        }
         if let lista = resultado.1 { playlists = lista }
         if let guardados = resultado.2 {
             albumesGuardados = guardados.albumes
@@ -65,6 +99,7 @@ final class Biblioteca {
     func vincular(_ externa: Int, con local: Int) {
         guard externa < 0, local > 0, equivalencias[externa] != local else { return }
         equivalencias[externa] = local
+        mostrar(visibles)
         if favoritos.remove(externa) != nil { favoritos.insert(local) }
         if let d = try? JSONEncoder().encode(equivalencias) { CopiaLocal.guardar(d, en: CopiaLocal.archivo("enlaces-favoritos")) }
     }
@@ -76,13 +111,14 @@ final class Biblioteca {
     func agregarFavoritos(_ canciones: [Cancion]) async {
         let cuenta = Sesion.compartida.usuario?.id
         do {
-            for cancion in canciones where !favoritos.contains(cancion.id) {
+            for cancion in canciones where !esFavorita(cancion.id) {
                 try Task.checkCancellation()
                 guard cuenta == Sesion.compartida.usuario?.id else { return }
                 try await API.hacer("POST", "/api/usuario/favoritos/\(cancion.id)")
                 guard cuenta == Sesion.compartida.usuario?.id else { return }
                 revisionFavoritos += 1
                 favoritos.insert(equivalencias[cancion.id] ?? cancion.id)
+                actualizarLista(cancion, true)
             }
             NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
             Avisos.compartido.mostrar("Canciones agregadas a favoritos")
@@ -95,10 +131,12 @@ final class Biblioteca {
         guard !favoritosPendientes.contains(id) else { return }
         let relacionados = Set(equivalencias.filter { $0.value == id }.keys).union([id, c.id])
         let originales = favoritos.intersection(relacionados)
+        let anterior = visibles.first { relacionados.contains($0.id) }
         let gusta = originales.isEmpty
         revisionFavoritos += 1
         favoritos.subtract(relacionados)
         if gusta { favoritos.insert(id) }
+        actualizarLista(c, gusta)
         Avisos.compartido.mostrar(gusta ? "Agregada a tus favoritos" : "Quitada de tus favoritos")
         if SinServidor.compartido.activo || !Conexion.compartida.disponible || SinServidor.compartido.tienePendiente(c.id) {
             SinServidor.compartido.marcar(c, gusta: gusta)
@@ -136,6 +174,7 @@ final class Biblioteca {
                 } else {
                     favoritos.subtract(relacionados)
                     favoritos.formUnion(originales)
+                    actualizarLista(anterior ?? c, !gusta)
                     Avisos.compartido.error(error)
                 }
             }
@@ -222,6 +261,7 @@ final class Biblioteca {
         favoritosPendientes = []; albumesPendientes = []; playlistsPendientes = []
         carga?.cancel(); carga = nil
         favoritos = []
+        visibles = []
         equivalencias = [:]
         revisionFavoritos += 1
         SinServidor.compartido.cerrarCuenta()

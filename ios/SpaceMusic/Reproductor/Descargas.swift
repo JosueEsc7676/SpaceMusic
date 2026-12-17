@@ -25,7 +25,7 @@ final class Descargas {
     /// pero suenan sin conexión. Se conservan como máximo `limiteAutomaticas`.
     private(set) var automaticas: [Cancion] = []
     @ObservationIgnored private var bajandoAutomatica: Set<Int> = []
-    static let limiteAutomaticas = 300
+    static let limiteAutomaticas = 12
     var guardarAlEscuchar: Bool {
         get { UserDefaults.standard.object(forKey: "guardarAlEscuchar") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "guardarAlEscuchar") }
@@ -66,6 +66,10 @@ final class Descargas {
            let lista = try? JSONDecoder().decode([Cancion].self, from: d) {
             automaticas = lista.filter { c in rutaAutomatica(de: c).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
         }
+        while automaticas.count > Self.limiteAutomaticas, let vieja = automaticas.popLast() {
+            if let u = rutaAutomatica(de: vieja) { try? FileManager.default.removeItem(at: u) }
+        }
+        if !automaticas.isEmpty { guardarIndiceAutomaticas() }
         guard let u = indiceURL, let d = try? Data(contentsOf: u),
               let lista = try? JSONDecoder().decode([Cancion].self, from: d) else { return }
         canciones = lista.filter { archivoExiste($0) }
@@ -169,6 +173,14 @@ final class Descargas {
         }
     }
 
+    func detenerEspera(_ grupo: Set<Int>) {
+        pendientes.removeAll { c in
+            guard grupo.contains(c.id) else { return false }
+            enCurso[c.id] = nil
+            return true
+        }
+    }
+
     func cancelarPendientes() {
         generacion = UUID(); tarea?.cancel(); tarea = nil
         pendientes = []; enCurso = [:]
@@ -181,6 +193,22 @@ final class Descargas {
         enCurso[c.id] = 0.01
         do {
             let temporal: URL
+            while bajandoAutomatica.contains(c.id) { try await Task.sleep(for: .milliseconds(200)) }
+            guard version == generacion else { return }
+            let id = c.id
+            if let guardada = automaticas.first(where: { $0.id == id }),
+               let origen = rutaAutomatica(de: guardada), FileManager.default.fileExists(atPath: origen.path),
+               let destino = ruta(de: guardada) {
+                try FileManager.default.moveItem(at: origen, to: destino)
+                canciones.insert(guardada, at: 0)
+                ids.insert(id)
+                guardarIndice()
+                automaticas.removeAll { $0.id == id }
+                guardarIndiceAutomaticas()
+                enCurso[id] = nil
+                if let p = guardada.portadaUrl { await CacheImagenes.compartida.guardarOffline(p) }
+                return
+            }
             if let v = c.ytId {
                 let resultado = try await DirectoYT.bajar(v) { [weak self] valor in
                     guard let self, self.generacion == version else { return }

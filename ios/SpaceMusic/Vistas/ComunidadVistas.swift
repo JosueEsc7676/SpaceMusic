@@ -177,7 +177,20 @@ struct GustosHoja: View {
         if conjunto.contains(v) { conjunto.remove(v) } else { conjunto.insert(v) }
     }
     private func cargar() async {
-        opciones = try? await API.get("/api/gustos/opciones")
+        var datos: OpcionesGustos? = try? await API.get("/api/gustos/opciones")
+        if datos == nil, let inicio: Inicio = API.copiaGuardada("/api/inicio") {
+            let filas = inicio.artistas.map { ["nombre":$0.nombre, "portadaUrl":$0.portadaUrl ?? ""] }
+            let generos = inicio.generos.map { ["nombre":$0.nombre] }
+            if let d = try? JSONEncoder().encode(["artistas":filas, "generos":generos]) { datos = try? JSONDecoder().decode(OpcionesGustos.self, from: d) }
+        }
+        if var op = datos {
+            for i in op.artistas.indices {
+                let nombre = op.artistas[i].nombre
+                if op.artistas[i].portadaUrl?.isEmpty != false { op.artistas[i].portadaUrl = "/arte-local/" + API.segmento(nombre) }
+                PortadaMusical.sugerir(op.artistas[i].portadaUrl, nombre, artista: true)
+            }
+            opciones = op
+        }
         if let g: MisGustos = try? await API.get("/api/gustos") { generos = Set(g.generos); artistas = Set(g.artistas) }
     }
     private func guardar() async {

@@ -70,7 +70,11 @@ struct BuscarVista: View {
                 guard !Task.isCancelled else { return }
                 // Sin servidor no se muestra el error: la música de internet sigue funcionando desde el iPhone
                 self.error = SinServidor.compartido.activo ? nil : error.localizedDescription
-                resultado = nil
+                var local = Self.sinResultados
+                local.canciones = GenerosLocales.pistas.filter { ($0.nombre + " " + $0.artista + " " + $0.album).localizedStandardContains(q) }
+                let opciones = generos.isEmpty ? GenerosLocales.lista() : generos
+                local.generos = opciones.filter { $0.nombre.localizedStandardContains(q) }
+                resultado = local
             }
         }
         // 2) Canciones de internet: las busca el propio iPhone (~1 s), sin esperar al servidor
@@ -114,7 +118,8 @@ struct BuscarVista: View {
             colecciones = c
             buscandoCol = false
         }
-        .task { if generos.isEmpty { generos = (try? await API.get("/api/generos")) ?? [] } }
+        .task { if generos.isEmpty { generos = GenerosLocales.lista()
+            if let lista: [Genero] = try? await API.get("/api/generos"), !lista.isEmpty { generos = lista } } }
     }
 
     /// Primero busca el propio iPhone (directo, ~1 s, sin esperar al servidor); si falla, la búsqueda del servidor.
@@ -132,6 +137,7 @@ struct BuscarVista: View {
         for vuelta in 0..<3 {
             let lote = pagina.canciones
             let t = Task<BusquedaExterna?, Never> {
+                if SinServidor.compartido.activo { return nil }
                 let r: BusquedaExterna? = try? await API.enviarLista("/api/externo/registrar", lote)
                 return r
             }
@@ -141,6 +147,8 @@ struct BuscarVista: View {
                     if let local = r.meta[i].enBiblioteca { Biblioteca.compartida.vincular(c.id, con: local) }
                 }
                 externas = vuelta == 0 ? r : (externas.map { $0.agregando(r) } ?? r)
+            } else if vuelta > 0, !Task.isCancelled, let r = BusquedaDirecta.comoBusqueda(lote) {
+                externas = externas?.agregando(r) ?? r
             }
             guard vuelta < 2, !Task.isCancelled, let sig = pagina.siguiente,
                   let mas = try? await BusquedaDirecta.buscar(q, continuacion: sig), !mas.canciones.isEmpty else { return }
@@ -659,6 +667,7 @@ enum BusquedaDirecta {
 
     /// Estado de la música de internet para esta cuenta (se pregunta como mucho cada 10 min, o al momento con `renovar`).
     @MainActor static func estadoActual(renovar: Bool = false) async -> EstadoInternet {
+        if SinServidor.compartido.activo { return actual }
         if !renovar, let e = estado, Date().timeIntervalSince(e.cuando) < 600 { return e.valor }
         if let r: EstadoInternet = try? await API.get("/api/externo/estado", tiempo: 10) {
             estado = (Date(), r)
@@ -704,7 +713,7 @@ enum BusquedaDirecta {
         return ColeccionesInternet(artistas: await a, albumes: await b, playlists: await p)
     }
 
-    private static func coleccionesDe(_ q: String, _ tipo: String) async -> [ItemInternet] {
+    static func coleccionesDe(_ q: String, _ tipo: String) async -> [ItemInternet] {
         guard let params = filtros[tipo], let json = try? await pedir(["query": q, "params": params]) else { return [] }
         var estantes: [[String: Any]] = []
         buscarEstantes(json, &estantes)
@@ -1187,5 +1196,40 @@ private struct DescargaDirectaBoton: View {
             if servidor { Button("Guardar en el servidor", action: guardarServidor) }
             if lista { Button("Quitar descarga", role: .destructive) { descargas.borrar(cancion) } }
         }
+    }
+}
+
+@MainActor
+enum GenerosLocales {
+    static var pistas: [Cancion] {
+        var vistos = Set<Int>()
+        let d = Descargas.compartido
+        return (d.canciones + d.automaticas + Biblioteca.compartida.visibles).filter { vistos.insert($0.id).inserted }
+    }
+    static func lista() -> [Genero] {
+        let inicio: Inicio? = API.copiaGuardada("/api/inicio")
+        let copia: [Genero]? = API.copiaGuardada("/api/generos")
+        var lista = copia ?? inicio?.generos ?? []
+        var vistos = Set(lista.map { $0.nombre.lowercased() })
+        let nombres = pistas.map(\.genero) + ["Pop","Rock","Reggaetón","Hip Hop","Electrónica","Bachata","Salsa","Regional mexicano","Indie","Jazz","R&B","Metal","Trap","Cumbia","K-Pop","Clásica"]
+        for nombre in nombres where !nombre.isEmpty && vistos.insert(nombre.lowercased()).inserted {
+            if let d = try? JSONEncoder().encode(["nombre":nombre]), let g = try? JSONDecoder().decode(Genero.self, from:d) { lista.append(g) }
+        }
+        return lista
+    }
+    static func detalle(_ nombre: String) async throws -> GeneroDetalle {
+        let ruta = "/api/generos/\(API.segmento(nombre))"
+        if !SinServidor.compartido.activo, let g: GeneroDetalle = try? await API.get(ruta), !g.canciones.isEmpty { return g }
+        let copia: GeneroDetalle? = API.copiaGuardada(ruta)
+        var g = try copia ?? JSONDecoder().decode(GeneroDetalle.self, from: JSONEncoder().encode(["nombre":nombre]))
+        var canciones = pistas.filter { $0.genero.localizedStandardContains(nombre) } + g.canciones
+        if canciones.count < 12, Conexion.compartida.disponible, BusquedaDirecta.actual.disponible,
+           let pagina = try? await BusquedaDirecta.buscar(nombre + " éxitos"), let b = BusquedaDirecta.comoBusqueda(pagina.canciones) {
+            canciones += b.canciones
+        }
+        var vistos = Set<Int>()
+        g.canciones = canciones.filter { vistos.insert($0.id).inserted }
+        g.total = g.canciones.count
+        return g
     }
 }

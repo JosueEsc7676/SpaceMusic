@@ -59,7 +59,10 @@ struct FilaCancion: View {
                         }
                     }
                     HStack(spacing: 4) {
-                        if descargas.descargada(cancion.id) {
+                        if let p = descargas.enCurso[cancion.id], !descargas.descargada(cancion.id) {
+                            ProgressView(value: p).progressViewStyle(.circular).controlSize(.mini)
+                            Text(p == 0 ? "En espera" : p.formatted(.percent.precision(.fractionLength(0)))).font(.caption2)
+                        } else if descargas.descargada(cancion.id) {
                             Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Tema.celeste)
                         }
                         Text(detalle ?? cancion.artista).font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(1)

@@ -48,7 +48,44 @@ actor CacheImagenes {
     }
     nonisolated func enMemoria(_ ruta: String) -> UIImage? { PortadaMusical.cancion(ruta) != nil ? nil : memoria.object(forKey: clave(ruta) as NSString) }
 
+    private var escrituras = 0
+    private func miniatura(_ ruta: String) -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ArteInicio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(CopiaLocal.huella(clave(Self.rutaReducida(ruta, pixeles: 640))) + ".jpg")
+    }
+
+    private func recordar(_ imagen: UIImage, en f: URL) {
+        if FileManager.default.fileExists(atPath: f.path) { return }
+        try? imagen.jpegData(compressionQuality: 0.82)?.write(to: f, options: .atomic)
+        escrituras += 1
+        if escrituras == 1 || escrituras % 100 == 0 {
+            let dir = f.deletingLastPathComponent()
+            Task.detached(priority: .background) {
+                guard let archivos = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles), archivos.count > 900 else { return }
+                let orden = archivos.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date.distantPast) }
+                for (url, _) in orden.sorted(by: { $0.1 > $1.1 }).dropFirst(900) where url.pathExtension == "jpg" { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+
     func imagen(_ ruta: String) async -> UIImage? {
+        let f = miniatura(ruta)
+        let local = await MainActor.run { SinServidor.compartido.activo || !Conexion.compartida.disponible }
+        if local, let img = UIImage(contentsOfFile: f.path) { return img }
+        if local, let url = Self.archivoOffline(ruta), let img = UIImage(contentsOfFile: url.path) { return img }
+        if !(local && ruta.hasPrefix("/")), let img = await original(ruta) {
+            recordar(img, en: f)
+            return img
+        }
+        if let img = UIImage(contentsOfFile: f.path) { return img }
+        if ruta.hasPrefix("/"), let alternativa = await PortadaMusical.compartida.alternativa(ruta),
+           let img = await descargar(alternativa) { recordar(img, en: f); return img }
+        if PortadaMusical.esMiniatura(ruta), let img = await descargar(ruta) { recordar(img, en: f); return img }
+        return nil
+    }
+
+    private func original(_ ruta: String) async -> UIImage? {
         if let c = PortadaMusical.cancion(ruta) {
             if let oficial = await PortadaMusical.compartida.resolver(c) {
                 if let img = await descargar(oficial) { return img }
@@ -68,6 +105,7 @@ actor CacheImagenes {
             guard var r = try? API.peticion(ruta) else { return nil }
             r.setValue("image/*", forHTTPHeaderField: "Accept")
             r.cachePolicy = .returnCacheDataElseLoad
+            if ruta.hasPrefix("/") { r.timeoutInterval = 5 }
             // Sin internet (o si falla): la portada guardada con la descarga
             var datos: Data?
             if let (d, resp) = try? await API.sesionURL.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 { datos = d }
@@ -288,6 +326,36 @@ actor PortadaMusical {
     }
     nonisolated static func cancion(_ ruta: String) -> Cancion? {
         registros.object(forKey: ruta as NSString)?.pista
+    }
+
+    private nonisolated(unsafe) static let referencias: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 6000
+        return cache
+    }()
+    nonisolated static func sugerir(_ ruta: String?, _ texto: String, artista: Bool = false, secundaria: Bool = false) {
+        guard let ruta, ruta.hasPrefix("/"), !texto.isEmpty else { return }
+        let k = CacheImagenes.rutaReducida(ruta, pixeles: 640) as NSString
+        if secundaria && referencias.object(forKey: k) != nil { return }
+        referencias.setObject(((artista ? "a" : "c") + texto) as NSString, forKey: k)
+    }
+    private var solicitudesArte = 0
+    func alternativa(_ ruta: String) async -> String? {
+        let k = CacheImagenes.rutaReducida(ruta, pixeles: 640) as NSString
+        guard let ref = Self.referencias.object(forKey: k) as String? else { return nil }
+        while solicitudesArte >= 3 {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        solicitudesArte += 1
+        defer { solicitudesArte -= 1 }
+        let texto = String(ref.dropFirst())
+        if ref.first == "a" {
+            let opciones = await BusquedaDirecta.coleccionesDe(texto, "artistas")
+            return opciones.first { CoincidenciaMusical.normal($0.nombre) == CoincidenciaMusical.normal(texto) }?.imagen
+        }
+        guard let pagina = try? await BusquedaDirecta.buscar(texto) else { return nil }
+        return pagina.canciones.first?["portada"] as? String
     }
 
     private var consultas: [Int: Task<String?, Never>] = [:]

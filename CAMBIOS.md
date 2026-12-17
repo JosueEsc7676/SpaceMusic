@@ -1,3 +1,9 @@
+## iPhone · Biblioteca y portadas sin servidor (17/12/2026)
+
+- Biblioteca y Favoritos comparten la misma lista. Descarga opcional de favoritos actuales y nuevos con progreso. Historial de 12 canciones que se reutiliza al descargar.
+- Portadas en caché, artistas de bienvenida, búsqueda y géneros con respaldo desde el teléfono.
+- Importación de enlaces públicos y archivos JSON de Spotify por coincidencias de metadatos.
+
 ## iPhone · Catálogo y descargas directas (17/12/2026)
 
 - El iPhone abre artistas, álbumes y playlists de internet directamente y conserva copias de las páginas visitadas.

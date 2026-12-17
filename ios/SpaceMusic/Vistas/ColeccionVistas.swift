@@ -865,7 +865,7 @@ enum Fotos {
 struct GeneroVista: View {
     let nombre: String
     var body: some View {
-        Cargador(cargar: { () async throws -> GeneroDetalle in try await API.get("/api/generos/\(API.segmento(nombre))") }) { g, recargar in
+        Cargador(cargar: { () async throws -> GeneroDetalle in try await GenerosLocales.detalle(nombre) }) { g, recargar in
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: g.nombre, detalle: Formato.canciones(g.total), canciones: g.canciones, contexto: "genero") {
@@ -881,7 +881,7 @@ struct GeneroVista: View {
                             Task {
                                 if let cs: [Cancion] = try? await API.get("/api/shuffle/genero/\(API.segmento(g.nombre))?cantidad=50"), !cs.isEmpty {
                                     Reproductor.compartido.reproducir(cs, contexto: "genero")
-                                } else { Avisos.compartido.mostrar("No se pudo crear la mezcla") }
+                                } else if !g.canciones.isEmpty { Reproductor.compartido.reproducir(g.canciones.shuffled(), contexto: "genero") } else { Avisos.compartido.mostrar("No se pudo crear la mezcla") }
                             }
                         } label: { Image(systemName: "dice").font(.title2) }
                         .buttonStyle(.plain)
@@ -911,7 +911,9 @@ struct MixVista: View {
     @State private var guardando = false
     private var clave: String { version == 0 || id.hasPrefix("genero:") || id.hasPrefix("artista:") ? id : "aleatorio" }
     var body: some View {
-        Cargador(cargar: { () async throws -> [Cancion] in try await API.get("/api/mixes/\(API.segmento(clave))?cantidad=40") }) { cs, recargar in
+        Cargador(cargar: { () async throws -> [Cancion] in
+            if clave.hasPrefix("genero:") { return try await GenerosLocales.detalle(String(clave.dropFirst(7))).canciones.shuffled() }
+            return try await API.get("/api/mixes/\(API.segmento(clave))?cantidad=40") }) { cs, recargar in
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: titulo, detalle: "Mix hecho para ti · \(Formato.canciones(cs.count))", canciones: cs, contexto: "mix") {
@@ -947,11 +949,7 @@ struct MixVista: View {
 
 struct FavoritosVista: View {
     var body: some View {
-        Cargador(cargar: { () async throws -> [Cancion] in
-            let servidor: [Cancion]? = try? await API.get("/api/usuario/favoritos")
-            // Lo marcado sin servidor se suma (y lo quitado se esconde) hasta que se sincronice
-            return try await SinServidor.compartido.ajustarFavoritos(servidor)
-        }) { cs, recargar in
+        let cs = Biblioteca.compartida.visibles
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: "Tus favoritos", detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos") {
@@ -960,8 +958,9 @@ struct FavoritosVista: View {
                             Image(systemName: "heart.fill").font(.system(size: 80)).foregroundStyle(.white)
                         }
                     } extra: {
-                        BotonDescargarLista(canciones: cs)
+                        EmptyView()
                     }
+                    BotonFavoritosOffline().padding(.horizontal)
                     if cs.isEmpty {
                         EstadoVista(icono: "heart", titulo: "Aún no tienes favoritos", texto: "Toca el corazón en cualquier canción.")
                     }
@@ -969,8 +968,8 @@ struct FavoritosVista: View {
                 }
                 .padding(.bottom, 20)
             }
-            .refreshable { await recargar() }
-        }
+            .refreshable { await Biblioteca.compartida.cargar() }
+            .task { await Biblioteca.compartida.cargar() }
         .navigationTitle("Favoritos")
         .navigationBarTitleDisplayMode(.inline)
     }
