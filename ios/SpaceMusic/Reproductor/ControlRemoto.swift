@@ -28,6 +28,8 @@ private struct ListaDispositivos: Decodable { let dispositivos: [DispositivoRemo
 private struct Cluster: Decodable { let version: Int; let activo: String?; let dispositivos: [DispositivoRemoto] }
 private struct OrdenCanciones: Decodable { let canciones: [Cancion] }
 private struct OrdenEnviada: Decodable { let id: String }
+/// Respuesta de una orden mandada por HTTP esperando al otro dispositivo.
+private struct OrdenRespondida: Decodable { let id: String?; let ok: Bool?; let error: String? }
 
 struct ErrorControl: LocalizedError {
     let mensaje: String
@@ -162,6 +164,8 @@ final class ControlRemoto {
     /// Órdenes enviadas que esperan confirmación: por referencia propia y, cuando el servidor la acepta, por su id.
     @ObservationIgnored private var porRef: [String: CheckedContinuation<Void, Error>] = [:]
     @ObservationIgnored private var refDeId: [String: String] = [:]
+    /// Órdenes ya ejecutadas (llegan por WebSocket y por los eventos en vivo): se ejecutan una sola vez.
+    @ObservationIgnored private var ejecutadas: [String] = []
 
     // MARK: Reloj
 
@@ -409,7 +413,8 @@ final class ControlRemoto {
             guard !conectadoEnVivo, let l = try? JSONDecoder().decode(ListaDispositivos.self, from: datos) else { return }
             aplicar(version: l.version, activo: nil, l.dispositivos)
         case "control-orden":
-            guard !conectadoEnVivo, let o = try? JSONSerialization.jsonObject(with: datos) as? [String: Any] else { return }
+            // Llega también por el WebSocket: se ejecuta una sola vez (por su id)
+            guard let o = try? JSONSerialization.jsonObject(with: datos) as? [String: Any] else { return }
             ejecutar(o, datos: datos, porWS: false)
         case "control-ack":
             if let a = try? JSONSerialization.jsonObject(with: datos) as? [String: Any] { confirmar(a) }
@@ -424,11 +429,29 @@ final class ControlRemoto {
 
     // MARK: Órdenes que llegan
 
+    /// Confirma una orden por WebSocket o, si no hay, por HTTP.
+    private func confirmarOrden(_ idOrden: String, ok: Bool, error: String? = nil) {
+        var cuerpo: [String: Any] = ["id": idOrden, "ok": ok]
+        if let error { cuerpo["error"] = error }
+        var porWS = cuerpo
+        porWS["tipo"] = "ack"
+        let (http, ws) = (cuerpo, porWS)
+        Task {
+            if await enviar(ws) { return }
+            try? await API.hacer("POST", "/api/control/ack", http)
+        }
+    }
+
     private func ejecutar(_ o: [String: Any], datos: Data, porWS: Bool) {
         guard o["para"] as? String == id else { return }
+        if let idOrden = o["id"] as? String {
+            guard !ejecutadas.contains(idOrden) else { return }
+            ejecutadas.append(idOrden)
+            if ejecutadas.count > 300 { ejecutadas.removeFirst(100) }
+        }
         // La pausa automática del servidor (otro dispositivo empezó a sonar) no aplica dentro de SyncPlay
         if o["de"] as? String == "servidor", EscuchaJuntos.compartida.enSyncPlay {
-            if porWS, let idOrden = o["id"] as? String { Task { await enviar(["tipo": "ack", "id": idOrden, "ok": true]) } }
+            if let idOrden = o["id"] as? String { confirmarOrden(idOrden, ok: true) }
             return
         }
         let r = Reproductor.compartido
@@ -439,7 +462,7 @@ final class ControlRemoto {
         if r.remoto != nil {
             // Aquí no suena nada (se controla otro dispositivo): solo «reproducir aquí» trae la música
             guard accion == "reproducir" || accion == "transferir" else {
-                if porWS, let idOrden = o["id"] as? String { Task { await enviar(["tipo": "ack", "id": idOrden, "ok": true]) } }
+                if let idOrden = o["id"] as? String { confirmarOrden(idOrden, ok: true) }
                 return
             }
             elegido = nil
@@ -471,11 +494,7 @@ final class ControlRemoto {
         default:
             ok = false; error = "Orden desconocida"
         }
-        if porWS, let idOrden = o["id"] as? String {
-            var ack: [String: Any] = ["tipo": "ack", "id": idOrden, "ok": ok]
-            if let error { ack["error"] = error }
-            Task { await enviar(ack) }
-        }
+        if let idOrden = o["id"] as? String { confirmarOrden(idOrden, ok: ok, error: error) }
         Task { try? await Task.sleep(for: .milliseconds(300)); await informar(forzar: true) }
     }
 
@@ -531,23 +550,37 @@ final class ControlRemoto {
     private func registrarOrden(_ ref: String, _ c: CheckedContinuation<Void, Error>, _ dispositivo: String,
                                 _ accion: String, _ extra: [String: Any]) {
         porRef[ref] = c
-        Task {
-            var m = extra
-            m["tipo"] = "orden"; m["ref"] = ref; m["para"] = dispositivo; m["accion"] = accion
-            if conectadoEnVivo, await enviar(m) { return }
-            // Sin WebSocket: por HTTP; la confirmación llega por los eventos en vivo («control-ack»)
+        let limite = accion == "reproducir" || accion == "transferir" ? 15.0 : 6.0
+        // Por HTTP esperando la respuesta del otro dispositivo. Lleva el mismo «ref»: si la orden ya llegó por el
+        // WebSocket, el servidor no la repite y solo devuelve su respuesta. No depende de que el WebSocket esté vivo.
+        let porHTTP: @MainActor () async -> Void = { [weak self] in
+            guard let self, self.porRef[ref] != nil else { return }
             var cuerpo = extra
-            cuerpo["accion"] = accion; cuerpo["de"] = id
+            cuerpo["accion"] = accion; cuerpo["de"] = self.id; cuerpo["ref"] = ref
             do {
-                let r: OrdenEnviada = try await API.enviar("POST", "/api/control/\(API.segmento(dispositivo))/orden", cuerpo)
-                if porRef[ref] != nil { refDeId[r.id] = ref }
+                let r: OrdenRespondida = try await API.enviar("POST", "/api/control/\(API.segmento(dispositivo))/orden?esperar=\(Int((limite - 1.5) * 1000))", cuerpo)
+                guard let pendiente = self.porRef.removeValue(forKey: ref) else { return }
+                self.refDeId = self.refDeId.filter { $0.value != ref }
+                if r.ok == false { pendiente.resume(throwing: ErrorControl(mensaje: r.error ?? "El dispositivo no pudo hacerlo")) }
+                else { pendiente.resume() }
             } catch {
-                porRef.removeValue(forKey: ref)?.resume(throwing: error)
+                self.porRef.removeValue(forKey: ref)?.resume(throwing: error)
             }
         }
         Task {
+            var m = extra
+            m["tipo"] = "orden"; m["ref"] = ref; m["para"] = dispositivo; m["accion"] = accion
+            if conectadoEnVivo, await enviar(m) {
+                // Si el WebSocket quedó muerto sin saberlo, a los 2,5 s se manda también por HTTP
+                try? await Task.sleep(for: .milliseconds(2500))
+                await porHTTP()
+                return
+            }
+            await porHTTP()
+        }
+        Task {
             // Poner música puede abrir la app de la TV si estaba cerrada (tarda unos segundos más)
-            try? await Task.sleep(for: .seconds(accion == "reproducir" || accion == "transferir" ? 15 : 5))
+            try? await Task.sleep(for: .seconds(limite + 1))
             if let pendiente = porRef.removeValue(forKey: ref) {
                 refDeId = refDeId.filter { $0.value != ref }
                 pendiente.resume(throwing: ErrorControl(mensaje: "El dispositivo no respondió"))
