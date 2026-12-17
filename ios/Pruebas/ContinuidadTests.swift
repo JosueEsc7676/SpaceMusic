@@ -55,6 +55,13 @@ extension ContinuidadTests {
         XCTAssertEqual(p.canciones.first?.id,-23)
         XCTAssertThrowsError(try CatalogoDirecto.convertir([:],tipo:"artista",id:"x",identificar:{ _ in -1 }))
     }
+    func testAudioTruncado() {
+        let trama = Data([255,241,80,128,1,0,252,0])
+        XCTAssertTrue(SegmentosAudio.aacCompleto(trama + trama))
+        XCTAssertFalse(SegmentosAudio.aacCompleto(trama + trama.dropLast()))
+        XCTAssertFalse(SegmentosAudio.aacCompleto(Data()))
+        XCTAssertFalse(SegmentosAudio.aacCompleto(Data("Error de red".utf8)))
+    }
     func testDescargaCompletaYSegmentosRelativos() throws {
         let base = URL(string:"https://example.org/audio/list.m3u8")!
         let lista = "#EXTM3U\n#EXTINF:4,\n1.aac\n#EXTINF:4,\n2.aac\n#EXT-X-ENDLIST"

@@ -324,13 +324,7 @@ enum DirectoYT {
                 defer { try? archivo.close() }
                 for (i, u) in plan.urls.enumerated() {
                     try Task.checkCancellation()
-                    let (datos, resp) = try await sesion.data(from: u)
-                    guard (resp as? HTTPURLResponse)?.statusCode == 200, !datos.isEmpty else { throw URLError(.badServerResponse) }
-                    let audio = plan.formato == "aac" ? sinID3(datos) : datos
-                    guard !audio.isEmpty else { throw URLError(.cannotDecodeContentData) }
-                    if i == 0 && plan.formato == "aac" {
-                        guard audio.count >= 2, audio[0] == 255, audio[1] & 0xf0 == 0xf0 else { throw URLError(.cannotDecodeContentData) }
-                    }
+                    let audio = try await segmento(u, aac: plan.formato == "aac")
                     try archivo.write(contentsOf: audio)
                     await progreso(Double(i+1) / Double(plan.urls.count))
                 }
@@ -343,6 +337,26 @@ enum DirectoYT {
             }
         }
         throw URLError(.resourceUnavailable)
+    }
+
+    private static func segmento(_ url: URL, aac: Bool) async throws -> Data {
+        for intento in 0..<3 {
+            try Task.checkCancellation()
+            do {
+                var peticion = URLRequest(url: url, timeoutInterval: 15)
+                if intento > 0 { peticion.cachePolicy = .reloadIgnoringLocalCacheData }
+                let (datos, resp) = try await sesion.data(for: peticion)
+                guard (resp as? HTTPURLResponse)?.statusCode == 200, !datos.isEmpty else { throw URLError(.badServerResponse) }
+                let audio = aac ? sinID3(datos) : datos
+                guard !aac || SegmentosAudio.aacCompleto(audio) else { throw URLError(.cannotDecodeContentData) }
+                return audio
+            } catch {
+                try Task.checkCancellation()
+                if intento == 2 { throw error }
+                try await Task.sleep(for: .milliseconds(350 * (intento + 1)))
+            }
+        }
+        throw URLError(.networkConnectionLost)
     }
 
     static func sinID3(_ d: Data) -> Data {

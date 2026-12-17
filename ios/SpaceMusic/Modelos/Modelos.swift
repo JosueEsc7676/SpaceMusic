@@ -1071,6 +1071,22 @@ enum CatalogoDirecto {
 
 
 enum SegmentosAudio {
+    /// Recorre las tramas ADTS, incluida la última, para no marcar como descargado un segmento truncado.
+    static func aacCompleto(_ datos: Data) -> Bool {
+        guard !datos.isEmpty else { return false }
+        return datos.withUnsafeBytes { (b: UnsafeRawBufferPointer) -> Bool in
+            var i = 0
+            while i < b.count {
+                guard b.count - i >= 7, b[i] == 255, b[i+1] & 0xf0 == 0xf0 else { return false }
+                let alto = Int(b[i+3] & 3) << 11
+                let largo = alto + (Int(b[i+4]) << 3) + (Int(b[i+5]) >> 5)
+                guard largo >= 7, largo <= b.count - i else { return false }
+                i += largo
+            }
+            return true
+        }
+    }
+
     static func lista(_ datos: Data, base: URL) throws -> (urls: [URL], formato: String) {
         let lineas = String(decoding: datos, as: UTF8.self).components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
