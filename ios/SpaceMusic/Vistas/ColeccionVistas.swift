@@ -51,8 +51,8 @@ struct AlbumVista: View {
 
     var body: some View {
         Cargador(cargar: { () async throws -> Album in
-            if let internet { return try await API.get("/api/externo/yt/album/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
-            return try await API.get("/api/albumes/detalle?nombre=\(API.codificar(nombre))")
+            let ruta = internet.map { "/api/externo/yt/album/\(API.segmento($0))?formato=biblioteca" } ?? "/api/albumes/detalle?nombre=\(API.codificar(nombre))"
+            return try await BusquedaDirecta.detalle(.album, id: internet, nombre: nombre, ruta: ruta)
         }) { a, recargar in
             let fondo = Color(hexCadena: info?.colorFondo ?? "#2c2c2e")
             ScrollView {
@@ -155,8 +155,8 @@ struct ArtistaVista: View {
 
     var body: some View {
         Cargador(cargar: { () async throws -> ArtistaDetalle in
-            if let internet { return try await API.get("/api/externo/yt/artista/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
-            return try await API.get("/api/artistas/\(API.segmento(nombre))")
+            let ruta = internet.map { "/api/externo/yt/artista/\(API.segmento($0))?formato=biblioteca" } ?? "/api/artistas/\(API.segmento(nombre))"
+            return try await BusquedaDirecta.detalle(.artista, id: internet, nombre: nombre, ruta: ruta)
         }) { a, recargar in
             let fondo = Color(hexCadena: info?.colorFondo ?? "#3a3a3c")
             ScrollView {
@@ -245,6 +245,13 @@ struct ArtistaVista: View {
                             }
                         }
                         if !a.albumes.isEmpty { estante("Álbumes") { ForEach(a.albumes) { al in NavigationLink(value: al.destino) { tarjeta(al.portadaUrl, al.nombre, al.anio.map(String.init) ?? "") }.buttonStyle(.plain) } } }
+                        if !a.discosCortos.isEmpty {
+                            estante("Sencillos y EP") {
+                                ForEach(a.discosCortos) { disco in
+                                    NavigationLink(value: disco.destino) { tarjeta(disco.portadaUrl, disco.nombre, disco.anio.map(String.init) ?? "") }.buttonStyle(.plain)
+                                }
+                            }
+                        }
                         if !a.sencillos.isEmpty {
                             estante("Sencillos y EP") {
                                 ForEach(Array(a.sencillos.enumerated()), id: \.offset) { i, c in
@@ -302,7 +309,16 @@ struct ArtistaVista: View {
                 }
             }
             .task { await cargarFijado(a.nombre) }
-            .task(id: a.nombre) { if internet != nil, info == nil { info = try? await API.get("/api/artistas/\(API.segmento(a.nombre))/info", tiempo: 45) } }
+            .task(id: a.nombre) {
+                if let bio = a.descripcionDirecta, info == nil {
+                    info = ArtistaInfo(imagen: a.portadaUrl, bio: bio)
+                }
+                if internet != nil, let extra: ArtistaInfo = try? await API.get("/api/artistas/\(API.segmento(a.nombre))/info", tiempo: 8) {
+                    var combinado = extra
+                    if (extra.bio ?? "").isEmpty { combinado.bio = a.descripcionDirecta }
+                    info = combinado
+                }
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .task { if internet == nil { info = try? await API.get("/api/artistas/\(API.segmento(nombre))/info", tiempo: 45) } }
@@ -579,7 +595,7 @@ struct PlaylistVista: View {
     private func cargar() async {
         do {
             let nueva: Playlist
-            if let internet { nueva = try await API.get("/api/externo/yt/playlist/\(API.segmento(internet))?formato=biblioteca", tiempo: 45) }
+            if let internet { nueva = try await BusquedaDirecta.detalle(.playlist, id: internet, nombre: "", ruta: "/api/externo/yt/playlist/\(API.segmento(internet))?formato=biblioteca") }
             else { nueva = try await API.get("/api/playlists/\(id)") }
             playlist = nueva
             if internet == nil { Reproductor.compartido.ultimaPlaylistVista = nueva.id }

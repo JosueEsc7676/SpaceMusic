@@ -288,7 +288,11 @@ struct BuscarVista: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(biblioteca.esFavorita(c.id) ? "Quitar de Me gusta" : "Me gusta")
-                    if meta?.guardable == true {
+                    if c.ytId != nil {
+                        DescargaDirectaBoton(cancion: c, servidor: meta?.guardable == true && !SinServidor.compartido.activo && !BusquedaDirecta.actual.descargasCelular) {
+                            trasRegistro { Task { await guardar(c.id) } }
+                        }
+                    } else if meta?.guardable == true {
                         Button { trasRegistro { Task { await guardar(c.id) } } } label: {
                             Image(systemName: guardadas.contains(c.id) ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.title3).frame(width: 40, height: 44)
@@ -748,8 +752,8 @@ enum BusquedaDirecta {
     }
 
     /// Una consulta a la búsqueda de YouTube Music (la misma que usa su página web).
-    private static func pedir(_ datos: [String: Any], continuacion: String? = nil) async throws -> Any {
-        var direccion = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+    private static func pedir(_ datos: [String: Any], continuacion: String? = nil, accion: String = "search") async throws -> Any {
+        var direccion = "https://music.youtube.com/youtubei/v1/\(accion)?prettyPrint=false"
         var cuerpo = datos
         if let continuacion {
             direccion += "&ctoken=\(continuacion)&continuation=\(continuacion)&type=next"
@@ -1118,6 +1122,70 @@ struct FilasParaTi: View {
                     Carrusel(titulo: f.titulo) { ForEach(f.artistas) { TarjetaInternet(item: $0, tipo: .artista, ancho: 120) } }
                 }
             }
+        }
+    }
+}
+
+
+extension BusquedaDirecta {
+    static func detalle<T: Decodable>(_ tipo: TipoInternet, id: String?, nombre: String, ruta: String) async throws -> T {
+        let sinServidor = await MainActor.run { SinServidor.compartido.activo }
+        if id == nil && !sinServidor {
+            do { return try await API.get(ruta, tiempo: 6) }
+            catch is CancellationError { throw CancellationError() }
+            catch { try Task.checkCancellation() }
+        }
+        let copia = CopiaLocal.archivo("catalogo-directo-" + ruta)
+        do {
+            var clave = id ?? ""
+            if clave.isEmpty {
+                let texto = tipo == .artista ? CoincidenciaMusical.artista(nombre) : nombre
+                let lista = await coleccionesDe(texto, tipo == .artista ? "artistas" : "albumes")
+                guard let item = lista.first(where: { CoincidenciaMusical.normal($0.nombre) == CoincidenciaMusical.normal(texto) }) else { throw URLError(.resourceUnavailable) }
+                clave = item.id
+            }
+            if tipo == .playlist, !clave.hasPrefix("VL") { clave = "VL" + clave }
+            let pagina = try await pedir(["browseId":clave], accion:"browse")
+            let datos = try CatalogoDirecto.convertir(pagina, tipo: tipo.rawValue, id: clave, identificar: idExterno)
+            let modelo = try JSONDecoder().decode(T.self, from: datos)
+            try Task.checkCancellation()
+            CopiaLocal.guardar(datos, en: copia)
+            return modelo
+        } catch {
+            try Task.checkCancellation()
+            if let copia, let d = try? Data(contentsOf: copia), let x = try? JSONDecoder().decode(T.self, from: d) { return x }
+            if let x: T = API.copiaGuardada(ruta) { return x }
+            if id != nil && !sinServidor { return try await API.get(ruta, tiempo: 8) }
+            throw ErrorAPI(mensaje:"No se pudo cargar esta colección. Revisa tu conexión a internet.",estado:0)
+        }
+    }
+}
+
+private struct DescargaDirectaBoton: View {
+    let cancion: Cancion
+    let servidor: Bool
+    let guardarServidor: () -> Void
+    @State private var descargas = Descargas.compartido
+
+    var body: some View {
+        let lista = descargas.descargada(cancion.id)
+        Button {
+            if lista { Avisos.compartido.mostrar("Ya está en Descargas") }
+            else { descargas.descargar([cancion]) }
+        } label: {
+            Group {
+                if let p = descargas.enCurso[cancion.id], !lista {
+                    ProgressView(value: p).progressViewStyle(.circular)
+                } else {
+                    Image(systemName: lista ? "checkmark.circle.fill" : descargas.fallidas[cancion.id] == nil ? "arrow.down.circle" : "arrow.clockwise.circle").font(.title3)
+                }
+            }.frame(width: 40, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(lista ? "Descargada" : "Descargar en este iPhone")
+        .contextMenu {
+            if servidor { Button("Guardar en el servidor", action: guardarServidor) }
+            if lista { Button("Quitar descarga", role: .destructive) { descargas.borrar(cancion) } }
         }
     }
 }

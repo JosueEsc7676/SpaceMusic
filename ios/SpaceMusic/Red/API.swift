@@ -180,7 +180,7 @@ enum API {
             CopiaLocal.guardar(datos, en: copia)
             await MainActor.run { SinServidor.compartido.servidorResponde() }
             return valor
-        } catch let error as ErrorAPI where error.estado == 0 {
+        } catch let error as ErrorAPI where [0, 502, 503, 504].contains(error.estado) {
             await MainActor.run { SinServidor.compartido.servidorNoResponde() }
             guard let copia, let datos = try? Data(contentsOf: copia),
                   let valor = try? JSONDecoder().decode(T.self, from: datos) else { throw error }

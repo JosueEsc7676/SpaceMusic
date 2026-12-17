@@ -1,3 +1,10 @@
+## iPhone · Catálogo y descargas directas (17/12/2026)
+
+- El iPhone abre artistas, álbumes y playlists de internet directamente y conserva copias de las páginas visitadas.
+- La flecha en la búsqueda descarga al teléfono. Mantener pulsado permite guardar en el servidor cuando la cuenta lo admite.
+- Audio por segmentos con progreso, controles de integridad y reintento. Créditos locales y consulta directa a Deezer cuando hay coincidencia.
+- Las funciones de administración, mensajería, perfil, análisis con IA y narración siguen en el servidor.
+
 ## iPhone · Continuidad y ruleta (16/12/2026)
 
 - Me gusta conserva los toques durante recargas y reúne los identificadores vinculados. Cola de sincronización separada por cuenta.

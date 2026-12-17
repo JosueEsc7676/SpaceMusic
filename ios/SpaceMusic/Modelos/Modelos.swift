@@ -161,6 +161,8 @@ struct ArtistaDetalle: Decodable {
     var populares: [Cancion]
     var albumes: [Album]
     var sencillos: [Cancion]
+    var discosCortos: [Album] = []
+    var descripcionDirecta: String?
     var canciones: [Cancion]
     var relacionados: [Artista]
     /** Colaboraciones en canciones de otros artistas. */
@@ -179,6 +181,8 @@ struct ArtistaDetalle: Decodable {
         populares = c.lista("populares")
         albumes = c.lista("albumes")
         sencillos = c.lista("sencillos")
+        discosCortos = c.lista("discosCortos")
+        descripcionDirecta = c.texto("descripcion")
         canciones = c.lista("canciones")
         relacionados = c.lista("relacionados")
         apareceEn = c.lista("apareceEn")
@@ -972,5 +976,121 @@ enum CoincidenciaMusical {
               normal(titulo(c.nombre)) == normal(titulo(pista)) else { return false }
         if let segundos, segundos > 0, c.duracionSegundos > 0 && abs(segundos - Double(c.duracionSegundos)) > 12 { return false }
         return true
+    }
+}
+
+
+/// Convierte la respuesta de navegación en los mismos modelos que usa la biblioteca.
+enum CatalogoDirecto {
+    typealias Objeto = [String: Any]
+    static func objetos(_ dato: Any?, _ clave: String) -> [Objeto] {
+        if let d = dato as? Objeto {
+            if let v = d[clave] as? Objeto { return [v] }
+            return d.values.flatMap { objetos($0, clave) }
+        }
+        if let lista = dato as? [Any] { return lista.flatMap { objetos($0, clave) } }
+        return []
+    }
+    static func texto(_ dato: Any?) -> String {
+        guard let d = dato as? Objeto else { return "" }
+        return ((d["runs"] as? [Objeto])?.compactMap { $0["text"] as? String }.joined() ?? d["simpleText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    static func imagen(_ dato: Any?) -> String? {
+        if let d = dato as? Objeto {
+            if let lista = d["thumbnails"] as? [Objeto] { return lista.last?["url"] as? String }
+            for v in d.values { if let u = imagen(v) { return u } }
+        }
+        return nil
+    }
+    static func anio(_ s: String) -> Int? {
+        s.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first(where: { (1900...2100).contains($0) })
+    }
+    static func convertir(_ raiz: Any, tipo: String, id: String, identificar: (String) -> Int) throws -> Data {
+        let cabeceras = ["musicImmersiveHeaderRenderer","musicVisualHeaderRenderer","musicResponsiveHeaderRenderer","musicDetailHeaderRenderer","musicEditablePlaylistDetailHeaderRenderer"]
+        var cab = Objeto()
+        for k in cabeceras {
+            if let h = objetos(raiz,k).first, !texto(h["title"]).isEmpty { cab = h; break }
+        }
+        let nombre = texto(cab["title"])
+        let autor = tipo == "artista" ? nombre : texto(cab["straplineTextOne"])
+        let foto = imagen(cab["thumbnail"]) ?? imagen(((raiz as? Objeto)?["background"]))
+        let fecha = anio(texto(cab["subtitle"]))
+        var canciones = [Objeto](), albumes = [Objeto](), cortos = [Objeto](), relacionados = [Objeto]()
+        var vistos = Set<String>(), discos = Set<String>(), segundos = 0
+        let estantes = objetos(raiz,"musicShelfRenderer") + objetos(raiz,"musicPlaylistShelfRenderer")
+        for estante in estantes {
+            for fila in objetos(estante["contents"],"musicResponsiveListItemRenderer") {
+                let cols = (fila["flexColumns"] as? [Objeto] ?? []).map { texto(($0["musicResponsiveListItemFlexColumnRenderer"] as? Objeto)?["text"]) }
+                let item = fila["playlistItemData"] as? Objeto
+                guard let titulo = cols.first, !titulo.isEmpty,
+                      let v = item?["videoId"] as? String ?? objetos(fila["flexColumns"],"watchEndpoint").first?["videoId"] as? String,
+                      v.count == 11, vistos.insert(v).inserted else { continue }
+                let fijo = objetos(fila["fixedColumns"],"musicResponsiveListItemFixedColumnRenderer").first
+                let duracion = texto(fijo?["text"]).split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+                segundos += duracion
+                let artista = cols.count > 1 && !cols[1].isEmpty ? cols[1] : autor
+                let album = tipo == "album" ? nombre : (cols.count > 3 ? cols[3] : "Single")
+                var c: Objeto = ["id": identificar("youtube:" + v), "ytId":v, "nombre":titulo, "artista":artista, "album":album,
+                                 "duracionSegundos":duracion, "formato":"m4a", "tieneLetra":true]
+                c["portadaUrl"] = imagen(fila["thumbnail"]) ?? foto
+                if tipo == "album" { c["numeroPista"] = canciones.count + 1; c["anio"] = fecha }
+                canciones.append(c)
+            }
+        }
+        if tipo == "artista" {
+            for seccion in objetos(raiz,"musicCarouselShelfRenderer") {
+                let h = objetos(seccion["header"],"musicCarouselShelfBasicHeaderRenderer").first
+                let categoria = CoincidenciaMusical.normal(texto(h?["title"]))
+                for item in objetos(seccion["contents"],"musicTwoRowItemRenderer") {
+                    guard let clave = objetos(item["navigationEndpoint"],"browseEndpoint").first?["browseId"] as? String,
+                          clave != id, discos.insert(clave).inserted else { continue }
+                    let titulo = texto(item["title"])
+                    guard !titulo.isEmpty else { continue }
+                    var d: Objeto = ["ytId":clave, "nombre":titulo,"artista":nombre]
+                    d["portadaUrl"] = imagen(item["thumbnailRenderer"])
+                    d["anio"] = anio(texto(item["subtitle"]))
+                    if clave.hasPrefix("MPRE") {
+                        if categoria.contains("single") || categoria.contains("sencillo") || categoria.contains("eps") { cortos.append(d) }
+                        else { albumes.append(d) }
+                    } else if clave.hasPrefix("UC") { relacionados.append(d) }
+                }
+            }
+        }
+        guard !nombre.isEmpty, !canciones.isEmpty || !albumes.isEmpty || !cortos.isEmpty else { throw URLError(.cannotParseResponse) }
+        var datos: Objeto = ["nombre":nombre,"ytId":id,"artista":autor,"autor":autor,"canciones":canciones,"populares":canciones,
+                             "albumes":albumes,"discosCortos":cortos,"relacionados":relacionados,"totalAlbumes":albumes.count,
+                             "totalCanciones":canciones.count,"cancionesCount":canciones.count,"duracionTotal":segundos]
+        if tipo == "playlist" { datos["id"] = identificar("playlist:" + id) }
+        datos["portadaUrl"] = foto ?? canciones.first?["portadaUrl"] as? String
+        datos["anio"] = fecha
+        let bio = texto(cab["description"])
+        if !bio.isEmpty { datos["descripcion"] = bio }
+        return try JSONSerialization.data(withJSONObject: datos)
+    }
+}
+
+
+enum SegmentosAudio {
+    static func lista(_ datos: Data, base: URL) throws -> (urls: [URL], formato: String) {
+        let lineas = String(decoding: datos, as: UTF8.self).components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard lineas.first == "#EXTM3U", lineas.contains("#EXT-X-ENDLIST"),
+              !lineas.contains(where: { $0.hasPrefix("#EXT-X-KEY") || $0.hasPrefix("#EXT-X-BYTERANGE") }) else {
+            throw URLError(.unsupportedURL)
+        }
+        var urls = [URL]()
+        var formato = "aac"
+        for linea in lineas {
+            var ruta = linea
+            if linea.hasPrefix("#EXT-X-MAP:") {
+                guard urls.isEmpty, let inicio = linea.range(of: "URI=\""), let fin = linea[inicio.upperBound...].firstIndex(of: "\"") else { throw URLError(.cannotParseResponse) }
+                ruta = String(linea[inicio.upperBound..<fin])
+                formato = "m4a"
+            } else if linea.hasPrefix("#") { continue }
+            guard let u = URL(string: ruta, relativeTo: base)?.absoluteURL, u.scheme == "https" else { throw URLError(.badURL) }
+            urls.append(u)
+        }
+        guard urls.count > (formato == "aac" ? 0 : 1) else { throw URLError(.resourceUnavailable) }
+        return (urls,formato)
     }
 }

@@ -114,7 +114,18 @@ final class Biblioteca {
                 }
             }
             do {
-                try await API.hacer(gusta ? "POST" : "DELETE", "/api/usuario/favoritos/\(c.id)")
+                do {
+                    try await API.hacer(gusta ? "POST" : "DELETE", "/api/usuario/favoritos/\(c.id)")
+                } catch let e as ErrorAPI where e.estado == 404 && gusta && c.ytId != nil {
+                    // Una pista recién abierta directamente aún puede no existir en el índice de SpaceMusic.
+                    var meta: [String:Any] = ["videoId": c.ytId ?? "", "titulo": c.nombre, "artista": c.artista,
+                                              "album": c.album, "duracion": c.duracionSegundos]
+                    meta["portada"] = c.portadaUrl
+                    let r: BusquedaExterna = try await API.enviarLista("/api/externo/registrar", [meta])
+                    guard versionActual == version else { return }
+                    if let local = r.meta.first?.enBiblioteca { vincular(c.id, con: local) }
+                    try await API.hacer("POST", "/api/usuario/favoritos/\(c.id)")
+                }
                 guard versionActual == version else { return }
                 NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
             } catch {

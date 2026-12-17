@@ -39,7 +39,7 @@ struct AcercaCancionVista: View {
                             .foregroundStyle(.white)
                         Text(subtitulo).font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
                     }
-                    botonOir
+                    if !SinServidor.compartido.activo, texto != nil { botonOir }
                     if let c = creditos { creditosVista(c) }
                     if texto != nil {
                         if let d = datos, let contexto = d.contexto {
@@ -49,19 +49,19 @@ struct AcercaCancionVista: View {
                         } else {
                             if let primero = parrafos.first { tarjeta("Una lectura de la letra", icono: "text.quote", texto: primero) }
                         }
-                    } else if let error {
+                    } else if let error, creditos == nil {
                         Text(error).font(.body).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-                    } else {
+                    } else if error == nil && !SinServidor.compartido.activo && cancion.ytId == nil {
                         VStack(spacing: 10) {
                             ProgressView().tint(.white)
                             Text("Consultando la letra y las fuentes…").font(.footnote).foregroundStyle(.white.opacity(0.7))
                         }
                         .padding(.top, 10)
                     }
-                    Label("La interpretación es una lectura posible de la letra, no una afirmación del artista. El contexto comprobado incluye sus fuentes.", systemImage: "info.circle")
+                    if texto != nil { Label("La interpretación es una lectura posible de la letra, no una afirmación del artista. El contexto comprobado incluye sus fuentes.", systemImage: "info.circle")
                         .font(.caption2).foregroundStyle(.white.opacity(0.5))
                         .multilineTextAlignment(.center)
-                        .padding(.top, 4)
+                        .padding(.top, 4) }
                 }
                 .frame(width: max(0, g.size.width - 40))
                 .padding(.horizontal, 20)
@@ -87,7 +87,16 @@ struct AcercaCancionVista: View {
             let c = await Task.detached { ColoresPortada.calcular(img) }.value
             withAnimation(.easeInOut(duration: 0.5)) { colores = c }
         }
-        .task { creditos = try? await API.get("/api/canciones/\(cancion.id)/creditos", tiempo: 45) }
+        .task(id: cancion.id) {
+            let ruta = "/api/canciones/\(cancion.id)/creditos"
+            creditos = API.copiaGuardada(ruta) ?? CreditosCancion.basicos(cancion)
+            if cancion.ytId != nil || SinServidor.compartido.activo {
+                if let directo = await CreditosCancion.directos(cancion), !Task.isCancelled { creditos = directo }
+            }
+            if !SinServidor.compartido.activo, let completos: CreditosCancion = try? await API.get(ruta, tiempo: 12), !Task.isCancelled {
+                creditos = completos
+            } else if cancion.ytId == nil, let directo = await CreditosCancion.directos(cancion), !Task.isCancelled { creditos = directo }
+        }
         .onAppear { withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { brillo = true } }
         .onDisappear { voz?.stop() }
     }
@@ -231,10 +240,10 @@ struct AcercaCancionVista: View {
 }
 
 /// Créditos de una canción (GET /api/canciones/{id}/creditos).
-struct CreditosCancion: Decodable {
-    struct Persona: Decodable { let nombre: String; let rol: String?; let foto: String? }
-    struct Grupo: Decodable { let rol: String; let personas: [String] }
-    struct Fuente: Decodable { let titulo: String; let url: String? }
+struct CreditosCancion: Codable {
+    struct Persona: Codable { let nombre: String; let rol: String?; let foto: String? }
+    struct Grupo: Codable { let rol: String; let personas: [String] }
+    struct Fuente: Codable { let titulo: String; let url: String? }
     let interpretes: [Persona]
     let equipo: [Grupo]
     var sello: String?
@@ -251,6 +260,8 @@ struct CreditosCancion: Decodable {
 
     func detalles(_ c: Cancion) -> [(String, String)] {
         var f: [(String, String)] = []
+        if c.duracionSegundos > 0 { f.append(("Duración", c.duracionTexto)) }
+        if let genero = generosExternos?.first ?? (c.genero.isEmpty || c.genero == "Desconocido" ? nil : c.genero) { f.append(("Género", genero)) }
         let album = albumExterno ?? (c.album == "Single" ? nil : c.album)
         if let album, !album.isEmpty { f.append(("Álbum", album)) }
         if let tipo, !tipo.isEmpty { f.append(("Tipo", tipo)) }
@@ -269,5 +280,53 @@ struct CreditosCancion: Decodable {
         guard let d = e.date(from: t) else { return t }
         let s = DateFormatter(); s.locale = Locale(identifier: "es"); s.dateStyle = .long
         return s.string(from: d)
+    }
+}
+
+
+extension CreditosCancion {
+    static func basicos(_ c: Cancion) -> CreditosCancion {
+        let autores = c.artista.components(separatedBy: ", ").map { Persona(nombre: $0, rol: "Intérprete", foto: nil) }
+        return CreditosCancion(interpretes: autores, equipo: [])
+    }
+
+    static func directos(_ c: Cancion) async -> CreditosCancion? {
+        let archivo = CopiaLocal.archivo("creditos-directos-\(c.id)")
+        if let archivo, let datos = try? Data(contentsOf: archivo),
+           let copia = try? JSONDecoder().decode(CreditosCancion.self, from: datos) { return copia }
+        var url = URLComponents(string:"https://api.deezer.com/search")!
+        url.queryItems = [URLQueryItem(name:"q",value:CoincidenciaMusical.artista(c.artista) + " " + CoincidenciaMusical.titulo(c.nombre)), URLQueryItem(name:"limit",value:"12")]
+        guard let consulta = url.url, let encontrados = await json(consulta), let lista = encontrados["data"] as? [[String:Any]] else { return nil }
+        for item in lista {
+            guard let titulo = item["title"] as? String, let artista = (item["artist"] as? [String:Any])?["name"] as? String,
+                  CoincidenciaMusical.coincide(c, titulo, artista, item["duration"] as? Double),
+                  let id = item["id"] as? Int, let enlace = URL(string:"https://api.deezer.com/track/\(id)"),
+                  let pista = await json(enlace), pista["id"] as? Int == id else { continue }
+            var resultado = basicos(c)
+            let autores = pista["contributors"] as? [[String:Any]] ?? []
+            var vistos = Set<String>()
+            let personas = autores.compactMap { a -> Persona? in
+                guard let nombre = a["name"] as? String, vistos.insert(nombre).inserted else { return nil }
+                let rol = (a["role"] as? String) == "Featured" ? "Colaboración" : "Intérprete"
+                return Persona(nombre: nombre, rol: rol, foto: a["picture_medium"] as? String)
+            }
+            if !personas.isEmpty { resultado = CreditosCancion(interpretes: personas, equipo: []) }
+            resultado.albumExterno = (pista["album"] as? [String:Any])?["title"] as? String
+            resultado.lanzamiento = pista["release_date"] as? String
+            resultado.isrc = pista["isrc"] as? String
+            resultado.explicita = pista["explicit_lyrics"] as? Bool
+            resultado.posicion = pista["track_position"] as? Int
+            if let bpm = pista["bpm"] as? Double, bpm > 0, bpm < 500 { resultado.bpm = Int(bpm.rounded()) }
+            resultado.fuentes = [Fuente(titulo:"Deezer", url:pista["link"] as? String)]
+            if let datos = try? JSONEncoder().encode(resultado) { CopiaLocal.guardar(datos, en: archivo) }
+            return resultado
+        }
+        return nil
+    }
+
+    private static func json(_ url: URL) async -> [String:Any]? {
+        guard let (d,r) = try? await URLSession.shared.data(for: URLRequest(url:url,timeoutInterval:6)),
+              (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return (try? JSONSerialization.jsonObject(with:d)) as? [String:Any]
     }
 }

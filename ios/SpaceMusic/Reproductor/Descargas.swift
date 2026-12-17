@@ -12,7 +12,7 @@ final class Descargas {
     /// Progreso de las descargas en curso (0…1), por id de canción.
     private(set) var enCurso: [Int: Double] = [:]
 
-    @ObservationIgnored private var ids: Set<Int> = []
+    private var ids: Set<Int> = []
     @ObservationIgnored private var usuarioCargado: Int?
     @ObservationIgnored private var pendientes: [Cancion] = []
     @ObservationIgnored private var tarea: Task<Void, Never>?
@@ -74,19 +74,26 @@ final class Descargas {
 
     /// Guarda en segundo plano la canción que se está escuchando (y la siguiente) para poder oírla sin conexión.
     /// Usa la misma ruta de audio que la reproducción, así no depende del permiso de descarga del servidor.
-    func guardarAlEscucharla(_ c: Cancion) {
-        guard guardarAlEscuchar, Sesion.compartida.conectado, !ids.contains(c.id), !bajandoAutomatica.contains(c.id),
-              !automaticas.contains(where: { $0.id == c.id }),
-              let origen = API.audioURL(c.id), let destino = rutaAutomatica(de: c) else { return }
-        bajandoAutomatica.insert(c.id)
+    func guardarAlEscucharla(_ original: Cancion) {
+        guard guardarAlEscuchar, Sesion.compartida.conectado, !ids.contains(original.id), !bajandoAutomatica.contains(original.id),
+              enCurso[original.id] == nil, !automaticas.contains(where: { $0.id == original.id }) else { return }
+        bajandoAutomatica.insert(original.id)
         let version = generacion
         Task {
+            var c = original
             defer { bajandoAutomatica.remove(c.id) }
-            guard let resultado = try? await API.sesionURL.download(from: origen) else { return }
-            let (temporal, resp) = resultado
-            guard version == generacion, (resp as? HTTPURLResponse)?.statusCode == 200 else {
-                try? FileManager.default.removeItem(at: temporal); return
+            let temporal: URL
+            if let video = c.ytId {
+                guard let resultado = try? await DirectoYT.bajar(video, progreso: { _ in }) else { return }
+                temporal = resultado.0
+                c.formato = resultado.1
+            } else {
+                guard let origen = API.audioURL(c.id), let resultado = try? await API.sesionURL.download(from: origen) else { return }
+                temporal = resultado.0
+                guard (resultado.1 as? HTTPURLResponse)?.statusCode == 200 else { try? FileManager.default.removeItem(at: temporal); return }
             }
+            defer { try? FileManager.default.removeItem(at: temporal) }
+            guard version == generacion, !ids.contains(c.id), let destino = rutaAutomatica(de: c) else { return }
             try? FileManager.default.removeItem(at: destino)
             guard (try? FileManager.default.moveItem(at: temporal, to: destino)) != nil else { return }
             automaticas.removeAll { $0.id == c.id }
@@ -142,25 +149,7 @@ final class Descargas {
     }
 
     func descargar(_ lista: [Cancion]) {
-        // Canciones de internet (id negativo): primero se guardan en el servidor y se descarga la canción real
-        // (Con «descargar solo en el celular» se bajan directo, sin guardarlas en el servidor)
-        let externas = lista.filter { $0.id < 0 }
-        if !externas.isEmpty && !BusquedaDirecta.actual.descargasCelular && !SinServidor.compartido.activo {
-            Task { @MainActor in
-                var reales: [Cancion] = []
-                for c in externas {
-                    struct Guardada: Decodable { let id: Int }
-                    if let g: Guardada = try? await API.enviar("POST", "/api/externo/\(c.id)/guardar"),
-                       let real: Cancion = try? await API.get("/api/canciones/\(g.id)") {
-                        reales.append(real)
-                    }
-                }
-                if reales.count < externas.count { Avisos.compartido.mostrar("Algunas canciones de internet solo se pueden escuchar") }
-                NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
-                descargar(lista.filter { $0.id >= 0 } + reales)
-            }
-            return
-        }
+        // La descarga del dispositivo es independiente de «Guardar en el servidor».
         for c in lista where !ids.contains(c.id) && enCurso[c.id] == nil {
             enCurso[c.id] = 0
             fallidas[c.id] = nil; errores[c.id] = nil
@@ -188,40 +177,41 @@ final class Descargas {
     func reintentar() { descargar(Array(fallidas.values)) }
 
     private func bajar(_ original: Cancion, version: UUID) async {
-        // Sin servidor, se guarda como .aac (los trozos de audio de YouTube unidos)
         var c = original
-        if SinServidor.compartido.activo, c.ytId != nil { c.formato = "aac" }
-        // Sin servidor, las canciones de internet se bajan directo de YouTube
-        let directo = SinServidor.compartido.activo ? c.ytId : nil
-        let origen = directo != nil ? nil : (c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id))
-        guard directo != nil || origen != nil, let destino = ruta(de: c) else {
-            enCurso[c.id] = nil
-            return
-        }
         enCurso[c.id] = 0.01
         do {
-            let temporal: URL, resp: URLResponse
-            if let v = directo {
-                let datos = try await DirectoYT.bajar(v)
-                let t = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aac")
-                try datos.write(to: t)
+            let temporal: URL
+            if let v = c.ytId {
+                let resultado = try await DirectoYT.bajar(v) { [weak self] valor in
+                    guard let self, self.generacion == version else { return }
+                    self.enCurso[original.id] = min(0.99, valor)
+                }
+                temporal = resultado.0
+                c.formato = resultado.1
+            } else {
+                guard let origen = c.id < 0 ? API.audioURL(c.id, ligera: false) : API.descargaURL(c.id) else { throw URLError(.badURL) }
+                let (t, resp) = try await API.sesionURL.download(from: origen)
+                guard (200...299).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
+                    try? FileManager.default.removeItem(at: t)
+                    throw URLError(.badServerResponse)
+                }
                 temporal = t
-                resp = HTTPURLResponse(url: t, statusCode: 200, httpVersion: nil, headerFields: nil) ?? URLResponse()
-            } else if let origen {
-                (temporal, resp) = try await API.sesionURL.download(from: origen)
-            } else { throw ErrorAPI(mensaje: "Error", estado: 0) }
-            guard !Task.isCancelled, version == generacion else {
-                try? FileManager.default.removeItem(at: temporal); return
             }
-            guard (200...299).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else { throw ErrorAPI(mensaje: "Error", estado: 0) }
-            try? FileManager.default.removeItem(at: destino)
-            try FileManager.default.moveItem(at: temporal, to: destino)
+            defer { try? FileManager.default.removeItem(at: temporal) }
+            guard !Task.isCancelled, version == generacion else { return }
+            guard let destino = ruta(de: c) else { throw URLError(.cannotCreateFile) }
+            if FileManager.default.fileExists(atPath: destino.path) {
+                _ = try FileManager.default.replaceItemAt(destino, withItemAt: temporal)
+            } else { try FileManager.default.moveItem(at: temporal, to: destino) }
             canciones.removeAll { $0.id == c.id }
             canciones.insert(c, at: 0)
             ids.insert(c.id)
             guardarIndice()
             // También la letra (queda en la copia local) y la portada, para verlas sin internet
-            let _: Letra? = try? await API.get("/api/letras/\(c.id)")
+            if c.ytId != nil {
+                if LetraDirecta.copia(c) == nil { _ = try? await LetraDirecta.buscar(c) }
+            } else { let _: Letra? = try? await API.get("/api/letras/\(c.id)") }
+            guard version == generacion else { return }
             if let p = c.portadaUrl, !p.isEmpty { await CacheImagenes.compartida.guardarOffline(p) }
         } catch {
             guard version == generacion, !Task.isCancelled else { return }
@@ -232,7 +222,7 @@ final class Descargas {
     }
 
     func borrar(_ c: Cancion) {
-        if let u = ruta(de: c) { try? FileManager.default.removeItem(at: u) }
+        if let guardada = canciones.first(where: { $0.id == c.id }), let u = ruta(de: guardada) { try? FileManager.default.removeItem(at: u) }
         canciones.removeAll { $0.id == c.id }
         ids.remove(c.id)
         guardarIndice()

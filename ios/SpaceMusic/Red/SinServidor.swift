@@ -304,29 +304,45 @@ enum DirectoYT {
             let u = String(l[a.upperBound..<b])
             if elegida == nil || u.contains("/itag/234/") { elegida = u }
         }
-        guard let e = elegida, let lista = URL(string: e) else { throw URLError(.resourceUnavailable) }
+        guard let e = elegida, let lista = URL(string: e, relativeTo: maestro)?.absoluteURL else { throw URLError(.resourceUnavailable) }
         candado.withLock { resueltas[videoId] = Resuelta(lista: lista, vence: Date().addingTimeInterval(5 * 3600)) }
         return (lista, agente)
     }
 
     /// La canción entera para guardarla: los trozos unidos sin su etiqueta ID3 forman un archivo .aac normal.
-    static func bajar(_ videoId: String) async throws -> Data {
-        let l = try await audio(videoId)
-        let (d, _) = try await sesion.data(from: l.url)
-        let trozos = String(decoding: d, as: UTF8.self).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }.compactMap(URL.init(string:))
-        guard !trozos.isEmpty else { throw URLError(.resourceUnavailable) }
-        var todo = Data()
-        for t in trozos {
+    static func bajar(_ videoId: String, progreso: @escaping @MainActor (Double) -> Void) async throws -> (URL, String) {
+        for intento in 0...1 {
             try Task.checkCancellation()
-            var trozo: Data?
-            for _ in 0..<3 where trozo == nil {
-                if let res = try? await sesion.data(from: t), (res.1 as? HTTPURLResponse)?.statusCode == 200 { trozo = res.0 }
+            let temporal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            do {
+                let fuente = try await audio(videoId)
+                let (d, r) = try await sesion.data(from: fuente.url)
+                guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                let plan = try SegmentosAudio.lista(d, base: r.url ?? fuente.url)
+                guard FileManager.default.createFile(atPath: temporal.path, contents: nil) else { throw URLError(.cannotCreateFile) }
+                let archivo = try FileHandle(forWritingTo: temporal)
+                defer { try? archivo.close() }
+                for (i, u) in plan.urls.enumerated() {
+                    try Task.checkCancellation()
+                    let (datos, resp) = try await sesion.data(from: u)
+                    guard (resp as? HTTPURLResponse)?.statusCode == 200, !datos.isEmpty else { throw URLError(.badServerResponse) }
+                    let audio = plan.formato == "aac" ? sinID3(datos) : datos
+                    guard !audio.isEmpty else { throw URLError(.cannotDecodeContentData) }
+                    if i == 0 && plan.formato == "aac" {
+                        guard audio.count >= 2, audio[0] == 255, audio[1] & 0xf0 == 0xf0 else { throw URLError(.cannotDecodeContentData) }
+                    }
+                    try archivo.write(contentsOf: audio)
+                    await progreso(Double(i+1) / Double(plan.urls.count))
+                }
+                return (temporal, plan.formato)
+            } catch {
+                try? FileManager.default.removeItem(at: temporal)
+                try Task.checkCancellation()
+                if intento == 1 { throw error }
+                candado.withLock { resueltas[videoId] = nil }
             }
-            guard let trozo else { throw URLError(.networkConnectionLost) }
-            todo.append(sinID3(trozo))
         }
-        return todo
+        throw URLError(.resourceUnavailable)
     }
 
     static func sinID3(_ d: Data) -> Data {
