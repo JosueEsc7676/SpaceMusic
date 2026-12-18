@@ -1041,10 +1041,15 @@ enum CatalogoDirecto {
                       let v = item?["videoId"] as? String ?? objetos(fila["flexColumns"],"watchEndpoint").first?["videoId"] as? String,
                       v.count == 11, vistos.insert(v).inserted else { continue }
                 let fijo = objetos(fila["fixedColumns"],"musicResponsiveListItemFixedColumnRenderer").first
-                let duracion = texto(fijo?["text"]).split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+                // La duración viene en la columna fija o entre las demás, según la página; el álbum es la que no es hora ni reproducciones
+                let resto = Array(cols.dropFirst(2))
+                let esHora: (String) -> Bool = { $0.range(of: #"^\d+(:\d{2}){1,2}$"#, options: .regularExpression) != nil }
+                let hora = [texto(fijo?["text"])].first(where: esHora) ?? resto.first(where: esHora) ?? ""
+                let duracion = hora.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+                let disco = resto.first { !$0.isEmpty && !esHora($0) && $0.range(of: "reproducc|visualiz|views|plays", options: [.regularExpression, .caseInsensitive]) == nil }
                 segundos += duracion
                 let artista = cols.count > 1 && !cols[1].isEmpty ? cols[1] : autor
-                let album = tipo == "album" ? nombre : (cols.count > 3 ? cols[3] : "Single")
+                let album = tipo == "album" ? nombre : (disco ?? "Single")
                 var c: Objeto = ["id": identificar("youtube:" + v), "ytId":v, "nombre":titulo, "artista":artista, "album":album,
                                  "duracionSegundos":duracion, "formato":"m4a", "tieneLetra":true]
                 c["portadaUrl"] = imagen(fila["thumbnail"]) ?? foto
