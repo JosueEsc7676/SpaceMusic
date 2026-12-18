@@ -1,4 +1,4 @@
-## iPhone 1.148 · Buscador oculto, barra en tres piezas e importar sin servidor (18/12/2026, Claude)
+## iPhone 1.149 · Buscador oculto, barra en tres piezas e importar sin servidor (17/12/2026, Claude)
 
 - **Buscador de las listas** (playlist, Me gusta, mix, género e importadas): ya no ocupa sitio; aparece arriba al deslizar hacia abajo y se esconde al subir. Al buscar se recoge la portada. Historial, Descargas y los apartados de la Biblioteca usan el buscador del sistema, que también se esconde. Código en `Vistas/BuscadorLista.swift`.
 - **Barra minimizada en tres piezas**: círculo de la pestaña, mini reproductor (portada, título, artista y reproducir) y círculo de la lupa. Buscar es ahora una pestaña con rol de búsqueda (`pestanasConLupa`) y queda al final de la barra.
