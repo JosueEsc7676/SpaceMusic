@@ -429,7 +429,7 @@ struct Encabezado<Arte: View, Extra: View>: View {
         VStack(spacing: 0) {
             arte()
                 .frame(maxWidth: .infinity)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .black.opacity(0.35), location: 0.82),
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .black.opacity(0.35), location: 0.86),
                                              .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                 .accessibilityHidden(true)
             VStack(spacing: 4) {

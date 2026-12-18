@@ -1,3 +1,13 @@
+## iPhone 1.147 · Playlists y Me gusta con cabecera nueva, descarga en un botón y biblioteca por apartados (17/12/2026, Claude)
+
+- **Playlists, Me gusta, mixes, géneros y listas importadas** con la distribución de Apple Music (solo la distribución: el corazón sigue en blanco y negro): portada de borde a borde que se funde con el fondo, nombre, autor y datos centrados («Actualizada hace…» en playlists) y tres botones: aleatorio, **Reproducir** y descarga. Arriba a la derecha, compartir (playlists) y «…».
+- **Descarga en un solo botón** (se quitó la tarjeta con interruptor). Al tocarlo se enciende con el color de la app, muestra el avance en el borde y «Descargando · 12 de 68», y al terminar una marca. Si algo falta o falla, aparece una línea para descargarlo o reintentarlo.
+- **Menú «…»**: descargar o agregar todas a Me gusta, agregar a una playlist, **Ordenar por** (título, artista, álbum o el orden de la lista; no cambia el orden guardado), poner a continuación y poner después. «Invitar a colaborar» pasó a este menú.
+- **Biblioteca por apartados**: Me gusta, Playlists, Artistas, Álbumes, Descargas, Historial e Importadas, cada uno con su cantidad y su propia pantalla. Debajo, «Recientes» en cuadrícula (hasta 12).
+- **Importar aparte**: está en el botón «+» de la Biblioteca (con «Nueva playlist») y dentro del apartado «Importadas».
+- En Me gusta el botón activa o desactiva la descarga automática (apagarlo conserva lo descargado). En otras listas, tocarlo mientras baja la detiene y, ya descargada, pregunta antes de quitar las descargas.
+- Archivos: `Encabezado`, `OpcionesLista`, `OrdenLista` y `filaDeLista` en `Vistas/Componentes.swift`; `BotonDescarga`, `EstadoDescarga` y `ArteMeGusta` en `Reproductor/DescargasAutomaticas.swift`; `Vistas/BibliotecaSecciones.swift` (nuevo); destinos `.seccion` e `.importada` en `App/Navegacion.swift`.
+
 ## iPhone · Importar música ordenado y descargas de Me gusta (17/12/2026, Claude)
 
 - **Importar música, todo en un solo lugar** (antes: un botón de YouTube Music y otra sección de Spotify sueltos en la Biblioteca). Pantalla «Importar música» por pasos:
