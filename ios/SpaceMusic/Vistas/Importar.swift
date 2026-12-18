@@ -112,7 +112,7 @@ final class Importaciones {
 
 // MARK: - Sección en la biblioteca
 
-/// «Importado de otras plataformas»: un solo botón para traer música y tus listas importadas, ordenadas.
+/// Contenido del apartado «Importadas»: el botón para traer música y tus listas importadas.
 struct SeccionImportadas: View {
     @State private var importaciones = Importaciones.compartidas
     @State private var abrir = false
@@ -135,7 +135,7 @@ struct SeccionImportadas: View {
             }
             .buttonStyle(.plain)
             ForEach(importaciones.listas) { lista in
-                NavigationLink { ListaImportadaVista(lista: lista) } label: { FilaListaImportada(lista: lista) }
+                NavigationLink(value: Destino.importada(lista.id)) { FilaListaImportada(lista: lista) }
                     .contextMenu {
                         Button { Reproductor.compartido.reproducir(lista.canciones, contexto: "externo") } label: { Label("Reproducir", systemImage: "play.fill") }
                         Button { nombre = lista.nombre; renombrando = lista } label: { Label("Cambiar nombre", systemImage: "pencil") }
@@ -144,10 +144,8 @@ struct SeccionImportadas: View {
                     }
             }
             .onDelete { i in i.map { importaciones.listas[$0].id }.forEach(importaciones.quitar) }
-        } header: {
-            if !importaciones.listas.isEmpty { Text("Importado de otras plataformas") }
         } footer: {
-            Text("Se busca cada canción por título y artista. Las listas se guardan en este iPhone sin descargar el audio.")
+            Text("Las listas se guardan en este iPhone. El audio solo se descarga si tú lo pides.")
         }
         .onAppear { importaciones.cargar() }
         .sheet(isPresented: $abrir) { CentroImportar() }
@@ -182,20 +180,31 @@ private struct FilaListaImportada: View {
     }
 }
 
-private struct ListaImportadaVista: View {
-    let lista: ListaImportada
+struct ListaImportadaVista: View {
+    let id: String
+    @State private var importaciones = Importaciones.compartidas
+    @State private var orden = OrdenLista.original
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Encabezado(titulo: lista.nombre, detalle: (lista.plataforma ?? .spotify).nombre + " · " + Formato.canciones(lista.canciones.count),
-                           canciones: lista.canciones, contexto: "externo") {
-                    Mosaico(rutas: Array(lista.canciones.compactMap(\.portadaUrl).prefix(4)), radio: 12)
-                } extra: { BotonDescargarLista(canciones: lista.canciones) }
-                ListaCanciones(canciones: lista.canciones, contexto: "externo")
+        Group {
+            if let lista = importaciones.listas.first(where: { $0.id == id }) {
+                let cs = orden.aplicar(lista.canciones)
+                ScrollView {
+                    VStack(spacing: 18) {
+                        Encabezado(titulo: lista.nombre, subtitulo: "De \((lista.plataforma ?? .spotify).nombre)", detalle: Formato.canciones(cs.count),
+                                   canciones: cs, contexto: "externo", orden: $orden) {
+                            Mosaico(rutas: Array(lista.canciones.compactMap(\.portadaUrl).prefix(4)), radio: 0)
+                        } extra: { EmptyView() }
+                        ListaCanciones(canciones: cs, contexto: "externo")
+                    }
+                    .padding(.bottom, 20)
+                }
+                .ignoresSafeArea(edges: .top)
+            } else {
+                EstadoVista(icono: "square.and.arrow.down.on.square", titulo: "Esta lista ya no está", texto: "Se quitó de este iPhone.")
             }
-            .padding(.bottom, 20)
         }
-        .navigationTitle(lista.nombre)
+        .onAppear { importaciones.cargar() }
         .navigationBarTitleDisplayMode(.inline)
     }
 }

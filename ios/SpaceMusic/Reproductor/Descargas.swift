@@ -256,6 +256,16 @@ final class Descargas {
         guardarIndice()
     }
 
+    func borrar(_ lista: [Cancion]) {
+        let quitar = Set(lista.map(\.id))
+        for c in canciones where quitar.contains(c.id) {
+            if let u = ruta(de: c) { try? FileManager.default.removeItem(at: u) }
+        }
+        canciones.removeAll { quitar.contains($0.id) }
+        ids.subtract(quitar)
+        guardarIndice()
+    }
+
     func borrarTodo() {
         cancelarPendientes()
         if let dir = carpeta { try? FileManager.default.removeItem(at: dir) }

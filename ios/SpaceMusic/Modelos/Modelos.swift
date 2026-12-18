@@ -290,6 +290,7 @@ struct Playlist: Decodable, Identifiable, Hashable {
     var canciones: [Cancion]
     /// Personas que pueden agregar y quitar canciones (playlist colaborativa).
     var colaboradores: [PerfilMini] = []
+    var fechaActualizacion: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -309,6 +310,7 @@ struct Playlist: Decodable, Identifiable, Hashable {
         autorUsername = c.texto("autorUsername")
         canciones = c.lista("canciones")
         colaboradores = c.lista("colaboradores")
+        fechaActualizacion = c.texto("fechaActualizacion")
     }
     static func == (a: Playlist, b: Playlist) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }

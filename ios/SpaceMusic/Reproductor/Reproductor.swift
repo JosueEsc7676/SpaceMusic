@@ -913,6 +913,17 @@ final class Reproductor {
         prepararSiguiente()
     }
 
+    /// Toda la lista justo después de la canción actual, en su orden.
+    func agregarSiguiente(_ canciones: [Cancion]) {
+        if cola.isEmpty { reproducir(canciones); return }
+        var vistos = Set<Int>()
+        let nuevas = canciones.filter { $0.id != actual?.id && vistos.insert($0.id).inserted }
+        cola.removeAll { vistos.contains($0.id) }
+        if let pos = cola.firstIndex(where: { $0.id == actual?.id }) { indice = pos }
+        cola.insert(contentsOf: nuevas, at: min(indice + 1, cola.count))
+        prepararSiguiente()
+    }
+
     func agregarAlFinal(_ canciones: [Cancion]) {
         if cola.isEmpty { reproducir(canciones); return }
         let ids = Set(cola.map(\.id))

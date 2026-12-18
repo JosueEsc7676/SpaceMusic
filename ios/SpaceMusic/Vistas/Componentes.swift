@@ -394,57 +394,91 @@ struct FilaPersona: View {
     }
 }
 
-/// Encabezado de álbum, playlist, mix o género: portada grande, títulos y botones.
+/// Orden para ver una lista (no cambia el orden guardado).
+enum OrdenLista: String, CaseIterable {
+    case original = "Orden de la lista", titulo = "Título", artista = "Artista", album = "Álbum"
+
+    func aplicar(_ cs: [Cancion]) -> [Cancion] {
+        switch self {
+        case .original: return cs
+        case .titulo: return cs.sorted { $0.nombre.localizedStandardCompare($1.nombre) == .orderedAscending }
+        case .artista: return cs.sorted { $0.artista.localizedStandardCompare($1.artista) == .orderedAscending }
+        case .album: return cs.sorted { $0.album.localizedStandardCompare($1.album) == .orderedAscending }
+        }
+    }
+}
+
+/// Encabezado de playlist, Me gusta, mix o género: portada de borde a borde que se funde con el fondo,
+/// textos centrados y tres botones (aleatorio, Reproducir y descargar). La pantalla debe ignorar el margen de arriba.
 struct Encabezado<Arte: View, Extra: View>: View {
     let titulo: String
     var subtitulo: String? = nil
     var detalle: String? = nil
     let canciones: [Cancion]
     let contexto: String
-    /// false cuando la pantalla ya trae su propio menú «…» (álbum y playlist): así hay un solo menú.
+    /// false cuando la pantalla ya trae su propio menú «…» (playlist): así hay un solo menú.
     var conMenu = true
+    var orden: Binding<OrdenLista>? = nil
     @ViewBuilder var arte: () -> Arte
+    /// Botones propios de la pantalla, en una segunda fila.
     @ViewBuilder var extra: () -> Extra
 
+    private var esMeGusta: Bool { contexto == "favoritos" }
+
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 0) {
             arte()
-                .frame(width: 230, height: 230)
-                .shadow(color: .black.opacity(0.6), radius: 24, y: 12)
-                .padding(.top, 8)
+                .frame(maxWidth: .infinity)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .black.opacity(0.35), location: 0.82),
+                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                .accessibilityHidden(true)
             VStack(spacing: 4) {
-                Text(titulo).font(.system(.title2, design: .rounded).weight(.bold)).multilineTextAlignment(.center)
-                if let subtitulo { Text(subtitulo).font(.headline).foregroundStyle(Tema.celeste) }
-                if let detalle { Text(detalle).font(.subheadline).foregroundStyle(Tema.secundario) }
+                Text(titulo).font(.title2.weight(.bold)).multilineTextAlignment(.center)
+                    .shadow(color: .black.opacity(0.4), radius: 6)
+                if let subtitulo, !subtitulo.isEmpty { Text(subtitulo).font(.title3).foregroundStyle(.white.opacity(0.9)) }
+                if let detalle {
+                    Text(detalle).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.65)).multilineTextAlignment(.center)
+                }
+                HStack(spacing: 16) {
+                    Button {
+                        Reproductor.compartido.reproducir(canciones, contexto: contexto, mezclar: true)
+                    } label: {
+                        Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 56, height: 56)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Aleatorio")
+                    .disabled(canciones.isEmpty)
+                    Button {
+                        Reproductor.compartido.reproducir(canciones, contexto: contexto)
+                    } label: {
+                        Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
+                            .lineLimit(1).fixedSize()
+                            .padding(.horizontal, 32).frame(height: 56).background(.white, in: Capsule())
+                    }
+                    .disabled(canciones.isEmpty)
+                    BotonDescarga(canciones: canciones, favoritos: esMeGusta)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 14)
+                EstadoDescarga(canciones: canciones, favoritos: esMeGusta).padding(.top, 8)
+                if Extra.self != EmptyView.self {
+                    HStack(spacing: 10) { extra() }.padding(.top, 12)
+                }
             }
-            .padding(.horizontal)
-            HStack(spacing: 14) {
-                extra()
-                if conMenu {
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .padding(.top, -72)
+        }
+        .toolbar {
+            if conMenu {
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        OpcionesLista(canciones: canciones)
-                    } label: { Image(systemName: "ellipsis").font(.title2).frame(width: 40, height: 40) }
+                        OpcionesLista(canciones: canciones, orden: orden, esMeGusta: esMeGusta)
+                    } label: { Image(systemName: "ellipsis") }
                     .disabled(canciones.isEmpty)
                     .accessibilityLabel("Opciones de la lista")
                 }
-                Spacer()
-                Button {
-                    Reproductor.compartido.reproducir(canciones, contexto: contexto, mezclar: true)
-                } label: {
-                    Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 48, height: 48)
-                        .fondoCristal(Circle(), interactivo: true)
-                }
-                .disabled(canciones.isEmpty)
-                Button {
-                    Reproductor.compartido.reproducir(canciones, contexto: contexto)
-                } label: {
-                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.black).frame(width: 58, height: 58)
-                        .background(Circle().fill(Color.white))
-                }
-                .disabled(canciones.isEmpty)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
         }
     }
 }
@@ -452,16 +486,54 @@ struct Encabezado<Arte: View, Extra: View>: View {
 /// Acciones para todas las canciones de una lista (van dentro del único menú «…» de cada pantalla).
 struct OpcionesLista: View {
     let canciones: [Cancion]
+    var orden: Binding<OrdenLista>? = nil
+    var esMeGusta = false
 
     var body: some View {
-        Button { Task { await Biblioteca.compartida.agregarFavoritos(canciones) } } label: {
-            Label("Agregar todas a favoritos", systemImage: "heart")
+        Section {
+            Button { Descargas.compartido.descargar(canciones) } label: { Label("Descargar", systemImage: "arrow.down.circle") }
+            if !esMeGusta {
+                Button { Task { await Biblioteca.compartida.agregarFavoritos(canciones) } } label: {
+                    Label("Agregar todas a Me gusta", systemImage: "heart")
+                }
+            }
+            Button { Hojas.compartidas.agregarAPlaylist = canciones } label: {
+                Label("Agregar a una playlist", systemImage: "text.badge.plus")
+            }
         }
-        Button { Reproductor.compartido.agregarAlFinal(canciones) } label: {
-            Label("Agregar todas a la cola", systemImage: "text.append")
+        if let orden {
+            Picker(selection: orden) {
+                ForEach(OrdenLista.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            } label: { Label("Ordenar por", systemImage: "arrow.up.arrow.down") }
+            .pickerStyle(.menu)
         }
-        Button { Hojas.compartidas.agregarAPlaylist = canciones } label: {
-            Label("Agregar a una playlist", systemImage: "text.badge.plus")
+        Section {
+            Button { Reproductor.compartido.agregarSiguiente(canciones) } label: {
+                Label("Poner a continuación", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button { Reproductor.compartido.agregarAlFinal(canciones) } label: {
+                Label("Poner después", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+        }
+    }
+}
+
+extension View {
+    /// Fila de una lista: línea fina debajo y, en el margen, un corazón pequeño si la canción está en Me gusta.
+    func filaDeLista(_ c: Cancion, margen: CGFloat = 60, linea: Bool = true) -> some View {
+        overlay(alignment: .bottom) {
+            if linea { Rectangle().fill(Tema.linea).frame(height: 0.5).padding(.leading, margen).offset(y: 5) }
+        }
+        .overlay(alignment: .leading) { MarcaMeGusta(id: c.id).offset(x: -12) }
+    }
+}
+
+private struct MarcaMeGusta: View {
+    let id: Int
+    @State private var biblioteca = Biblioteca.compartida
+    var body: some View {
+        if biblioteca.esFavorita(id) {
+            Image(systemName: "heart.fill").font(.system(size: 7)).foregroundStyle(Tema.secundario).accessibilityLabel("En Me gusta")
         }
     }
 }
@@ -487,8 +559,16 @@ struct ListaCanciones: View {
     var body: some View {
         LazyVStack(spacing: 10) {
             if canciones.count > 15 && contexto != "album" {
-                TextField("Filtrar canciones de esta lista", text: $filtro)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Tema.secundario)
+                    TextField("Buscar en esta lista", text: $filtro).autocorrectionDisabled()
+                    if !filtro.isEmpty {
+                        Button { filtro = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Tema.secundario) }
+                            .buttonStyle(.plain).accessibilityLabel("Borrar búsqueda")
+                    }
+                }
+                .font(.subheadline).padding(.horizontal, 12).frame(height: 38)
+                .background(Tema.tarjeta, in: Capsule())
             }
             if visibles.isEmpty, !filtro.isEmpty { Text("Sin coincidencias en esta lista").foregroundStyle(Tema.secundario) }
             ForEach(visibles, id: \.element.id) { i, c in
@@ -499,6 +579,7 @@ struct ListaCanciones: View {
                         Reproductor.compartido.reproducirSuelta(c, contexto: contexto)
                     }
                 }
+                .filaDeLista(c, margen: mostrarPortada ? 60 : 38)
             }
         }
         .padding(.horizontal)

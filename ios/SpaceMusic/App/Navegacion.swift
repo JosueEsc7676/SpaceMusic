@@ -19,6 +19,9 @@ enum Destino: Hashable {
     case chat(String)
     case personas(username: String, seguidores: Bool)
     case favoritos
+    /// Apartados de la biblioteca y una lista importada de otra plataforma.
+    case seccion(SeccionBiblioteca)
+    case importada(String)
     case historial
     case descargas
     case estadisticas
@@ -174,6 +177,8 @@ struct VistaDestino: View {
             case .chat(let u): ChatVista(username: u)
             case .personas(let u, let s): PersonasVista(username: u, seguidores: s)
             case .favoritos: FavoritosVista()
+            case .seccion(let s): SeccionBibliotecaVista(seccion: s)
+            case .importada(let id): ListaImportadaVista(id: id)
             case .historial: HistorialVista()
             case .descargas: DescargasVista()
             case .estadisticas: EstadisticasVista()

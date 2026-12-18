@@ -522,6 +522,7 @@ struct PlaylistVista: View {
     @State private var confirmarSalir = false
     @State private var mix: MixPlaylist?
     @State private var transicionAbierta: IndiceMix?
+    @State private var orden = OrdenLista.original
     @Environment(\.dismiss) private var cerrar
 
     private struct IndiceMix: Identifiable { let id: Int }
@@ -612,39 +613,37 @@ struct PlaylistVista: View {
     }
 
     private func detalle(_ p: Playlist) -> some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                Encabezado(titulo: p.nombre, subtitulo: p.propia ? nil : p.autor,
-                           detalle: [p.publica ? "Pública" : "Privada", Formato.canciones(p.canciones.count), Formato.duracionLarga(p.duracionTotal)]
-                               .joined(separator: " · "),
-                           canciones: p.canciones, contexto: "playlist", conMenu: false) {
-                    PortadaPlaylist(playlist: p, radio: 12)
+        // Con el Mix activo manda el orden de la mezcla
+        let cs = mix?.activo == true ? p.canciones : orden.aplicar(p.canciones)
+        let actualizada = Formato.hace(p.fechaActualizacion)
+        let yo = Sesion.compartida.usuario?.nombreDisplay ?? Sesion.compartida.usuario?.username
+        let datos = [p.publica ? "Pública" : "Privada", Formato.canciones(p.canciones.count), Formato.duracionLarga(p.duracionTotal),
+                     actualizada.isEmpty ? "" : "Actualizada \(actualizada)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        return ScrollView {
+            VStack(spacing: 18) {
+                Encabezado(titulo: p.nombre, subtitulo: p.propia ? yo : nil, detalle: datos,
+                           canciones: cs, contexto: "playlist", conMenu: false) {
+                    if let u = p.portadaUrl, !u.isEmpty {
+                        ImagenRemota(ruta: u, icono: "music.note.list", pixeles: 1200).aspectRatio(1, contentMode: .fit)
+                    } else {
+                        Mosaico(rutas: p.portadas, radio: 0)
+                    }
                 } extra: {
-                    if let internet { BotonGuardarInternet(tipo: "playlist", ytId: internet, circular: false) }
-                    if !p.propia, internet == nil {
-                        Button { biblioteca.alternarPlaylist(p.id) } label: {
-                            Image(systemName: biblioteca.playlistGuardada(p.id) ? "checkmark.circle.fill" : "plus.circle")
-                                .font(.title2)
-                                .foregroundStyle(biblioteca.playlistGuardada(p.id) ? Tema.celeste : Tema.texto)
+                    if let autor = p.autorUsername, !p.propia {
+                        NavigationLink(value: Destino.perfil(autor)) {
+                            Label("De \(p.autor ?? autor)", systemImage: "person.crop.circle").font(.subheadline.weight(.semibold)).lineLimit(1)
                         }
                     }
-                    BotonDescargarLista(canciones: p.canciones)
+                    if let internet { BotonGuardarInternet(tipo: "playlist", ytId: internet, circular: false) }
                     if p.canciones.count > 1, let mix { BotonMix(mix: mix, canciones: p.canciones) }
-                    if internet == nil { menu(p) }
                 }
                 if let d = p.descripcion, !d.isEmpty {
                     Text(d).font(.subheadline).foregroundStyle(Tema.secundario).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                 }
-                Colaboradores(playlist: p, invitar: { invitandoColaborador = true }, quitar: { u in Task { await quitarColaborador(u) } },
-                              salir: { confirmarSalir = true })
-                if let autor = p.autorUsername, !p.propia {
-                    NavigationLink(value: Destino.perfil(autor)) {
-                        Label("De \(p.autor ?? autor)", systemImage: "person.crop.circle")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
+                if !p.colaboradores.isEmpty {
+                    Colaboradores(playlist: p, invitar: { invitandoColaborador = true }, quitar: { u in Task { await quitarColaborador(u) } },
+                                  salir: { confirmarSalir = true })
                 }
                 if let mix, mix.activo, p.canciones.count > 1 {
                     BarraMix(mix: mix, canciones: p.canciones) { nuevo in
@@ -657,12 +656,13 @@ struct PlaylistVista: View {
                                 texto: "Agrega canciones desde el menú … de cualquier canción.")
                 } else {
                     LazyVStack(spacing: mix?.activo == true ? 4 : 10) {
-                        ForEach(Array(p.canciones.enumerated()), id: \.element.id) { i, c in
+                        ForEach(Array(cs.enumerated()), id: \.element.id) { i, c in
                             // Canción y transición en un solo bloque: cada una con su propia zona para tocar
                             VStack(spacing: 4) {
                             FilaCancion(cancion: c, mezcla: mix?.activo == true ? DatosMezcla(analisis: mix?.analisis[c.id], duracion: c.duracionSegundos) : nil) {
-                                Reproductor.compartido.reproducir(p.canciones, desde: i, contexto: "playlist")
+                                Reproductor.compartido.reproducir(cs, desde: i, contexto: "playlist")
                             }
+                            .filaDeLista(c, linea: mix?.activo != true)
                             .contextMenu {
                                 OpcionesCancion(cancion: c)
                                 if p.propia {
@@ -695,7 +695,23 @@ struct PlaylistVista: View {
             }
             .padding(.bottom, 20)
         }
+        .ignoresSafeArea(edges: .top)
         .refreshable { await cargar() }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !p.propia, internet == nil {
+                    Button { biblioteca.alternarPlaylist(p.id) } label: {
+                        Image(systemName: biblioteca.playlistGuardada(p.id) ? "checkmark" : "plus")
+                    }
+                    .accessibilityLabel(biblioteca.playlistGuardada(p.id) ? "Quitar de tu biblioteca" : "Guardar en tu biblioteca")
+                }
+                if internet == nil, let url = API.url("/#/playlist/\(p.id)") {
+                    ShareLink(item: url, subject: Text(p.nombre)) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Compartir enlace")
+                }
+                menu(p)
+            }
+        }
     }
 
     private func agregarRecomendada(_ c: Cancion) async {
@@ -711,9 +727,10 @@ struct PlaylistVista: View {
     private func menu(_ p: Playlist) -> some View {
         Menu {
             if !p.canciones.isEmpty {
-                Section { OpcionesLista(canciones: p.canciones) }
+                OpcionesLista(canciones: p.canciones, orden: mix?.activo == true ? nil : $orden)
             }
             if p.propia {
+                Button { invitandoColaborador = true } label: { Label("Invitar a colaborar", systemImage: "person.badge.plus") }
                 Button { editando = true } label: { Label("Editar nombre y privacidad", systemImage: "pencil") }
                 Button { withAnimation { ordenando = true } } label: { Label("Ordenar o quitar canciones", systemImage: "arrow.up.arrow.down") }
                 Button { eligiendoFoto = true } label: { Label("Cambiar portada", systemImage: "photo") }
@@ -721,17 +738,17 @@ struct PlaylistVista: View {
                     Button { Task { await quitarImagen() } } label: { Label("Quitar portada", systemImage: "photo.badge.minus") }
                 }
             }
-            Button { Task { await duplicar() } } label: {
-                Label(p.propia ? "Duplicar" : "Guardar una copia en mi biblioteca", systemImage: "plus.square.on.square")
-            }
-            if let url = API.url("/#/playlist/\(p.id)") {
-                ShareLink(item: url, subject: Text(p.nombre)) { Label("Compartir enlace", systemImage: "square.and.arrow.up") }
+            if internet == nil {
+                Button { Task { await duplicar() } } label: {
+                    Label(p.propia ? "Duplicar" : "Guardar una copia en mi biblioteca", systemImage: "plus.square.on.square")
+                }
             }
             if p.propia {
                 Divider()
                 Button(role: .destructive) { confirmarBorrar = true } label: { Label("Borrar playlist", systemImage: "trash") }
             }
-        } label: { Image(systemName: "ellipsis").font(.title2).frame(width: 40, height: 40) }
+        } label: { Image(systemName: "ellipsis") }
+        .accessibilityLabel("Opciones de la playlist")
     }
 
     private func listaOrden(_ p: Playlist) -> some View {
@@ -869,12 +886,13 @@ struct GeneroVista: View {
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: g.nombre, detalle: Formato.canciones(g.total), canciones: g.canciones, contexto: "genero") {
-                        Mosaico(rutas: Array(Set(g.canciones.compactMap(\.portadaUrl))).sorted().prefix(4).map { $0 }, radio: 12)
+                        Mosaico(rutas: Array(Set(g.canciones.compactMap(\.portadaUrl))).sorted().prefix(4).map { $0 }, radio: 0)
                     } extra: {
-                        BotonDescargarLista(canciones: g.canciones)
                         NavigationLink(value: Destino.mix(id: "genero:" + g.clave, titulo: "Mix de " + g.nombre)) {
-                            Image(systemName: "sparkles").font(.title2)
+                            Label("Mix", systemImage: "sparkles").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 36)
+                                .background(.ultraThinMaterial, in: Capsule())
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Mix de \(g.nombre)")
                         // Aleatorio con todo el género del servidor, no solo las canciones cargadas (`/api/shuffle/genero`).
                         Button {
@@ -883,7 +901,10 @@ struct GeneroVista: View {
                                     Reproductor.compartido.reproducir(cs, contexto: "genero")
                                 } else if !g.canciones.isEmpty { Reproductor.compartido.reproducir(g.canciones.shuffled(), contexto: "genero") } else { Avisos.compartido.mostrar("No se pudo crear la mezcla") }
                             }
-                        } label: { Image(systemName: "dice").font(.title2) }
+                        } label: {
+                            Label("Al azar", systemImage: "dice").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 36)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Aleatorio de todo el género")
                     }
@@ -898,6 +919,7 @@ struct GeneroVista: View {
                 }
                 .padding(.bottom, 20)
             }
+            .ignoresSafeArea(edges: .top)
             .refreshable { await recargar() }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -917,12 +939,9 @@ struct MixVista: View {
             ScrollView {
                 VStack(spacing: 22) {
                     Encabezado(titulo: titulo, detalle: "Mix hecho para ti · \(Formato.canciones(cs.count))", canciones: cs, contexto: "mix") {
-                        Mosaico(rutas: Array(cs.compactMap(\.portadaUrl).prefix(4)), radio: 12)
+                        Mosaico(rutas: Array(cs.compactMap(\.portadaUrl).prefix(4)), radio: 0)
                     } extra: {
-                        BotonDescargarLista(canciones: cs)
-                        Button { Hojas.compartidas.agregarAPlaylist = cs } label: {
-                            Image(systemName: "text.badge.plus").font(.title2)
-                        }
+                        EmptyView()
                     }
                     Button("Guardar este mix como playlist") {
                         Task {
@@ -937,10 +956,15 @@ struct MixVista: View {
                 }
                 .padding(.bottom, 20)
             }
+            .ignoresSafeArea(edges: .top)
             .refreshable { await recargar() }
         }
         .id(version)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Renovar mix") { version += 1 } } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { version += 1 } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Renovar mix")
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -948,26 +972,29 @@ struct MixVista: View {
 // MARK: - Favoritos, historial y descargas
 
 struct FavoritosVista: View {
+    @State private var biblioteca = Biblioteca.compartida
+    @AppStorage("orden-favoritos") private var orden = OrdenLista.original
+
     var body: some View {
-        let cs = Biblioteca.compartida.visibles
-            ScrollView {
-                VStack(spacing: 22) {
-                    Encabezado(titulo: "Tus favoritos", detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos") {
-                        PortadaMeGusta()
-                    } extra: {
-                        EmptyView()
-                    }
-                    BotonFavoritosOffline().padding(.horizontal)
-                    if cs.isEmpty {
-                        EstadoVista(icono: "heart", titulo: "Aún no tienes favoritos", texto: "Toca el corazón en cualquier canción.")
-                    }
-                    ListaCanciones(canciones: cs, contexto: "favoritos")
+        let cs = orden.aplicar(biblioteca.visibles)
+        ScrollView {
+            VStack(spacing: 18) {
+                Encabezado(titulo: "Me gusta", subtitulo: Sesion.compartida.usuario?.nombreDisplay ?? Sesion.compartida.usuario?.username,
+                           detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos", orden: $orden) {
+                    ArteMeGusta()
+                } extra: {
+                    EmptyView()
                 }
-                .padding(.bottom, 20)
+                if cs.isEmpty {
+                    EstadoVista(icono: "heart", titulo: "Aún no tienes favoritos", texto: "Toca el corazón en cualquier canción.")
+                }
+                ListaCanciones(canciones: cs, contexto: "favoritos")
             }
-            .refreshable { await Biblioteca.compartida.cargar() }
-            .task { await Biblioteca.compartida.cargar() }
-        .navigationTitle("Favoritos")
+            .padding(.bottom, 20)
+        }
+        .ignoresSafeArea(edges: .top)
+        .refreshable { await biblioteca.cargar() }
+        .task { await biblioteca.cargar() }
         .navigationBarTitleDisplayMode(.inline)
     }
 }

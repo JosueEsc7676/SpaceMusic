@@ -87,49 +87,6 @@ struct BotonGuardarInternet: View {
     }
 }
 
-/// En la biblioteca: importar de otras plataformas (todo en un solo lugar) y lo de internet que guardaste.
-struct SeccionInternetBiblioteca: View {
-    @State private var g = GuardadasInternet()
-
-    var body: some View {
-        Group {
-            SeccionImportadas()
-            fila("Artistas que sigues", g.artistas)
-            fila("Álbumes de internet", g.albumes)
-            fila("Playlists de internet", g.playlists)
-        }
-        .task { await cargar() }
-        .onReceive(NotificationCenter.default.publisher(for: .internetGuardadas)) { _ in Task { await cargar() } }
-    }
-
-    @ViewBuilder
-    private func fila(_ titulo: String, _ l: [GuardadaInternet]) -> some View {
-        if !l.isEmpty {
-            Section(titulo) {
-                ForEach(l) { x in
-                    NavigationLink(value: x.destino) {
-                        HStack(spacing: 12) {
-                            if x.tipo == "artista" {
-                                ImagenRemota(ruta: x.portada, icono: "music.mic", redonda: true).frame(width: 52, height: 52).clipShape(Circle())
-                            } else {
-                                Portada(ruta: x.portada, tamano: 52, radio: 6, icono: x.tipo == "album" ? "square.stack" : "music.note.list")
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(x.nombre).font(.body).lineLimit(1)
-                                Text(x.detalle).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func cargar() async {
-        if let r: GuardadasInternet = try? await API.get("/api/externo/guardadas") { g = r }
-    }
-}
-
 /// «Escuchado hace poco» en este iPhone: cuánto ocupa, reproducirlo entero (también sin datos) y vaciarlo.
 struct PanelEscuchadas: View {
     @State private var descargas = Descargas.compartido
