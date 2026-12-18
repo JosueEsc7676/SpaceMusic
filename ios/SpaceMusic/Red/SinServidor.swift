@@ -33,13 +33,13 @@ final class SinServidor {
     }
 
     func tienePendiente(_ id: Int) -> Bool {
-        pendientes.contains { $0.tipo != "escucha" && $0.cancion.id == id }
+        pendientes.contains { ["megusta", "quitar"].contains($0.tipo) && $0.cancion.id == id }
     }
 
     func ajustarIds(_ ids: Set<Int>, enlaces: [Int:Int]) -> Set<Int> {
         activarCuenta()
         var resultado = ids
-        for p in pendientes where p.tipo != "escucha" {
+        for p in pendientes where p.tipo == "megusta" || p.tipo == "quitar" {
             let id = enlaces[p.cancion.id] ?? p.cancion.id
             if p.tipo == "quitar" { resultado.remove(id) }
             else { resultado.insert(id) }
@@ -108,6 +108,22 @@ final class SinServidor {
         if !activo { reintentar = .distantPast; vigilar() }
     }
 
+    /// Canciones importadas: se registran en el servidor (y se marcan como Me gusta) ahora o cuando vuelva.
+    func encolar(registrar: [Cancion], meGusta nuevas: [Cancion]) {
+        activarCuenta()
+        let ids = Set(nuevas.map(\.id))
+        if !ids.isEmpty {
+            meGusta = nuevas + meGusta.filter { !ids.contains($0.id) }
+            pendientes.removeAll { ids.contains($0.cancion.id) && ($0.tipo == "megusta" || $0.tipo == "quitar") }
+            pendientes += nuevas.map { Pendiente(tipo: "megusta", cancion: $0) }
+        }
+        pendientes += registrar.filter { $0.ytId != nil && $0.id < 0 && !ids.contains($0.id) }.map { Pendiente(tipo: "registrar", cancion: $0) }
+        guard !pendientes.isEmpty else { return }
+        reintentar = .distantPast
+        guardar()
+        if !activo { Task { await sincronizar() } }
+    }
+
     /// Los favoritos del servidor (o su copia) con lo marcado sin servidor encima.
     func ajustarFavoritos(_ servidor: [Cancion]?) throws -> [Cancion] {
         activarCuenta()
@@ -136,7 +152,7 @@ final class SinServidor {
     func escuchada(_ c: Cancion) {
         guard activo else { return }
         pendientes.append(Pendiente(tipo: "escucha", cancion: c))
-        if pendientes.count > 300, let i = pendientes.firstIndex(where: { $0.tipo == "escucha" }) { pendientes.remove(at: i) }
+        if pendientes.filter({ $0.tipo == "escucha" }).count > 300, let i = pendientes.firstIndex(where: { $0.tipo == "escucha" }) { pendientes.remove(at: i) }
         guardar()
     }
 
@@ -157,7 +173,12 @@ final class SinServidor {
             return m
         }
         struct Respuesta: Decodable {}
-        if !metas.isEmpty { let _: Respuesta? = try? await API.enviarLista("/api/externo/registrar", metas) }
+        // De 100 en 100 (una lista importada puede traer cientos)
+        var registradas = true
+        for i in stride(from: 0, to: metas.count, by: 100) {
+            let r: Respuesta? = try? await API.enviarLista("/api/externo/registrar", Array(metas[i..<min(i + 100, metas.count)]))
+            if r == nil { registradas = false }
+        }
         var confirmados = Set<UUID>()
         for p in lote {
             guard turno == sesion, !activo else { break }
@@ -165,6 +186,7 @@ final class SinServidor {
             do {
                 switch p.tipo {
                 case "megusta": try await API.hacer("POST", "/api/usuario/favoritos/\(p.cancion.id)")
+                case "registrar": guard registradas else { continue }
                 case "quitar": try await API.hacer("DELETE", "/api/usuario/favoritos/\(p.cancion.id)")
                 default: try await API.hacer("POST", "/api/reproducciones", ["cancionId": p.cancion.id, "contexto": "sin-servidor", "segundos": 60])
                 }

@@ -10,7 +10,7 @@ struct Principal: View {
     @State private var altoBarra: CGFloat = 0
 
     var body: some View {
-        conCristal(pestanas)
+        conCristal
         // Pantalla completa como Apple Music y Spotify (sin la tarjeta de hoja ni bandas arriba y abajo).
         // Se cierra deslizando hacia abajo; el fondo transparente deja ver la app mientras se arrastra.
         .fullScreenCover(isPresented: $nav.reproductorAbierto) {
@@ -23,16 +23,15 @@ struct Principal: View {
         .onChange(of: RadioIA.compartida.alAire) { _, habla in if habla { nav.reproductorAbierto = true } }
     }
 
-    /// Liquid Glass (iOS 26): barra de pestañas de vidrio con el mini reproductor sobre ella.
+    /// Liquid Glass (iOS 26): como Apple Music, al bajar la barra se separa en tres piezas: el círculo de la pestaña,
+    /// el mini reproductor y el círculo de la lupa. Al subir vuelve a ser una sola barra.
     @ViewBuilder
-    private func conCristal<V: View>(_ v: V) -> some View {
+    private var conCristal: some View {
         if #available(iOS 26, *), Cristal.activo {
-            // Como Apple Music: al bajar la barra se encoge (el mini reproductor queda junto a ella) y al subir vuelve.
-            // Buscar queda dentro de la barra; al minimizarla, la lupa aparece junto al mini reproductor.
-            v.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
+            pestanasConLupa.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
                 .tabBarMinimizeBehavior(.onScrollDown)
         } else {
-            v
+            pestanas
         }
     }
 
@@ -58,7 +57,7 @@ struct Principal: View {
         }
     }
 
-    /// iOS 26: la lupa es una pestaña aparte (rol de búsqueda), a la derecha del mini reproductor al minimizar la barra.
+    /// iOS 26: Buscar lleva el rol de búsqueda: el sistema lo pone al final y, al minimizar, en su propio círculo a la derecha.
     @available(iOS 26, *)
     private var pestanasConLupa: some View {
         TabView(selection: $nav.pestana) {

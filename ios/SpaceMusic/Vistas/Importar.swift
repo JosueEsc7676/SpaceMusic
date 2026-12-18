@@ -182,6 +182,7 @@ private struct FilaListaImportada: View {
 
 struct ListaImportadaVista: View {
     let id: String
+    @State private var buscador = BuscadorLista()
     @State private var importaciones = Importaciones.compartidas
     @State private var orden = OrdenLista.original
 
@@ -192,14 +193,15 @@ struct ListaImportadaVista: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Encabezado(titulo: lista.nombre, subtitulo: "De \((lista.plataforma ?? .spotify).nombre)", detalle: Formato.canciones(cs.count),
-                                   canciones: cs, contexto: "externo", orden: $orden) {
+                                   canciones: cs, contexto: "externo", orden: $orden, buscador: buscador) {
                             Mosaico(rutas: Array(lista.canciones.compactMap(\.portadaUrl).prefix(4)), radio: 0)
                         } extra: { EmptyView() }
-                        ListaCanciones(canciones: cs, contexto: "externo")
+                        ListaCanciones(canciones: cs, contexto: "externo", buscador: buscador)
                     }
                     .padding(.bottom, 20)
                 }
                 .ignoresSafeArea(edges: .top)
+                .buscadorOculto(buscador, activo: !cs.isEmpty)
             } else {
                 EstadoVista(icono: "square.and.arrow.down.on.square", titulo: "Esta lista ya no está", texto: "Se quitó de este iPhone.")
             }
@@ -219,7 +221,6 @@ struct TemaImportado: Hashable {
     var texto: String { titulo + " · " + artista }
 }
 
-private final class Crudos { var porId: [Int: [String: Any]] = [:] }
 
 struct CentroImportar: View {
     private enum Paso { case elegir, buscando, revisar }
@@ -245,7 +246,6 @@ struct CentroImportar: View {
     @State private var elegidas: Set<Int> = []
     @State private var vista = Vista.encontradas
     @State private var reintentando: Set<String> = []
-    @State private var crudos = Crudos()
     @State private var guardando = false
     @FocusState private var enfocado: Bool
 
@@ -304,7 +304,6 @@ struct CentroImportar: View {
             }
             .tint(.white)
             .padding(14).background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.tarjeta))
-            .disabled(SinServidor.compartido.activo && aMeGusta)
 
             if !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Tema.peligro)
@@ -400,23 +399,51 @@ struct CentroImportar: View {
         guard !e.isEmpty else { return }
         enfocado = false
         switch detectada ?? plataforma {
-        case .youtube: Task { await importarYouTube(e) }
+        case .youtube: importarYouTube(e)
         case .deezer: empezar { try await LectorImportar.deezer(e) }
         case .apple: empezar { try await LectorImportar.apple(e) }
         default: empezar { try await LectorImportar.spotify(e) }
         }
     }
 
-    /// YouTube Music ya es la fuente de SpaceMusic: el enlace se guarda tal cual en la biblioteca (lo hace el servidor).
-    private func importarYouTube(_ e: String) async {
-        error = ""
-        do {
-            let r: GuardadaInternet = try await API.enviar("POST", "/api/externo/importar", ["enlace": e])
-            Avisos.compartido.mostrar("«\(r.nombre)» está en tu biblioteca")
-            NotificationCenter.default.post(name: .internetGuardadas, object: nil)
-            cerrar()
-            Navegacion.compartida.ir(r.destino)
-        } catch { self.error = "No se pudo importar ese enlace de YouTube Music. Necesita el servidor y un enlace público." }
+    /// YouTube Music ya es la fuente de SpaceMusic. Con servidor, el enlace se guarda tal cual en tu biblioteca (se ve en
+    /// todos tus dispositivos); sin él, el iPhone lee la lista directo y la guarda como importada.
+    private func importarYouTube(_ e: String) {
+        guard tarea == nil else { return }
+        plataforma = .youtube
+        reiniciar()
+        tarea = Task { @MainActor in
+            defer { tarea = nil }
+            await SinServidor.compartido.comprobar()
+            if !SinServidor.compartido.activo, !Task.isCancelled,
+               let r: GuardadaInternet = try? await API.enviar("POST", "/api/externo/importar", ["enlace": e]) {
+                Avisos.compartido.mostrar("«\(r.nombre)» está en tu biblioteca")
+                NotificationCenter.default.post(name: .internetGuardadas, object: nil)
+                cerrar()
+                Navegacion.compartida.ir(r.destino)
+                return
+            }
+            do {
+                let (n, canciones) = try await LectorImportar.youtube(e)
+                try Task.checkCancellation()
+                var vistos = Set<Int>()
+                encontradas = canciones.filter { vistos.insert($0.id).inserted }
+                guard !encontradas.isEmpty else { throw URLError(.cannotParseResponse) }
+                temas = encontradas.map { TemaImportado(titulo: $0.nombre, artista: $0.artista, segundos: nil) }
+                nombre = n; hechas = temas.count
+                elegidas = Set(encontradas.map(\.id))
+                paso = .revisar
+            } catch {
+                paso = .elegir
+                self.error = Task.isCancelled ? "" : "No se pudo leer ese enlace de YouTube Music. Revisa que sea público."
+            }
+        }
+    }
+
+    private func reiniciar() {
+        error = ""; nombre = ""; temas = []; hechas = 0; actual = ""
+        encontradas = []; faltan = []; elegidas = []; vista = .encontradas
+        paso = .buscando
     }
 
     // MARK: Paso 2: buscando
@@ -560,9 +587,7 @@ struct CentroImportar: View {
 
     private func empezar(_ leer: @escaping () async throws -> (String, [TemaImportado])) {
         guard tarea == nil else { return }
-        error = ""; nombre = ""; temas = []; hechas = 0; actual = ""
-        encontradas = []; faltan = []; elegidas = []; crudos = Crudos(); vista = .encontradas
-        paso = .buscando
+        reiniciar()
         tarea = Task { @MainActor in
             defer { tarea = nil }
             do {
@@ -588,7 +613,7 @@ struct CentroImportar: View {
         let locales = GenerosLocales.pistas
         var siguiente = 0
         var ids = Set<Int>()
-        await withTaskGroup(of: (TemaImportado, Cancion?, [String: Any]?).self) { grupo in
+        await withTaskGroup(of: (TemaImportado, Cancion?).self) { grupo in
             while siguiente < min(4, lista.count) {
                 let t = lista[siguiente]; siguiente += 1
                 grupo.addTask { await BuscadorImportar.buscar(t, locales: locales) }
@@ -600,7 +625,6 @@ struct CentroImportar: View {
                 if let c = r.1 {
                     if ids.insert(c.id).inserted {
                         encontradas.append(c)
-                        if let crudo = r.2 { crudos.porId[c.id] = crudo }
                     }
                 } else { faltan.append(r.0) }
                 if siguiente < lista.count {
@@ -614,31 +638,23 @@ struct CentroImportar: View {
     private func reintentar(_ t: TemaImportado) async {
         reintentando.insert(t.texto)
         defer { reintentando.remove(t.texto) }
-        let (c, crudo) = await BuscadorImportar.buscarFlexible(t)
+        let c = await BuscadorImportar.buscarFlexible(t)
         guard let c else { Avisos.compartido.mostrar("Tampoco se encontró «\(t.titulo)»"); return }
         faltan.removeAll { $0 == t }
         if !encontradas.contains(where: { $0.id == c.id }) { encontradas.append(c); elegidas.insert(c.id) }
-        if let crudo { crudos.porId[c.id] = crudo }
         Avisos.compartido.mostrar("Encontrada: \(c.nombre)")
     }
 
     private func guardar() async {
         guardando = true
         defer { guardando = false }
-        var lista = encontradas.filter { elegidas.contains($0.id) }
-        // Con servidor: se registran (así Me gusta, playlists y otros dispositivos las reconocen)
-        if !SinServidor.compartido.activo {
-            let crudas = lista.compactMap { crudos.porId[$0.id] }
-            if crudas.count == lista.count, !crudas.isEmpty,
-               let r: BusquedaExterna = try? await API.enviarLista("/api/externo/registrar", crudas), r.canciones.count == lista.count {
-                lista = r.canciones
-            }
-        }
+        let lista = encontradas.filter { elegidas.contains($0.id) }
         let clave = CopiaLocal.huella(plataforma.rawValue + nombre + lista.map { String($0.id) }.joined(separator: ","))
         let titulo = nombre.trimmingCharacters(in: .whitespaces).isEmpty ? plataforma.nombre : nombre
         Importaciones.compartidas.guardar(ListaImportada(id: clave, nombre: titulo, canciones: lista, plataforma: plataforma, fecha: Date(), total: temas.count))
         if descargar { Descargas.compartido.descargar(lista) }
-        if aMeGusta && !SinServidor.compartido.activo { let l = lista; Task { await Biblioteca.compartida.agregarFavoritos(l) } }
+        // No espera al servidor: se registran (y los Me gusta se mandan) cuando esté disponible
+        Biblioteca.compartida.guardarImportadas(lista, meGusta: aMeGusta)
         Avisos.compartido.mostrar("«\(titulo)» está en tu biblioteca")
         cerrar()
     }
@@ -666,21 +682,20 @@ private extension String {
 // MARK: - Buscar cada canción
 
 enum BuscadorImportar {
-    /// Primero lo que ya está en el iPhone; luego internet directo; si no se puede, la búsqueda del servidor.
-    static func buscar(_ t: TemaImportado, locales: [Cancion]) async -> (TemaImportado, Cancion?, [String: Any]?) {
-        if Task.isCancelled { return (t, nil, nil) }
+    /// Primero lo que ya está en el iPhone; luego internet directo (no hace falta el servidor).
+    static func buscar(_ t: TemaImportado, locales: [Cancion]) async -> (TemaImportado, Cancion?) {
+        if Task.isCancelled { return (t, nil) }
         let coincide: (Cancion) -> Bool = { CoincidenciaMusical.coincide($0, t.titulo, t.artista, t.segundos) }
-        if let c = locales.first(where: coincide) { return (t, c, nil) }
-        let (c, crudo) = await enInternet(t.titulo + " " + t.artista, coincide)
-        if c != nil { return (t, c, crudo) }
+        if let c = locales.first(where: coincide) { return (t, c) }
+        if let c = await enInternet(t.titulo + " " + t.artista, coincide) { return (t, c) }
         // «Canción - Artista» escrito al revés
         let invertida: (Cancion) -> Bool = { CoincidenciaMusical.coincide($0, t.artista, t.titulo, t.segundos) }
-        if t.segundos == nil, let c = locales.first(where: invertida) { return (t, c, nil) }
-        return (t, nil, nil)
+        if t.segundos == nil, let c = locales.first(where: invertida) { return (t, c) }
+        return (t, nil)
     }
 
     /// Segundo intento: sin exigir la duración y aceptando el primer resultado con el mismo título.
-    static func buscarFlexible(_ t: TemaImportado) async -> (Cancion?, [String: Any]?) {
+    static func buscarFlexible(_ t: TemaImportado) async -> Cancion? {
         let titulo = CoincidenciaMusical.normal(CoincidenciaMusical.titulo(t.titulo))
         let artista = CoincidenciaMusical.normal(CoincidenciaMusical.artista(t.artista))
         let parecida: (Cancion) -> Bool = { c in
@@ -688,22 +703,26 @@ enum BuscadorImportar {
             let a = CoincidenciaMusical.normal(c.artista)
             return (n == titulo || n.hasPrefix(titulo) || titulo.hasPrefix(n)) && (artista.isEmpty || a.contains(artista) || artista.contains(a))
         }
-        let (c, crudo) = await enInternet(t.titulo + " " + t.artista, parecida)
-        if c != nil { return (c, crudo) }
+        if let c = await enInternet(t.titulo + " " + t.artista, parecida) { return c }
         return await enInternet(t.titulo, parecida)
     }
 
-    private static func enInternet(_ q: String, _ filtro: (Cancion) -> Bool) async -> (Cancion?, [String: Any]?) {
-        if await BusquedaDirecta.estadoActual().disponible, let p = try? await BusquedaDirecta.buscar(q) {
-            for crudo in p.canciones {
-                if let c = BusquedaDirecta.comoBusqueda([crudo])?.canciones.first, filtro(c) { return (c, crudo) }
+    private static func enInternet(_ q: String, _ filtro: (Cancion) -> Bool) async -> Cancion? {
+        let directa = await BusquedaDirecta.paraImportar
+        if directa {
+            // Dos intentos: una consulta suelta puede fallar con muchas seguidas
+            for intento in 0..<2 {
+                if Task.isCancelled { return nil }
+                if let p = try? await BusquedaDirecta.buscar(q) {
+                    if let c = BusquedaDirecta.comoBusqueda(p.canciones)?.canciones.first(where: filtro) { return c }
+                    break
+                }
+                if intento == 0 { try? await Task.sleep(for: .milliseconds(700)) }
             }
         }
-        if await SinServidor.compartido.activo { return (nil, nil) }
-        if let r: BusquedaExterna = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: 30) {
-            return (r.canciones.first(where: filtro), nil)
-        }
-        return (nil, nil)
+        if await SinServidor.compartido.activo { return nil }
+        let r: BusquedaExterna? = try? await API.get("/api/externo/buscar?q=\(API.codificar(q))", tiempo: directa ? 8 : 30)
+        return r?.canciones.first(where: filtro)
     }
 }
 
@@ -721,7 +740,10 @@ enum LectorImportar {
 
     // Spotify: página pública del reproductor (embed) con los datos en __NEXT_DATA__
     static func spotify(_ texto: String) async throws -> (String, [TemaImportado]) {
-        guard let u = URL(string: texto.trimmingCharacters(in: .whitespacesAndNewlines)), u.host?.lowercased() == "open.spotify.com",
+        guard var u = URL(string: texto.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw URLError(.badURL) }
+        // Enlaces cortos (spotify.link): se sigue la redirección
+        if u.host?.lowercased() == "spotify.link", let r = try? await sesion.data(from: u).1, let final = r.url { u = final }
+        guard u.host?.lowercased() == "open.spotify.com",
               let tipo = u.pathComponents.dropLast().last, ["playlist", "album", "artist", "track"].contains(tipo),
               u.lastPathComponent.range(of: "^[a-zA-Z0-9]{22}$", options: .regularExpression) != nil,
               let url = URL(string: "https://open.spotify.com/embed/\(tipo)/\(u.lastPathComponent)") else { throw URLError(.badURL) }
@@ -736,6 +758,31 @@ enum LectorImportar {
             guard let titulo = (t["title"] ?? t["name"]) as? String, let artista = autor ?? (t["subtitle"] as? String), !artista.isEmpty else { return nil }
             return TemaImportado(titulo: titulo, artista: artista, segundos: (t["duration"] as? Double).map { $0 / 1000 })
         })
+    }
+
+    // YouTube Music: playlist, álbum, artista o una canción suelta, leídos directo (sin el servidor)
+    static func youtube(_ texto: String) async throws -> (String, [Cancion]) {
+        guard let c = URLComponents(string: texto.trimmingCharacters(in: .whitespacesAndNewlines)), let host = c.host?.lowercased(),
+              host.hasSuffix("youtube.com") || host == "youtu.be" else { throw URLError(.badURL) }
+        func dato(_ n: String) -> String? { c.queryItems?.first { $0.name == n }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+        let partes = c.path.split(separator: "/").map(String.init)
+        // Las listas «RD…» son radios que cambian a cada rato: si viene una canción, se importa la canción
+        if let l = dato("list"), !l.hasPrefix("RD") || dato("v") == nil {
+            return try await BusquedaDirecta.canciones(de: l.hasPrefix("VL") ? l : "VL" + l, tipo: .playlist)
+        }
+        if partes.count > 1, ["browse", "channel"].contains(partes[0]) {
+            let id = partes[1]
+            return try await BusquedaDirecta.canciones(de: id, tipo: id.hasPrefix("MPRE") ? .album : id.hasPrefix("UC") ? .artista : .playlist)
+        }
+        guard let v = dato("v") ?? (host == "youtu.be" ? partes.first : partes.count > 1 && partes[0] == "shorts" ? partes[1] : nil),
+              v.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+              let u = URL(string: "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + v) else { throw URLError(.badURL) }
+        let (d, _) = try await sesion.data(from: u)
+        guard let o = try JSONSerialization.jsonObject(with: d) as? Objeto, let titulo = o["title"] as? String else { throw URLError(.cannotParseResponse) }
+        let autor = (o["author_name"] as? String ?? "").replacingOccurrences(of: " - Topic", with: "")
+        guard let cancion = DirectoYT.cancion(videoId: v, titulo: titulo, artista: autor, album: "Single", duracion: 0,
+                                              portada: "https://i.ytimg.com/vi/\(v)/hqdefault.jpg") else { throw URLError(.cannotParseResponse) }
+        return (titulo, [cancion])
     }
 
     // Deezer: API pública (sin cuenta)

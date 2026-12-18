@@ -108,7 +108,26 @@ final class Biblioteca {
         favoritos.contains(id) || favoritos.contains(equivalencias[id] ?? id)
     }
 
+    /// Canciones importadas: quedan al momento en el iPhone; el servidor se entera ahora o cuando vuelva.
+    func guardarImportadas(_ canciones: [Cancion], meGusta: Bool) {
+        let nuevas = meGusta ? canciones.filter { !esFavorita($0.id) } : []
+        if !nuevas.isEmpty {
+            revisionFavoritos += 1
+            favoritos.formUnion(nuevas.map { equivalencias[$0.id] ?? $0.id })
+            let ids = Set(nuevas.map(\.id))
+            visibles = nuevas + visibles.filter { !ids.contains($0.id) }
+            if bajarFavoritos { Descargas.compartido.descargar(nuevas) }
+        }
+        SinServidor.compartido.encolar(registrar: canciones, meGusta: nuevas)
+        NotificationCenter.default.post(name: .bibliotecaCambio, object: nil)
+    }
+
     func agregarFavoritos(_ canciones: [Cancion]) async {
+        if SinServidor.compartido.activo {
+            guardarImportadas(canciones, meGusta: true)
+            Avisos.compartido.mostrar("Canciones agregadas a favoritos")
+            return
+        }
         let cuenta = Sesion.compartida.usuario?.id
         do {
             for cancion in canciones where !esFavorita(cancion.id) {

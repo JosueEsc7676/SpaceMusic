@@ -504,6 +504,7 @@ extension UIColor {
 // MARK: - Playlist
 
 struct PlaylistVista: View {
+    @State private var buscador = BuscadorLista()
     let id: Int
     /// Playlist de internet (id): la misma pantalla, solo para escuchar y descargar.
     var internet: String? = nil
@@ -619,10 +620,12 @@ struct PlaylistVista: View {
         let yo = Sesion.compartida.usuario?.nombreDisplay ?? Sesion.compartida.usuario?.username
         let datos = [p.publica ? "Pública" : "Privada", Formato.canciones(p.canciones.count), Formato.duracionLarga(p.duracionTotal),
                      actualizada.isEmpty ? "" : "Actualizada \(actualizada)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        let filas = Array(cs.enumerated()).filter { buscador.pasa($0.element) }
+        let buscando = buscador.buscando
         return ScrollView {
             VStack(spacing: 18) {
                 Encabezado(titulo: p.nombre, subtitulo: p.propia ? yo : nil, detalle: datos,
-                           canciones: cs, contexto: "playlist", conMenu: false) {
+                           canciones: cs, contexto: "playlist", conMenu: false, buscador: buscador) {
                     if let u = p.portadaUrl, !u.isEmpty {
                         ImagenRemota(ruta: u, icono: "music.note.list", pixeles: 1200).aspectRatio(1, contentMode: .fit)
                     } else {
@@ -637,15 +640,15 @@ struct PlaylistVista: View {
                     if let internet { BotonGuardarInternet(tipo: "playlist", ytId: internet, circular: false) }
                     if p.canciones.count > 1, let mix { BotonMix(mix: mix, canciones: p.canciones) }
                 }
-                if let d = p.descripcion, !d.isEmpty {
+                if !buscando, let d = p.descripcion, !d.isEmpty {
                     Text(d).font(.subheadline).foregroundStyle(Tema.secundario).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                 }
-                if !p.colaboradores.isEmpty {
+                if !buscando, !p.colaboradores.isEmpty {
                     Colaboradores(playlist: p, invitar: { invitandoColaborador = true }, quitar: { u in Task { await quitarColaborador(u) } },
                                   salir: { confirmarSalir = true })
                 }
-                if let mix, mix.activo, p.canciones.count > 1 {
+                if !buscando, let mix, mix.activo, p.canciones.count > 1 {
                     BarraMix(mix: mix, canciones: p.canciones) { nuevo in
                         if var q = playlist { q.canciones = nuevo; withAnimation { playlist = q } }
                     }
@@ -656,7 +659,8 @@ struct PlaylistVista: View {
                                 texto: "Agrega canciones desde el menú … de cualquier canción.")
                 } else {
                     LazyVStack(spacing: mix?.activo == true ? 4 : 10) {
-                        ForEach(Array(cs.enumerated()), id: \.element.id) { i, c in
+                        if filas.isEmpty { Text("Sin coincidencias en esta lista").foregroundStyle(Tema.secundario) }
+                        ForEach(filas, id: \.element.id) { i, c in
                             // Canción y transición en un solo bloque: cada una con su propia zona para tocar
                             VStack(spacing: 4) {
                             FilaCancion(cancion: c, mezcla: mix?.activo == true ? DatosMezcla(analisis: mix?.analisis[c.id], duracion: c.duracionSegundos) : nil) {
@@ -671,7 +675,7 @@ struct PlaylistVista: View {
                                     }
                                 }
                             }
-                            if let mix, mix.activo, i + 1 < p.canciones.count {
+                            if !buscando, let mix, mix.activo, i + 1 < p.canciones.count {
                                 TransicionMixFila(mix: mix, a: c, b: p.canciones[i + 1]) { transicionAbierta = IndiceMix(id: i) }
                                     .zIndex(1)
                             }
@@ -680,7 +684,7 @@ struct PlaylistVista: View {
                     }
                     .padding(.horizontal)
                 }
-                if p.propia, !recomendadas.isEmpty {
+                if !buscando, p.propia, !recomendadas.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Recomendadas para esta playlist").titulo()
                         ForEach(recomendadas) { c in
@@ -696,6 +700,7 @@ struct PlaylistVista: View {
             .padding(.bottom, 20)
         }
         .ignoresSafeArea(edges: .top)
+        .buscadorOculto(buscador, activo: !p.canciones.isEmpty)
         .refreshable { await cargar() }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -881,11 +886,12 @@ enum Fotos {
 
 struct GeneroVista: View {
     let nombre: String
+    @State private var buscador = BuscadorLista()
     var body: some View {
         Cargador(cargar: { () async throws -> GeneroDetalle in try await GenerosLocales.detalle(nombre) }) { g, recargar in
             ScrollView {
                 VStack(spacing: 22) {
-                    Encabezado(titulo: g.nombre, detalle: Formato.canciones(g.total), canciones: g.canciones, contexto: "genero") {
+                    Encabezado(titulo: g.nombre, detalle: Formato.canciones(g.total), canciones: g.canciones, contexto: "genero", buscador: buscador) {
                         Mosaico(rutas: Array(Set(g.canciones.compactMap(\.portadaUrl))).sorted().prefix(4).map { $0 }, radio: 0)
                     } extra: {
                         NavigationLink(value: Destino.mix(id: "genero:" + g.clave, titulo: "Mix de " + g.nombre)) {
@@ -908,27 +914,39 @@ struct GeneroVista: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Aleatorio de todo el género")
                     }
-                    if !g.artistas.isEmpty {
-                        Carrusel(titulo: "Artistas") { ForEach(g.artistas) { TarjetaArtista(artista: $0) } }
-                    }
-                    SeccionGenero(titulo: "Lo esencial", sub: "Lo más escuchado, con variedad de artistas", canciones: g.canciones)
-                    ForEach(Array(g.secciones.enumerated()), id: \.offset) { _, sc in
-                        SeccionGenero(titulo: sc.titulo, sub: sc.sub, canciones: sc.canciones)
+                    if buscador.buscando {
+                        ListaCanciones(canciones: unicas(g), contexto: "genero", buscador: buscador)
+                    } else {
+                        if !g.artistas.isEmpty {
+                            Carrusel(titulo: "Artistas") { ForEach(g.artistas) { TarjetaArtista(artista: $0) } }
+                        }
+                        SeccionGenero(titulo: "Lo esencial", sub: "Lo más escuchado, con variedad de artistas", canciones: g.canciones)
+                        ForEach(Array(g.secciones.enumerated()), id: \.offset) { _, sc in
+                            SeccionGenero(titulo: sc.titulo, sub: sc.sub, canciones: sc.canciones)
+                        }
                     }
                     if g.total > g.canciones.count { TodasDelGenero(clave: g.clave, total: g.total) }
                 }
                 .padding(.bottom, 20)
             }
             .ignoresSafeArea(edges: .top)
+            .buscadorOculto(buscador, activo: !g.canciones.isEmpty)
             .refreshable { await recargar() }
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Todas las canciones de la pantalla, sin repetir, para buscar en ellas.
+    private func unicas(_ g: GeneroDetalle) -> [Cancion] {
+        var vistos = Set<Int>()
+        return (g.canciones + g.secciones.flatMap(\.canciones)).filter { vistos.insert($0.id).inserted }
     }
 }
 
 struct MixVista: View {
     let id: String
     let titulo: String
+    @State private var buscador = BuscadorLista()
     @State private var version = 0
     @State private var guardando = false
     private var clave: String { version == 0 || id.hasPrefix("genero:") || id.hasPrefix("artista:") ? id : "aleatorio" }
@@ -938,12 +956,12 @@ struct MixVista: View {
             return try await API.get("/api/mixes/\(API.segmento(clave))?cantidad=40") }) { cs, recargar in
             ScrollView {
                 VStack(spacing: 22) {
-                    Encabezado(titulo: titulo, detalle: "Mix hecho para ti · \(Formato.canciones(cs.count))", canciones: cs, contexto: "mix") {
+                    Encabezado(titulo: titulo, detalle: "Mix hecho para ti · \(Formato.canciones(cs.count))", canciones: cs, contexto: "mix", buscador: buscador) {
                         Mosaico(rutas: Array(cs.compactMap(\.portadaUrl).prefix(4)), radio: 0)
                     } extra: {
                         EmptyView()
                     }
-                    Button("Guardar este mix como playlist") {
+                    if !buscador.buscando { Button("Guardar este mix como playlist") {
                         Task {
                             guard !guardando else { return }; guardando = true; defer { guardando = false }
                             do {
@@ -951,12 +969,13 @@ struct MixVista: View {
                                 Navegacion.compartida.ir(.playlist(nueva.id))
                             } catch { Avisos.compartido.error(error) }
                         }
-                    }.disabled(guardando || cs.isEmpty)
-                    ListaCanciones(canciones: cs, contexto: "mix")
+                    }.disabled(guardando || cs.isEmpty) }
+                    ListaCanciones(canciones: cs, contexto: "mix", buscador: buscador)
                 }
                 .padding(.bottom, 20)
             }
             .ignoresSafeArea(edges: .top)
+            .buscadorOculto(buscador, activo: !cs.isEmpty)
             .refreshable { await recargar() }
         }
         .id(version)
@@ -972,6 +991,7 @@ struct MixVista: View {
 // MARK: - Favoritos, historial y descargas
 
 struct FavoritosVista: View {
+    @State private var buscador = BuscadorLista()
     @State private var biblioteca = Biblioteca.compartida
     @AppStorage("orden-favoritos") private var orden = OrdenLista.original
 
@@ -980,7 +1000,7 @@ struct FavoritosVista: View {
         ScrollView {
             VStack(spacing: 18) {
                 Encabezado(titulo: "Me gusta", subtitulo: Sesion.compartida.usuario?.nombreDisplay ?? Sesion.compartida.usuario?.username,
-                           detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos", orden: $orden) {
+                           detalle: Formato.canciones(cs.count), canciones: cs, contexto: "favoritos", orden: $orden, buscador: buscador) {
                     ArteMeGusta()
                 } extra: {
                     EmptyView()
@@ -988,11 +1008,12 @@ struct FavoritosVista: View {
                 if cs.isEmpty {
                     EstadoVista(icono: "heart", titulo: "Aún no tienes favoritos", texto: "Toca el corazón en cualquier canción.")
                 }
-                ListaCanciones(canciones: cs, contexto: "favoritos")
+                ListaCanciones(canciones: cs, contexto: "favoritos", buscador: buscador)
             }
             .padding(.bottom, 20)
         }
         .ignoresSafeArea(edges: .top)
+        .buscadorOculto(buscador, activo: !cs.isEmpty)
         .refreshable { await biblioteca.cargar() }
         .task { await biblioteca.cargar() }
         .navigationBarTitleDisplayMode(.inline)
@@ -1000,22 +1021,25 @@ struct FavoritosVista: View {
 }
 
 struct HistorialVista: View {
+    @State private var filtro = ""
     var body: some View {
         Cargador(cargar: { () async throws -> [Cancion] in try await API.get("/api/usuario/recientes?limite=100") }) { cs, recargar in
             ScrollView {
-                PanelEscuchadas().padding(.top, 8)
+                if filtro.isEmpty { PanelEscuchadas().padding(.top, 8) }
                 if cs.isEmpty {
                     EstadoVista(icono: "clock", titulo: "Todavía no escuchas nada")
                 }
-                ListaCanciones(canciones: cs, contexto: "historial", enOrden: false).padding(.vertical)
+                ListaCanciones(canciones: cs, contexto: "historial", enOrden: false, filtro: filtro).padding(.vertical)
             }
             .refreshable { await recargar() }
         }
+        .searchable(text: $filtro, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Buscar en tu historial")
         .navigationTitle("Historial")
     }
 }
 
 struct DescargasVista: View {
+    @State private var filtro = ""
     @State private var descargas = Descargas.compartido
     @State private var espacio: Int64 = 0
     @State private var confirmar = false
@@ -1064,13 +1088,14 @@ struct DescargasVista: View {
                     EstadoVista(icono: "arrow.down.circle", titulo: "Sin descargas",
                                 texto: "Descarga canciones, álbumes o playlists para escucharlos sin conexión.")
                 } else {
-                    ListaCanciones(canciones: descargas.canciones, contexto: "descargas")
+                    ListaCanciones(canciones: descargas.canciones, contexto: "descargas", filtro: filtro)
                     Button("Borrar todas las descargas", role: .destructive) { confirmar = true }
                         .frame(maxWidth: .infinity).padding(.top)
                 }
             }
             .padding(.vertical)
         }
+        .searchable(text: $filtro, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Buscar en tus descargas")
         .navigationTitle("Descargas")
         .onAppear { espacio = descargas.espacio() }
         .onChange(of: descargas.canciones.count) { _, _ in espacio = descargas.espacio() }
@@ -1138,7 +1163,7 @@ struct TodosAlbumesVista: View {
                 ForEach(lista) { TarjetaAlbum(album: $0, ancho: 160) }
             }.padding()
         }
-        .searchable(text: $filtro, prompt: "Buscar álbumes")
+        .searchable(text: $filtro, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Buscar álbumes")
         .navigationTitle("Álbumes")
     }
 }
@@ -1151,7 +1176,7 @@ struct TodosArtistasVista: View {
                 ForEach(lista) { TarjetaArtista(artista: $0, ancho: 105) }
             }.padding()
         }
-        .searchable(text: $filtro, prompt: "Buscar artistas")
+        .searchable(text: $filtro, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Buscar artistas")
         .navigationTitle("Artistas")
     }
 }

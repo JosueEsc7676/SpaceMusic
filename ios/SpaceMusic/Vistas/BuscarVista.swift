@@ -677,6 +677,11 @@ enum BusquedaDirecta {
         return actual
     }
 
+    /// Para importar no se espera al servidor: vale lo último que se supo; si nunca contestó, se busca directo igual.
+    @MainActor static var paraImportar: Bool {
+        estado?.valor.disponible ?? (UserDefaults.standard.data(forKey: "estadoInternet") == nil || EstadoInternet.guardado.disponible)
+    }
+
     /// La música de internet está activada en el servidor para esta cuenta.
     @MainActor static func disponible() async -> Bool { await estadoActual().disponible }
 
@@ -1137,6 +1142,31 @@ struct FilasParaTi: View {
 
 
 extension BusquedaDirecta {
+    /// Nombre y canciones de una playlist (hasta 1000, por páginas de 100), un álbum o un artista, sin el servidor.
+    static func canciones(de id: String, tipo: TipoInternet) async throws -> (String, [Cancion]) {
+        struct Leida: Decodable { var nombre: String; var canciones: [Cancion] }
+        let pagina = try await pedir(["browseId": id], accion: "browse")
+        var filas: [[String: Any]] = []
+        var ficha = tipo == .playlist ? continuacion(pagina) : nil
+        while let f = ficha, filas.count < 900 {
+            try Task.checkCancellation()
+            guard let mas = try? await pedir(["continuation": f], accion: "browse") else { break }
+            let nuevas = CatalogoDirecto.objetos(mas, "musicResponsiveListItemRenderer")
+            if nuevas.isEmpty { break }
+            filas += nuevas.map { ["musicResponsiveListItemRenderer": $0] }
+            ficha = continuacion(mas)
+        }
+        let resto: [String: Any] = ["musicPlaylistShelfRenderer": ["contents": filas]]
+        let raiz: [Any] = [pagina, resto]
+        let datos = try CatalogoDirecto.convertir(raiz, tipo: tipo.rawValue, id: id, identificar: idExterno)
+        let l = try JSONDecoder().decode(Leida.self, from: datos)
+        return (l.nombre, l.canciones)
+    }
+
+    private static func continuacion(_ o: Any) -> String? {
+        CatalogoDirecto.objetos(o, "continuationCommand").last?["token"] as? String
+    }
+
     static func detalle<T: Decodable>(_ tipo: TipoInternet, id: String?, nombre: String, ruta: String) async throws -> T {
         let sinServidor = await MainActor.run { SinServidor.compartido.activo }
         if id == nil && !sinServidor {

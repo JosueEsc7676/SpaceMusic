@@ -1,3 +1,9 @@
+## iPhone 1.148 · Buscador oculto, barra en tres piezas e importar sin servidor (18/12/2026, Claude)
+
+- **Buscador de las listas** (playlist, Me gusta, mix, género e importadas): ya no ocupa sitio; aparece arriba al deslizar hacia abajo y se esconde al subir. Al buscar se recoge la portada. Historial, Descargas y los apartados de la Biblioteca usan el buscador del sistema, que también se esconde. Código en `Vistas/BuscadorLista.swift`.
+- **Barra minimizada en tres piezas**: círculo de la pestaña, mini reproductor (portada, título, artista y reproducir) y círculo de la lupa. Buscar es ahora una pestaña con rol de búsqueda (`pestanasConLupa`) y queda al final de la barra.
+- **Importar sin el servidor**: YouTube Music (playlist, álbum, artista o canción; hasta 1000) se lee directo; Spotify, Deezer, Apple Music, archivos y listas escritas ya no esperan al servidor para buscar. Las canciones y los Me gusta se guardan al momento y se mandan al servidor cuando vuelve (`SinServidor.encolar`, pendiente «registrar»).
+
 ## iPhone 1.147 · Playlists y Me gusta con cabecera nueva, descarga en un botón y biblioteca por apartados (17/12/2026, Claude)
 
 - **Playlists, Me gusta, mixes, géneros y listas importadas** con la distribución de Apple Music (solo la distribución: el corazón sigue en blanco y negro): portada de borde a borde que se funde con el fondo, nombre, autor y datos centrados («Actualizada hace…» en playlists) y tres botones: aleatorio, **Reproducir** y descarga. Arriba a la derecha, compartir (playlists) y «…».

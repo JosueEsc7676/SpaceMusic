@@ -419,6 +419,8 @@ struct Encabezado<Arte: View, Extra: View>: View {
     /// false cuando la pantalla ya trae su propio menú «…» (playlist): así hay un solo menú.
     var conMenu = true
     var orden: Binding<OrdenLista>? = nil
+    /// Buscador oculto de la lista: al buscar, la portada y los botones se recogen.
+    var buscador: BuscadorLista? = nil
     @ViewBuilder var arte: () -> Arte
     /// Botones propios de la pantalla, en una segunda fila.
     @ViewBuilder var extra: () -> Extra
@@ -427,48 +429,53 @@ struct Encabezado<Arte: View, Extra: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            arte()
-                .frame(maxWidth: .infinity)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .black.opacity(0.35), location: 0.86),
-                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .accessibilityHidden(true)
-            VStack(spacing: 4) {
-                Text(titulo).font(.title2.weight(.bold)).multilineTextAlignment(.center)
-                    .shadow(color: .black.opacity(0.4), radius: 6)
-                if let subtitulo, !subtitulo.isEmpty { Text(subtitulo).font(.title3).foregroundStyle(.white.opacity(0.9)) }
-                if let detalle {
-                    Text(detalle).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.65)).multilineTextAlignment(.center)
-                }
-                HStack(spacing: 16) {
-                    Button {
-                        Reproductor.compartido.reproducir(canciones, contexto: contexto, mezclar: true)
-                    } label: {
-                        Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 56, height: 56)
-                            .background(.ultraThinMaterial, in: Circle())
+            if buscador?.buscando == true {
+                Color.clear.frame(height: BuscadorLista.altoArriba)
+            } else {
+                arte()
+                    .frame(maxWidth: .infinity)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.66), .init(color: .black.opacity(0.35), location: 0.86),
+                                                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .accessibilityHidden(true)
+                VStack(spacing: 4) {
+                    Text(titulo).font(.title2.weight(.bold)).multilineTextAlignment(.center)
+                        .shadow(color: .black.opacity(0.4), radius: 6)
+                    if let subtitulo, !subtitulo.isEmpty { Text(subtitulo).font(.title3).foregroundStyle(.white.opacity(0.9)) }
+                    if let detalle {
+                        Text(detalle).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.65)).multilineTextAlignment(.center)
                     }
-                    .accessibilityLabel("Aleatorio")
-                    .disabled(canciones.isEmpty)
-                    Button {
-                        Reproductor.compartido.reproducir(canciones, contexto: contexto)
-                    } label: {
-                        Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
-                            .lineLimit(1).fixedSize()
-                            .padding(.horizontal, 32).frame(height: 56).background(.white, in: Capsule())
+                    HStack(spacing: 16) {
+                        Button {
+                            Reproductor.compartido.reproducir(canciones, contexto: contexto, mezclar: true)
+                        } label: {
+                            Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 56, height: 56)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("Aleatorio")
+                        .disabled(canciones.isEmpty)
+                        Button {
+                            Reproductor.compartido.reproducir(canciones, contexto: contexto)
+                        } label: {
+                            Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
+                                .lineLimit(1).fixedSize()
+                                .padding(.horizontal, 32).frame(height: 56).background(.white, in: Capsule())
+                        }
+                        .disabled(canciones.isEmpty)
+                        BotonDescarga(canciones: canciones, favoritos: esMeGusta)
                     }
-                    .disabled(canciones.isEmpty)
-                    BotonDescarga(canciones: canciones, favoritos: esMeGusta)
+                    .buttonStyle(.plain)
+                    .padding(.top, 14)
+                    EstadoDescarga(canciones: canciones, favoritos: esMeGusta).padding(.top, 8)
+                    if Extra.self != EmptyView.self {
+                        HStack(spacing: 10) { extra() }.padding(.top, 12)
+                    }
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 14)
-                EstadoDescarga(canciones: canciones, favoritos: esMeGusta).padding(.top, 8)
-                if Extra.self != EmptyView.self {
-                    HStack(spacing: 10) { extra() }.padding(.top, 12)
-                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20)
+                .padding(.top, -72)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .padding(.top, -72)
         }
+        .background(alignment: .top) { if buscador != nil { SensorTiron() } }
         .toolbar {
             if conMenu {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -546,31 +553,21 @@ struct ListaCanciones: View {
     var mostrarPortada = true
     /// Si es false, al tocar una canción suena sola y sigue la radio.
     var enOrden = true
-    @State private var filtro = ""
+    /// Buscador oculto de la pantalla, o el texto del buscador del sistema.
+    var buscador: BuscadorLista? = nil
+    var filtro = ""
 
+    private var consulta: String { buscador?.consulta ?? filtro.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var visibles: [(offset: Int, element: Cancion)] {
-        let consulta = filtro.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = consulta
         return Array(canciones.enumerated()).filter { fila in
-            consulta.isEmpty || (fila.element.nombre + " " + fila.element.artista + " " + fila.element.album)
-                .range(of: consulta, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            BuscadorLista.pasa(q, fila.element.nombre + " " + fila.element.artista + " " + fila.element.album)
         }
     }
 
     var body: some View {
         LazyVStack(spacing: 10) {
-            if canciones.count > 15 && contexto != "album" {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Tema.secundario)
-                    TextField("Buscar en esta lista", text: $filtro).autocorrectionDisabled()
-                    if !filtro.isEmpty {
-                        Button { filtro = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Tema.secundario) }
-                            .buttonStyle(.plain).accessibilityLabel("Borrar búsqueda")
-                    }
-                }
-                .font(.subheadline).padding(.horizontal, 12).frame(height: 38)
-                .background(Tema.tarjeta, in: Capsule())
-            }
-            if visibles.isEmpty, !filtro.isEmpty { Text("Sin coincidencias en esta lista").foregroundStyle(Tema.secundario) }
+            if visibles.isEmpty, !consulta.isEmpty { Text("Sin coincidencias en esta lista").foregroundStyle(Tema.secundario) }
             ForEach(visibles, id: \.element.id) { i, c in
                 FilaCancion(cancion: c, numero: numerada ? (c.numeroPista ?? i + 1) : nil, mostrarPortada: mostrarPortada) {
                     if enOrden {

@@ -59,12 +59,10 @@ struct MiniReproductorCristal: View {
                         PortadaSuave(ruta: c.portadaUrl, tamano: compacto ? 26 : 34, radio: compacto ? 5 : 7)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(c.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            if !compacto {
-                                if let d = r.remoto {
-                                    Label("En \(d.nombre)", systemImage: "hifispeaker.fill").font(.caption).lineLimit(1)
-                                } else {
-                                    Text(c.artista).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
+                            if let d = r.remoto {
+                                Label("En \(d.nombre)", systemImage: "hifispeaker.fill").font(.caption).lineLimit(1)
+                            } else {
+                                Text(c.artista).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,16 +92,12 @@ struct MiniReproductorCristal: View {
                     .contentTransition(.symbolEffect(.replace))
                 }
                 .accessibilityLabel(r.sonando ? "Pausar" : "Reproducir")
-                Button { r.siguiente() } label: {
-                    Image(systemName: "forward.fill").frame(width: 32, height: 36)
-                }
-                .accessibilityLabel("Siguiente")
-                // Barra minimizada (al deslizar): la lupa sale junto al reproductor, como en Apple Music
-                if compacto {
-                    Button { Navegacion.compartida.pestana = .buscar } label: {
-                        Image(systemName: "magnifyingglass").font(.body.weight(.semibold)).frame(width: 34, height: 36)
+                // Barra minimizada: solo reproducir, como en Apple Music (la lupa va en su propio círculo)
+                if !compacto {
+                    Button { r.siguiente() } label: {
+                        Image(systemName: "forward.fill").frame(width: 32, height: 36)
                     }
-                    .accessibilityLabel("Buscar")
+                    .accessibilityLabel("Siguiente")
                 }
             }
             .buttonStyle(.plain)

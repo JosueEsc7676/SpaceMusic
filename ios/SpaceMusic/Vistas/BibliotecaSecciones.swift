@@ -133,6 +133,9 @@ struct SeccionBibliotecaVista: View {
     @State private var contenido = ContenidoBiblioteca.compartido
     @State private var biblioteca = Biblioteca.compartida
     @State private var creando = false
+    @State private var filtro = ""
+
+    private func pasa(_ t: String) -> Bool { BuscadorLista.pasa(filtro, t) }
 
     var body: some View {
         List {
@@ -144,6 +147,7 @@ struct SeccionBibliotecaVista: View {
             }
         }
         .listStyle(.plain)
+        .modifier(BuscadorSeccion(texto: $filtro, activo: seccion != .importadas, pista: "Buscar en " + titulo.lowercased()))
         .navigationTitle(titulo)
         .toolbar {
             if seccion == .playlists {
@@ -168,12 +172,12 @@ struct SeccionBibliotecaVista: View {
     }
 
     @ViewBuilder private var playlists: some View {
-        ForEach(biblioteca.playlists) { FilaPlaylist(playlist: $0) }
+        ForEach(biblioteca.playlists.filter { pasa($0.nombre) }) { FilaPlaylist(playlist: $0) }
         if !contenido.guardadas.isEmpty {
-            Section("Guardadas") { ForEach(contenido.guardadas) { FilaPlaylist(playlist: $0) } }
+            Section("Guardadas") { ForEach(contenido.guardadas.filter { pasa($0.nombre) }) { FilaPlaylist(playlist: $0) } }
         }
         if !contenido.internet.playlists.isEmpty {
-            Section("De internet") { ForEach(contenido.internet.playlists) { FilaInternet(guardada: $0) } }
+            Section("De internet") { ForEach(contenido.internet.playlists.filter { pasa($0.nombre) }) { FilaInternet(guardada: $0) } }
         }
         if biblioteca.playlists.isEmpty && contenido.guardadas.isEmpty && contenido.internet.playlists.isEmpty {
             vacio("music.note.list", "Aún no tienes playlists", "Toca + para crear la primera.")
@@ -181,7 +185,7 @@ struct SeccionBibliotecaVista: View {
     }
 
     @ViewBuilder private var albumes: some View {
-        ForEach(contenido.albumes) { a in
+        ForEach(contenido.albumes.filter { pasa($0.nombre + " " + $0.artista) }) { a in
             NavigationLink(value: Destino.album(a.nombre)) {
                 HStack(spacing: 12) {
                     Portada(ruta: a.portadaUrl, tamano: 56, radio: 8, icono: "square.stack")
@@ -193,7 +197,7 @@ struct SeccionBibliotecaVista: View {
             }
         }
         if !contenido.internet.albumes.isEmpty {
-            Section("De internet") { ForEach(contenido.internet.albumes) { FilaInternet(guardada: $0) } }
+            Section("De internet") { ForEach(contenido.internet.albumes.filter { pasa($0.nombre + " " + $0.detalle) }) { FilaInternet(guardada: $0) } }
         }
         if contenido.albumes.isEmpty && contenido.internet.albumes.isEmpty {
             vacio("square.stack", "Aún no guardas álbumes", "Toca + en la página de un álbum.")
@@ -201,7 +205,7 @@ struct SeccionBibliotecaVista: View {
     }
 
     @ViewBuilder private var artistas: some View {
-        ForEach(contenido.internet.artistas) { FilaInternet(guardada: $0) }
+        ForEach(contenido.internet.artistas.filter { pasa($0.nombre) }) { FilaInternet(guardada: $0) }
         if contenido.internet.artistas.isEmpty {
             vacio("music.mic", "Aún no sigues artistas", "Toca «Seguir» en la página de un artista.")
         }
@@ -210,5 +214,19 @@ struct SeccionBibliotecaVista: View {
     private func vacio(_ icono: String, _ t: String, _ d: String) -> some View {
         EstadoVista(icono: icono, titulo: t, texto: d).frame(maxWidth: .infinity)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+}
+
+/// Buscador del sistema bajo el título, escondido hasta deslizar hacia abajo.
+private struct BuscadorSeccion: ViewModifier {
+    @Binding var texto: String
+    let activo: Bool
+    let pista: String
+    func body(content: Content) -> some View {
+        if activo {
+            content.searchable(text: $texto, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text(pista))
+        } else {
+            content
+        }
     }
 }
