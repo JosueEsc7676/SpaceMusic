@@ -721,7 +721,7 @@ final class Reproductor {
         let decodificador = JSONDecoder()
         decodificador.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         var estado: EstadoGuardado?
-        if let url = CopiaLocal.archivo("reproductor"), let datos = try? Data(contentsOf: url),
+        if let datos = CopiaLocal.leer(CopiaLocal.archivo("reproductor")),
            let e = try? decodificador.decode(EstadoGuardado.self, from: datos), e.cola.indices.contains(e.indice) { estado = e }
         let ultima = (UserDefaults.standard.data(forKey: "reproductor.ultima")).flatMap { try? JSONDecoder().decode(Cancion.self, from: $0) }
         let tiempoUltima = UserDefaults.standard.double(forKey: "reproductor.ultimaTiempo")
@@ -889,7 +889,7 @@ final class Reproductor {
         intencionSonar = false
         registrarEscucha()
         programarSueno(minutos: nil)
-        if let url = CopiaLocal.archivo("reproductor") { try? FileManager.default.removeItem(at: url) }
+        CopiaLocal.quitar(CopiaLocal.archivo("reproductor"))
         jugador.pause()
         jugador.removeAllItems()
         itemActual = nil

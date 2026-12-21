@@ -88,7 +88,7 @@ final class Importaciones {
     func cargar() {
         guard let archivo, cargadaPara != archivo else { return }
         cargadaPara = archivo
-        if let d = try? Data(contentsOf: archivo), let l = try? JSONDecoder().decode([ListaImportada].self, from: d) { listas = l } else { listas = [] }
+        if let d = CopiaLocal.leer(archivo), let l = try? JSONDecoder().decode([ListaImportada].self, from: d) { listas = l } else { listas = [] }
     }
 
     func guardar(_ nueva: ListaImportada) {

@@ -19,11 +19,38 @@ enum CopiaLocal {
         SHA256.hash(data: Data(valor.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     static func archivo(_ clave: String) -> URL? { carpeta()?.appendingPathComponent(huella(clave) + ".json") }
+    /// Las copias viven en la base SQLite (BaseLocal); la «dirección» de cada una solo sirve de clave
+    /// (servidor/cuenta/huella). Las que quedaban como archivo se pasan a la base la primera vez que se leen.
+    static func clave(_ url: URL) -> String {
+        let p = url.pathComponents
+        if let i = p.lastIndex(of: "Copias") { return p[(i + 1)...].joined(separator: "/") }
+        return url.lastPathComponent
+    }
     static func guardar(_ datos: Data, en url: URL?) {
         guard let url else { return }
-        try? datos.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        BaseLocal.compartida.guardar(datos, clave: clave(url))
     }
-    static func borrar() { if let url = carpeta() { try? FileManager.default.removeItem(at: url) } }
+    static func leer(_ url: URL?) -> Data? { leerConFecha(url)?.datos }
+    /// La copia y cuándo llegó (para saber si es reciente).
+    static func leerConFecha(_ url: URL?) -> (datos: Data, fecha: Date)? {
+        guard let url else { return nil }
+        if let r = BaseLocal.compartida.leer(clave(url)) { return r }
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let fecha = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+        BaseLocal.compartida.guardar(d, clave: clave(url))
+        try? FileManager.default.removeItem(at: url)
+        return (d, fecha)
+    }
+    static func quitar(_ url: URL?) {
+        guard let url else { return }
+        BaseLocal.compartida.quitar(clave(url))
+        try? FileManager.default.removeItem(at: url)
+    }
+    static func borrar() {
+        guard let url = carpeta() else { return }
+        BaseLocal.compartida.quitarPrefijo(clave(url) + "/")
+        try? FileManager.default.removeItem(at: url)
+    }
     static func admite(_ ruta: String) -> Bool {
         ruta.hasPrefix("/api/generos") || ruta.hasPrefix("/api/mixes/") || ruta.hasPrefix("/api/shuffle/diario") ||
         ruta == "/api/gustos/opciones" || ruta == "/api/externo/para-ti" || ruta == "/api/externo/guardadas" ||

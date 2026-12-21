@@ -86,6 +86,9 @@ struct AjustesReproduccion: View {
     @State private var audio = ProcesadorAudio.compartido
     @State private var descargas = Descargas.compartido
     @AppStorage("acento") private var acento = Tema.acentoPorDefecto
+    @AppStorage("tema") private var tema = "noche"
+    @AppStorage("iconosColor") private var iconosColor = false
+    @AppStorage("buscador") private var buscador = "barra"
     @State private var guardar = Descargas.compartido.guardarAlEscuchar
     @AppStorage("calidadAudio") private var calidad = "auto"
     @AppStorage("calidadDescargas") private var calidadDescargas = "alta"
@@ -147,6 +150,46 @@ struct AjustesReproduccion: View {
                 }
             }
             .padding(.vertical, 4)
+        }
+        // Tema: cinco estilos con una vista previa (fondo, brillo y tarjetas)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tema")
+            HStack(spacing: 10) {
+                ForEach(Tema.temas, id: \.id) { t in
+                    Button { tema = t.id } label: {
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.fondo)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(RadialGradient(colors: [t.halo.opacity(t.id == "noche" ? 0.12 : 0.5), .clear], center: .top, startRadius: 0, endRadius: 60))
+                                VStack(spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 3).fill(t.elevado.opacity(0.9)).frame(height: 7)
+                                    RoundedRectangle(cornerRadius: 5).fill(Tema.celeste.opacity(0.8)).frame(height: 10)
+                                }
+                                .padding(5)
+                            }
+                            .aspectRatio(0.62, contentMode: .fit)
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tema == t.id ? Tema.celeste : Color.white.opacity(0.14), lineWidth: tema == t.id ? 2.5 : 1))
+                            Text(t.nombre).font(.caption2.weight(.semibold)).foregroundStyle(tema == t.id ? Tema.celeste : Tema.secundario)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tema \(t.nombre)")
+                    .accessibilityAddTraits(tema == t.id ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        Toggle(isOn: $iconosColor) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Iconos de la barra en color")
+                Text("Usan el color de la app en vez de blanco").font(.caption).foregroundStyle(Tema.secundario)
+            }
+        }
+        Picker("Buscador", selection: $buscador) {
+            Text("En la barra de abajo").tag("barra")
+            Text("Siempre separado a la derecha").tag("separado")
+            Text("Arriba de la pantalla").tag("arriba")
         }
     }
 }

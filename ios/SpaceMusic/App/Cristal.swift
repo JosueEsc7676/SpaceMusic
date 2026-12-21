@@ -40,6 +40,23 @@ extension View {
     }
 }
 
+/// Si la barra de pestañas está minimizada (el usuario desliza hacia abajo): entonces la lupa sale a su propio círculo.
+@Observable
+final class EstadoBarra {
+    static let compartido = EstadoBarra()
+    var minimizada = false
+    private var pendiente: Task<Void, Never>?
+
+    /// Con una pequeña espera, para no rehacer la barra varias veces durante un mismo gesto.
+    func fijar(_ si: Bool) {
+        pendiente?.cancel()
+        pendiente = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(si ? 60 : 120))
+            if !Task.isCancelled, minimizada != si { withAnimation(.smooth(duration: 0.3)) { minimizada = si } }
+        }
+    }
+}
+
 /// Mini reproductor dentro del accesorio de la barra de pestañas (iOS 26). El sistema le pone el vidrio;
 /// cuando la barra se encoge al desplazar, se muestra en una sola línea.
 @available(iOS 26, *)
@@ -116,6 +133,8 @@ struct MiniReproductorCristal: View {
             }
             .animation(.easeInOut(duration: 0.4), value: r.mezclando != nil)
             .sheet(isPresented: $dispositivos) { DispositivosVista() }
+            .onChange(of: compacto, initial: true) { _, si in EstadoBarra.compartido.fijar(si) }
+            .onDisappear { EstadoBarra.compartido.fijar(false) }
             .gesture(DragGesture(minimumDistance: 20).onEnded { g in
                 if g.translation.width < -60 { r.siguiente() }
                 else if g.translation.width > 60 { r.anterior() }

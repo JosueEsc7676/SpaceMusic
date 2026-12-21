@@ -1,3 +1,11 @@
+## iPhone 1.150 · SQLite, barra como la web, Mensajes nuevos y 5 temas (20/12/2026, Claude)
+
+- **SQLite** (`Red/BaseLocal.swift`): las copias de cada pantalla y lo guardado por la app (reproductor, letras, créditos, importaciones) viven en `spacemusic.db` con su fecha, en vez de cientos de archivos. Las copias viejas se pasan solas a la base la primera vez que se leen; máximo ~60 MB (se borran primero las más viejas). `CopiaLocal.leer/guardar/quitar` siguen siendo la única puerta.
+- **Barra como en la web** (iOS 26): la lupa va dentro de la barra; solo mientras deslizas hacia abajo (barra minimizada) se aparta a su propio círculo, y al subir vuelve. `EstadoBarra` (en `Cristal.swift`) sabe si la barra está minimizada y Buscar tiene el rol de búsqueda solo entonces.
+- **Mensajes**: la foto del amigo centrada arriba con su nombre, SyncPlay y opciones juntos en una cápsula a la derecha, halo del color de la app y burbujas con degradado (las tuyas) o de cristal (las del amigo).
+- **Personalización** (Ajustes → Reproducción, audio y diseño): 5 temas (Noche, Océano, Aurora, Bosque y Atardecer; fondo y brillo de color, iOS 18+), iconos de la barra en color y posición del buscador (en la barra, siempre separado o arriba de las pantallas).
+- No probado en un iPhone real todavía.
+
 ## iPhone 1.149 · Buscador oculto, barra en tres piezas e importar sin servidor (17/12/2026, Claude)
 
 - **Buscador de las listas** (playlist, Me gusta, mix, género e importadas): ya no ocupa sitio; aparece arriba al deslizar hacia abajo y se esconde al subir. Al buscar se recoge la portada. Historial, Descargas y los apartados de la Biblioteca usan el buscador del sistema, que también se esconde. Código en `Vistas/BuscadorLista.swift`.

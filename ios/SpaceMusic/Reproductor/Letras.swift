@@ -229,7 +229,7 @@ enum LetraDirecta {
         CopiaLocal.archivo("letra-directa-\(c.id)-\(c.artista)-\(c.nombre)")
     }
     static func copia(_ c: Cancion) -> Letra? {
-        guard let url = archivo(c), let datos = try? Data(contentsOf: url) else { return nil }
+        guard let datos = CopiaLocal.leer(archivo(c)) else { return nil }
         return try? JSONDecoder().decode(Letra.self, from: datos)
     }
 

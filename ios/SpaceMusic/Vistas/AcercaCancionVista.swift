@@ -292,7 +292,7 @@ extension CreditosCancion {
 
     static func directos(_ c: Cancion) async -> CreditosCancion? {
         let archivo = CopiaLocal.archivo("creditos-directos-\(c.id)")
-        if let archivo, let datos = try? Data(contentsOf: archivo),
+        if let datos = CopiaLocal.leer(archivo),
            let copia = try? JSONDecoder().decode(CreditosCancion.self, from: datos) { return copia }
         var url = URLComponents(string:"https://api.deezer.com/search")!
         url.queryItems = [URLQueryItem(name:"q",value:CoincidenciaMusical.artista(c.artista) + " " + CoincidenciaMusical.titulo(c.nombre)), URLQueryItem(name:"limit",value:"12")]

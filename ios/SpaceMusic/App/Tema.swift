@@ -1,9 +1,41 @@
 import SwiftUI
 
 /// Colores de SpaceMusic (los mismos de la web: fondo negro y aurora lila/celeste/rosa).
+extension View {
+    /// Fondo del tema elegido detrás de cada pantalla (iOS 18+; en iOS 17 queda el negro de siempre).
+    @ViewBuilder
+    func fondoTema() -> some View {
+        if #available(iOS 18, *), Tema.temaGuardado != "noche" {
+            self.containerBackground(for: .navigation) {
+                ZStack {
+                    Tema.fondo
+                    RadialGradient(colors: [Tema.temaActual.halo.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 520)
+                }
+                .ignoresSafeArea()
+            }
+        } else {
+            self
+        }
+    }
+}
+
 enum Tema {
-    static let fondo = Color.black
-    static let elevado = Color(red: 0.043, green: 0.043, blue: 0.055)
+    /// Fondo del tema elegido (Ajustes → Apariencia → Tema). «Noche» es el negro de siempre.
+    static var fondo: Color { temaActual.fondo }
+    static var elevado: Color { temaActual.elevado }
+    /// Los cinco temas (los mismos de la web): fondo, superficie y el brillo de color de arriba.
+    struct Estilo { let id: String; let nombre: String; let fondo: Color; let elevado: Color; let halo: Color }
+    static let temas: [Estilo] = [
+        Estilo(id: "noche", nombre: "Noche", fondo: .black, elevado: Color(red: 0.043, green: 0.043, blue: 0.055), halo: .white),
+        Estilo(id: "oceano", nombre: "Océano", fondo: Color(red: 0.012, green: 0.031, blue: 0.059), elevado: Color(red: 0.055, green: 0.102, blue: 0.165), halo: Color(red: 0.25, green: 0.61, blue: 1.0)),
+        Estilo(id: "aurora", nombre: "Aurora", fondo: Color(red: 0.027, green: 0.016, blue: 0.059), elevado: Color(red: 0.090, green: 0.067, blue: 0.149), halo: Color(red: 0.63, green: 0.43, blue: 1.0)),
+        Estilo(id: "bosque", nombre: "Bosque", fondo: Color(red: 0.012, green: 0.039, blue: 0.024), elevado: Color(red: 0.055, green: 0.114, blue: 0.082), halo: Color(red: 0.24, green: 0.78, blue: 0.51)),
+        Estilo(id: "atardecer", nombre: "Atardecer", fondo: Color(red: 0.051, green: 0.020, blue: 0.016), elevado: Color(red: 0.133, green: 0.071, blue: 0.055), halo: Color(red: 1.0, green: 0.50, blue: 0.28)),
+    ]
+    static var temaGuardado: String { UserDefaults.standard.string(forKey: "tema") ?? "noche" }
+    static var temaActual: Estilo { temas.first { $0.id == temaGuardado } ?? temas[0] }
+    /// Iconos de la barra de pestañas con el color de la app (en vez de blanco).
+    static var iconosColor: Bool { UserDefaults.standard.bool(forKey: "iconosColor") }
     static let tarjeta = Color.white.opacity(0.06)
     static let linea = Color.white.opacity(0.08)
     static let texto = Color(red: 0.98, green: 0.98, blue: 0.98)

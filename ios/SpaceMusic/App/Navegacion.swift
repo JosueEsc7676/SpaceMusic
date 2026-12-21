@@ -213,7 +213,7 @@ struct VistaDestino: View {
 extension View {
     func destinos() -> some View {
         // .editor: el botón Atrás muestra solo la flecha (antes salía, por ejemplo, «‹ Buenos días»).
-        navigationDestination(for: Destino.self) { VistaDestino(destino: $0).toolbarRole(.editor) }
+        navigationDestination(for: Destino.self) { VistaDestino(destino: $0).toolbarRole(.editor).fondoTema() }
     }
 }
 

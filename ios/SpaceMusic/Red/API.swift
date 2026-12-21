@@ -38,8 +38,7 @@ enum API {
 
     /// La última respuesta guardada en el iPhone (para pintar la pantalla al instante mientras llega la nueva).
     static func copiaGuardada<T: Decodable>(_ ruta: String) -> T? {
-        guard let u = url(ruta), CopiaLocal.admite(u.path), let f = CopiaLocal.archivo(u.absoluteString),
-              let d = try? Data(contentsOf: f) else { return nil }
+        guard let u = url(ruta), CopiaLocal.admite(u.path), let d = CopiaLocal.leer(CopiaLocal.archivo(u.absoluteString)) else { return nil }
         return try? JSONDecoder().decode(T.self, from: d)
     }
 
@@ -152,13 +151,13 @@ enum API {
         let ruta = r.url?.path ?? ""
         let copia = r.httpMethod == "GET" && CopiaLocal.admite(ruta) ? CopiaLocal.archivo(r.url?.absoluteString ?? ruta) : nil
         let sinRed = await MainActor.run { !Conexion.compartida.disponible }
-        if sinRed, let copia, let datos = try? Data(contentsOf: copia), let valor = try? JSONDecoder().decode(T.self, from: datos) {
+        if sinRed, let datos = CopiaLocal.leer(copia), let valor = try? JSONDecoder().decode(T.self, from: datos) {
             await MainActor.run { Conexion.compartida.mostrandoCopia = true }
             return valor
         }
         // Servidor caído: se responde al instante con la copia (o se falla) en vez de esperar a que venza el tiempo
         if await MainActor.run(body: { SinServidor.compartido.activo }) {
-            if let copia, let datos = try? Data(contentsOf: copia), let valor = try? JSONDecoder().decode(T.self, from: datos) { return valor }
+            if let datos = CopiaLocal.leer(copia), let valor = try? JSONDecoder().decode(T.self, from: datos) { return valor }
             throw ErrorAPI(mensaje: "El servidor no responde", estado: 0)
         }
         do {
@@ -182,7 +181,7 @@ enum API {
             return valor
         } catch let error as ErrorAPI where [0, 502, 503, 504].contains(error.estado) {
             await MainActor.run { SinServidor.compartido.servidorNoResponde() }
-            guard let copia, let datos = try? Data(contentsOf: copia),
+            guard let datos = CopiaLocal.leer(copia),
                   let valor = try? JSONDecoder().decode(T.self, from: datos) else { throw error }
             Task { @MainActor in Conexion.compartida.mostrandoCopia = true }
             return valor

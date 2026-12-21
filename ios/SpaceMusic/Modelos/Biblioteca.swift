@@ -61,7 +61,7 @@ final class Biblioteca {
         let anteriores = favoritos
         let enCurso = favoritosPendientes
         if equivalencias.isEmpty, let archivo = CopiaLocal.archivo("enlaces-favoritos"),
-           let datos = try? Data(contentsOf: archivo), let mapa = try? JSONDecoder().decode([Int:Int].self, from: datos) { equivalencias = mapa }
+           let datos = CopiaLocal.leer(archivo), let mapa = try? JSONDecoder().decode([Int:Int].self, from: datos) { equivalencias = mapa }
         if visibles.isEmpty, let copia: [Cancion] = API.copiaGuardada("/api/usuario/favoritos"),
            let lista = try? SinServidor.compartido.ajustarFavoritos(copia) { mostrar(lista) }
         async let lista: [Cancion]? = try? API.get("/api/usuario/favoritos")

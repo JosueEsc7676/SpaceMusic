@@ -1192,7 +1192,7 @@ extension BusquedaDirecta {
             return modelo
         } catch {
             try Task.checkCancellation()
-            if let copia, let d = try? Data(contentsOf: copia), let x = try? JSONDecoder().decode(T.self, from: d) { return x }
+            if let d = CopiaLocal.leer(copia), let x = try? JSONDecoder().decode(T.self, from: d) { return x }
             if let x: T = API.copiaGuardada(ruta) { return x }
             if id != nil && !sinServidor { return try await API.get(ruta, tiempo: 8) }
             throw ErrorAPI(mensaje:"No se pudo cargar esta colección. Revisa tu conexión a internet.",estado:0)

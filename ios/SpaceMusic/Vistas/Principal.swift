@@ -8,6 +8,14 @@ struct Principal: View {
     @State private var avisos = Avisos.compartido
     @State private var conexion = Conexion.compartida
     @State private var altoBarra: CGFloat = 0
+    @State private var barra = EstadoBarra.compartido
+    /// Dónde va la lupa (Ajustes → Apariencia): en la barra, siempre separada o arriba de las pantallas.
+    private let buscador = UserDefaults.standard.string(forKey: "buscador") ?? "barra"
+
+    init() {
+        // Iconos de la barra en color (diseño clásico; en el de vidrio el sistema usa el color de la app al elegir)
+        if Tema.iconosColor { UITabBar.appearance().unselectedItemTintColor = UIColor(Tema.celeste).withAlphaComponent(0.55) }
+    }
 
     var body: some View {
         conCristal
@@ -40,9 +48,11 @@ struct Principal: View {
             pila(.inicio) { InicioVista() }
                 .tabItem { Label("Inicio", systemImage: "house.fill") }
                 .tag(Pestana.inicio)
-            pila(.buscar) { BuscarVista() }
-                .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
-                .tag(Pestana.buscar)
+            if buscador != "arriba" {
+                pila(.buscar) { BuscarVista() }
+                    .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
+                    .tag(Pestana.buscar)
+            }
             pila(.biblioteca) { BibliotecaVista() }
                 .tabItem { Label("Biblioteca", systemImage: "square.stack.fill") }
                 .tag(Pestana.biblioteca)
@@ -57,7 +67,9 @@ struct Principal: View {
         }
     }
 
-    /// iOS 26: Buscar lleva el rol de búsqueda: el sistema lo pone al final y, al minimizar, en su propio círculo a la derecha.
+    /// iOS 26, como en la web: la lupa va DENTRO de la barra; solo mientras se desliza hacia abajo (barra minimizada)
+    /// se aparta en su propio círculo a la derecha (tres piezas: pestaña, reproductor y lupa). Al volver a subir,
+    /// regresa a la barra. Se logra dándole a Buscar el rol de búsqueda solo mientras la barra está minimizada.
     @available(iOS 26, *)
     private var pestanasConLupa: some View {
         TabView(selection: $nav.pestana) {
@@ -67,7 +79,10 @@ struct Principal: View {
                 .badge(eventos.mensajesSinLeer)
             Tab("Tú", systemImage: "person.crop.circle.fill", value: Pestana.perfil) { pila(.perfil) { MiPerfilVista() } }
                 .badge(eventos.notificacionesSinLeer)
-            Tab("Buscar", systemImage: "magnifyingglass", value: Pestana.buscar, role: .search) { pila(.buscar) { BuscarVista() } }
+            if buscador != "arriba" {
+                Tab("Buscar", systemImage: "magnifyingglass", value: Pestana.buscar,
+                    role: buscador == "separado" || barra.minimizada ? .search : nil) { pila(.buscar) { BuscarVista() } }
+            }
         }
     }
 
@@ -93,6 +108,16 @@ struct Principal: View {
     private func pila<V: View>(_ p: Pestana, @ViewBuilder _ raiz: () -> V) -> some View {
         NavigationStack(path: nav.ruta(p)) {
             raiz()
+                .fondoTema()
+                .toolbar {
+                    // Buscador arriba: la lupa en la esquina de cada pantalla principal
+                    if buscador == "arriba", p != .buscar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            NavigationLink { BuscarVista().fondoTema() } label: { Image(systemName: "magnifyingglass") }
+                                .accessibilityLabel("Buscar")
+                        }
+                    }
+                }
                 .destinos()
         }
         // Las listas de cualquier pantalla (también las abiertas dentro de la pestaña) terminan por encima

@@ -385,7 +385,7 @@ actor PortadaMusical {
 
     func resolver(_ c: Cancion) async -> String? {
         let archivo = CopiaLocal.archivo("arte-oficial-v1-\(c.id)")
-        if let archivo, let ruta = try? String(contentsOf: archivo, encoding: .utf8), ruta.hasPrefix("https://") { return ruta }
+        if let d = CopiaLocal.leer(archivo), let ruta = String(data: d, encoding: .utf8), ruta.hasPrefix("https://") { return ruta }
         if await MainActor.run(body: { SinServidor.compartido.activo }) { return nil }
         if let t = consultas[c.id] { return await t.value }
         if let fecha = faltan[c.id], fecha > Date() { return nil }

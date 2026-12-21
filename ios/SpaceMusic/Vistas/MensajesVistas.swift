@@ -143,23 +143,33 @@ struct ChatVista: View {
         .navigationTitle(chat?.usuario?.nombre ?? username)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            // La foto en el centro con el nombre debajo (como una tarjeta de contacto)
+            ToolbarItem(placement: .principal) {
+                NavigationLink(value: Destino.perfil(username)) {
+                    VStack(spacing: 2) {
+                        Avatar(ruta: chat?.usuario?.fotoPerfil, nombre: chat?.usuario?.nombre ?? username, tamano: 34)
+                            .overlay(Circle().strokeBorder(Tema.celeste.opacity(0.9), lineWidth: 1.5).padding(-3))
+                        Text(chat?.usuario?.nombre ?? username).font(.caption.weight(.semibold)).foregroundStyle(Tema.texto).lineLimit(1)
+                    }
+                }
+                .accessibilityLabel("Ver perfil de \(chat?.usuario?.nombre ?? username)")
+            }
+            // SyncPlay y las opciones juntos, en una cápsula
             ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: 4) {
                 Menu {
                     Button { Task { await iniciarSyncPlay() } } label: { Label("Iniciar SyncPlay", systemImage: "person.2.wave.2") }
                         .disabled(creandoSyncPlay || chat?.puedeEscribir == false)
                     NavigationLink { JuntosVista() } label: { Label("Mis SyncPlay", systemImage: "headphones") }
                 } label: {
-                    if creandoSyncPlay { ProgressView() } else { Image(systemName: "headphones") }
+                    Group { if creandoSyncPlay { ProgressView() } else { Image(systemName: "headphones") } }
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Tema.celeste.opacity(0.22)))
+                        .foregroundStyle(Tema.celeste)
                 }
                 .accessibilityLabel("SyncPlay con este amigo")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Destino.perfil(username)) {
-                    Avatar(ruta: chat?.usuario?.fotoPerfil, nombre: chat?.usuario?.nombre ?? username, tamano: 30)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     NavigationLink(value: Destino.perfil(username)) { Label("Ver perfil", systemImage: "person") }
                     if chat?.bloqueado == true {
@@ -167,9 +177,18 @@ struct ChatVista: View {
                     } else {
                         Button(role: .destructive) { confirmarBloqueo = true } label: { Label("Bloquear", systemImage: "hand.raised") }
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
                 .accessibilityLabel("Más opciones")
+                }
+                .padding(3)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             }
+        }
+        // Halo suave del color de la app detrás de la cabecera
+        .background(alignment: .top) {
+            RadialGradient(colors: [Tema.celeste.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 260)
+                .frame(height: 260).ignoresSafeArea().allowsHitTesting(false)
         }
         .confirmationDialog("Bloquear a \(chat?.usuario?.nombre ?? username)", isPresented: $confirmarBloqueo, titleVisibility: .visible) {
             Button("Bloquear", role: .destructive) { Task { await bloquear(true) } }
@@ -493,9 +512,13 @@ struct Burbuja: View {
                 } else if mensaje.textoVisible {
                     Text(mensaje.texto)
                         .padding(.horizontal, 14).padding(.vertical, 9)
+                        // Las tuyas con degradado del color de la app; las del amigo, de cristal (con la «colita» hacia cada lado)
                         .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(mensaje.mio ? AnyShapeStyle(Tema.celeste.opacity(0.85)) : AnyShapeStyle(Color(white: 0.17)))
+                            UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mensaje.mio ? 20 : 6,
+                                                   bottomTrailingRadius: mensaje.mio ? 6 : 20, topTrailingRadius: 20, style: .continuous)
+                                .fill(mensaje.mio
+                                      ? AnyShapeStyle(LinearGradient(colors: [Tema.celeste, Tema.celeste, Tema.lila.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                      : AnyShapeStyle(Color.white.opacity(0.10)))
                         )
                         .foregroundStyle(mensaje.mio ? Color.black : Tema.texto)
                         .textSelection(.enabled)
