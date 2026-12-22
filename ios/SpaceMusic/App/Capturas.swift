@@ -33,6 +33,8 @@ enum Capturas {
         case "buscar": Navegacion.compartida.pestana = .buscar
         case let ruta: Navegacion.compartida.abrir(ruta: "#/" + ruta)
         }
+        // Avisa a capturas.py de que la pantalla ya está puesta (un Mac lento tarda mucho más en abrir la app)
+        defer { try? Data().write(to: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("listo")) }
         guard let n = Double(e["SM_DESPLAZAR"] ?? ""), n > 0 else { return }
         try? await Task.sleep(for: .milliseconds(3000))
         let ventana = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first

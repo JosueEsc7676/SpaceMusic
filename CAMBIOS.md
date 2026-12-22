@@ -1,9 +1,17 @@
+## iPhone 1.153 · Inicio distinto en cada diseño, modo claro y temas más limpios (22/12/2026, Claude)
+
+- **Inicio por diseño** (`Vistas/InicioDisenos.swift`): 8 estructuras distintas, las mismas de la web 3.87 (Minimal, Moderno, Panel, Revista, Retro, Neón, Brutalista y Claro). Clásico sigue igual.
+- **Modo claro** (`App/Tema.swift`, Personalizar → Modo: oscuro, claro o automático): fondo blanco, tarjetas gris muy claro y acento más profundo para leerse bien. Reproductor y portadas de álbum siguen oscuros.
+- **Temas más limpios**: sin mayúsculas forzadas, contornos ni sombras desplazadas.
+- **Mensajes**: «escribiendo…» en el chat (`POST /api/mensajes/{u}/escribiendo`).
+- **Capturas automáticas** (`.github/workflows/capturas.yml`, `ios/CI/demo/`, `App/Capturas.swift`): al subir la rama `capturas-ios` se abre la app en el simulador con datos inventados y las imágenes quedan en el release `ios-capturas`. Con `[mac-intel]` en el mensaje del commit usa una Mac con Intel (útil cuando no hay Mac arm64 libres).
+
 ## iPhone 1.152 · Diseños completos, Mensajes nuevos y Traducir como icono (22/12/2026, Claude)
 
 - **Personalizar en un solo sitio**: Ajustes → Reproducción, audio y diseño ya solo tiene la entrada «Personalizar» (se quitaron color, tema, iconos y buscador repetidos).
 - **8 diseños completos** (`Disenos` en `Vistas/PersonalizarVista.swift`): Clásico, Minimal, Moderno, Panel, Revista, Retro, Neón y Brutalista. Cada uno pone de una vez tema, color, letra, esquinas, filas de Inicio, reproductor y detalles: portadas con brillo (Neón), borde y sombra dura (Brutalista) o marco de foto (Retro) en `AdornoDiseno` (`Red/Imagenes.swift`), y títulos distintos en `titulo()` (`App/Tema.swift`).
 - **Posiciones**: filas de Inicio en carrusel, cuadrícula de 3 o tarjetas grandes (`Carrusel` con `vistaFilas` y `escalaTarjeta` en el entorno) y reproductor completo clásico, vinilo que gira, portada pequeña o portada de fondo (`estiloPortada` en `ReproductorVista`). Modo claro y mover el mini reproductor no se hicieron en el iPhone (la barra es la del sistema).
-- **Mensajes rediseñado**: lista con amigos activos con anillo (lo que escuchan ahora, `/api/amigos/actividad`), buscador, chats fijados y silenciados (en este iPhone; los silenciados no avisan), deslizar para fijar, silenciar u ocultar y vista previa de canción, foto o voz. Chat con cabecera compacta (estado y lo que escucha), separadores Hoy/Ayer/fecha, burbujas agrupadas (la hora solo en la última), deslizar para responder (cita dentro de la burbuja, `respuestaA`), reacciones con pulsación larga (`POST /api/mensajes/item/{id}/reaccion`, evento `mensaje-reaccion`) y pantalla de información (canciones y fotos compartidas, perfil, dedicar, bloquear). «Escribiendo…» no existe en el servidor y no se añadió.
+- **Mensajes rediseñado**: lista con amigos activos con anillo (lo que escuchan ahora, `/api/amigos/actividad`), buscador, chats fijados y silenciados (en este iPhone; los silenciados no avisan), deslizar para fijar, silenciar u ocultar y vista previa de canción, foto o voz. Chat con cabecera compacta (estado y lo que escucha), separadores Hoy/Ayer/fecha, burbujas agrupadas (la hora solo en la última), deslizar para responder (cita dentro de la burbuja, `respuestaA`), reacciones con pulsación larga (`POST /api/mensajes/item/{id}/reaccion`, evento `mensaje-reaccion`) y pantalla de información (canciones y fotos compartidas, perfil, dedicar, bloquear). (Corrección: «Escribiendo…» sí existe en el servidor; se añadió en la versión siguiente.)
 - **Traducir letra**: el chip con texto es ahora solo un icono redondo.
 - No probado en un iPhone real todavía.
 
