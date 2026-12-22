@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   capturas:
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[mac-intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -28,7 +28,7 @@ jobs:
         id: vendor
         with:
           path: ios/Vendor
-          key: vendor-simulador-ort1.20.2-absl20240722-v1
+          key: vendor-simulador-${{ runner.arch }}-ort1.20.2-absl20240722-v1
 
       - name: Bajar y compilar
         if: steps.vendor.outputs.cache-hit != 'true'
@@ -40,18 +40,18 @@ jobs:
           tar -xjf "$RUNNER_TEMP/ort.tar.bz2" -C Vendor
           ls Vendor/onnxruntime.xcframework
           git clone -q --depth 1 -b 20240722.0 https://github.com/abseil/abseil-cpp.git "$RUNNER_TEMP/absl"
-          cmake -S "$RUNNER_TEMP/absl" -B "$RUNNER_TEMP/absl-b" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          cmake -S "$RUNNER_TEMP/absl" -B "$RUNNER_TEMP/absl-b" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=$(uname -m) \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_CXX_STANDARD=17 -DABSL_PROPAGATE_CXX_STD=ON -DCMAKE_BUILD_TYPE=Release \
             -DABSL_BUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON > /dev/null
           cmake --build "$RUNNER_TEMP/absl-b" -j 4 > /dev/null
-          xcrun -sdk iphonesimulator clang++ -std=c++17 -arch arm64 -mios-simulator-version-min=17.0 -O2 -c CI/sustituto-lora.cpp -o "$RUNNER_TEMP/sustituto-lora.o"
+          xcrun -sdk iphonesimulator clang++ -std=c++17 -arch $(uname -m) -mios-simulator-version-min=17.0 -O2 -c CI/sustituto-lora.cpp -o "$RUNNER_TEMP/sustituto-lora.o"
           libtool -static -o Vendor/libabsl.a $(find "$RUNNER_TEMP/absl-b" -name '*.a') "$RUNNER_TEMP/sustituto-lora.o"
 
       - name: Compilar para el simulador
         working-directory: ios
         run: |
           xcodebuild -project SpaceMusic.xcodeproj -scheme SpaceMusic -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/dd" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1 || true
+            -derivedDataPath "$RUNNER_TEMP/dd" ARCHS=$(uname -m) ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1 || true
           grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log"
 
       - name: Mostrar errores
