@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Preparar ONNX y Abseil para el simulador
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         id: vendor
         with:
           path: ios/Vendor
@@ -46,6 +46,13 @@ jobs:
           cmake --build "$RUNNER_TEMP/absl-b" -j 4 > /dev/null
           xcrun -sdk iphonesimulator clang++ -std=c++17 -arch $(uname -m) -mios-simulator-version-min=17.0 -O2 -c CI/sustituto-lora.cpp -o "$RUNNER_TEMP/sustituto-lora.o"
           libtool -static -o Vendor/libabsl.a $(find "$RUNNER_TEMP/absl-b" -name '*.a') "$RUNNER_TEMP/sustituto-lora.o"
+
+      - name: Guardar ONNX y Abseil
+        if: steps.vendor.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios/Vendor
+          key: vendor-simulador-${{ runner.arch }}-ort1.20.2-absl20240722-v1
 
       - name: Compilar para el simulador
         working-directory: ios

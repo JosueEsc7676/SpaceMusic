@@ -112,7 +112,7 @@ struct ArteFicha: View {
 }
 
 /// Pone elementos uno tras otro y salta de línea cuando no caben.
-struct Flujo: Layout {
+struct FlujoInicio: Layout {
     var separacion: CGFloat = 8
     var linea: CGFloat = 8
 
@@ -208,7 +208,7 @@ private struct InicioMinimal: View {
                     Text(b.titulo).font(.footnote).foregroundStyle(Tema.secundario).padding(.bottom, 14)
                     if b.clase == .nombres {
                         // Artistas y géneros: solo sus nombres, como un párrafo
-                        Flujo(separacion: 18, linea: 12) {
+                        FlujoInicio(separacion: 18, linea: 12) {
                             ForEach(b.fichas.prefix(12)) { f in
                                 BotonFicha(ficha: f) { Text(f.titulo).font(.system(size: 24, weight: .light)).lineLimit(1) }
                             }
@@ -588,7 +588,7 @@ private struct InicioRevista: View {
     }
 
     private func indice(_ b: Bloque) -> some View {
-        Flujo(separacion: 14, linea: 6) {
+        FlujoInicio(separacion: 14, linea: 6) {
             ForEach(b.fichas.prefix(12)) { f in
                 BotonFicha(ficha: f) { Text(f.titulo).font(serif(22, .regular)).underline(true, color: Tema.celeste).lineLimit(1) }
             }
@@ -759,7 +759,7 @@ private struct InicioRetro: View {
     }
 
     private func teclas(_ b: Bloque) -> some View {
-        Flujo(separacion: 8, linea: 8) {
+        FlujoInicio(separacion: 8, linea: 8) {
             ForEach(b.fichas.prefix(10)) { f in
                 BotonFicha(ficha: f) {
                     Text(f.titulo).font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(cafe).lineLimit(1)
@@ -914,7 +914,7 @@ private struct InicioNeon: View {
     }
 
     private func letreros(_ b: Bloque, _ color: Color) -> some View {
-        Flujo(separacion: 10, linea: 10) {
+        FlujoInicio(separacion: 10, linea: 10) {
             ForEach(b.fichas.prefix(12)) { f in
                 BotonFicha(ficha: f) {
                     Text(f.titulo).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
