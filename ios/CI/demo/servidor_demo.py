@@ -94,7 +94,9 @@ def responder(ruta, q):
     p = ruta.split("/")[2:]
     fijas = {"/api/inicio": INICIO, "/api/amigos/actividad": ACT, "/api/mensajes": CONV, "/api/mensajes/amigos": GENTE, "/api/usuario/favoritos": CANCIONES[:18], "/api/usuario/favoritos/ids": [c["id"] for c in CANCIONES[:18]],
              "/api/playlists": PL[:4], "/api/playlists/mias": PL[:4], "/api/albumes": AL, "/api/artistas": AR, "/api/generos": INICIO["generos"], "/api/usuario/perfil": USUARIO, "/api/usuario/yo": USUARIO, "/api/auth/estado": dict(ok=True), "/api/resumen": RESUMEN,
-             "/api/mixes": MIX, "/api/canciones": CANCIONES, "/api/externo/estado": dict(disponible=False), "/api/notificaciones": [], "/api/mensajes/resumen": dict(mensajes=4, notificaciones=1), "/api/historial": CANCIONES[:14],
+             "/api/mixes": MIX, "/api/albumes/guardados": AL[:5], "/api/playlists/guardadas": [], "/api/usuario/guardados": [], "/api/usuario/recientes": CANCIONES[:14], "/api/juntos": [], "/api/usuario/fragmentos": [], "/api/albumes/detalle": dict(AL[1], canciones=CANCIONES[:9]),
+             "/api/notificaciones/resumen": dict(mensajes=4, notificaciones=1), "/api/dj/visible": dict(visible=True), "/api/artistas/detalle": dict(AR[2], populares=CANCIONES[:6], albumes=AL[:4], canciones=CANCIONES[:12], relacionados=AR[1:5]),
+              "/api/canciones": CANCIONES, "/api/externo/estado": dict(disponible=False), "/api/notificaciones": [], "/api/mensajes/resumen": dict(mensajes=4, notificaciones=1), "/api/historial": CANCIONES[:14],
              "/api/auth/refresh": dict(token=token(), usuario=USUARIO), "/api/shuffle/diario": CANCIONES, "/api/shuffle/cola": CANCIONES,
              "/api/buscar": dict(canciones=CANCIONES[:8], artistas=AR[:4], albumes=AL[:4], playlists=PL[:3], personas=GENTE[:2])}
     if ruta in fijas: return fijas[ruta]
