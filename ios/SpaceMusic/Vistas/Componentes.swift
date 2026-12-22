@@ -463,10 +463,10 @@ struct Encabezado<Arte: View, Extra: View>: View {
                     .accessibilityHidden(true)
                 VStack(spacing: 4) {
                     Text(titulo).font(.title2.weight(.bold)).multilineTextAlignment(.center)
-                        .shadow(color: .black.opacity(0.4), radius: 6)
-                    if let subtitulo, !subtitulo.isEmpty { Text(subtitulo).font(.title3).foregroundStyle(.white.opacity(0.9)) }
+                        .shadow(color: Tema.dinamico(.black.opacity(0.4), .clear), radius: 6)
+                    if let subtitulo, !subtitulo.isEmpty { Text(subtitulo).font(.title3).foregroundStyle(Color.tinta.opacity(0.9)) }
                     if let detalle {
-                        Text(detalle).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.65)).multilineTextAlignment(.center)
+                        Text(detalle).font(.footnote.weight(.semibold)).foregroundStyle(Color.tinta.opacity(0.65)).multilineTextAlignment(.center)
                     }
                     HStack(spacing: 16) {
                         Button {
@@ -480,9 +480,9 @@ struct Encabezado<Arte: View, Extra: View>: View {
                         Button {
                             Reproductor.compartido.reproducir(canciones, contexto: contexto)
                         } label: {
-                            Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(.black)
+                            Label("Reproducir", systemImage: "play.fill").font(.title3.weight(.semibold)).foregroundStyle(Tema.sobreTinta)
                                 .lineLimit(1).fixedSize()
-                                .padding(.horizontal, 32).frame(height: 56).background(.white, in: Capsule())
+                                .padding(.horizontal, 32).frame(height: 56).background(Color.tinta, in: Capsule())
                         }
                         .disabled(canciones.isEmpty)
                         BotonDescarga(canciones: canciones, favoritos: esMeGusta)
@@ -494,7 +494,7 @@ struct Encabezado<Arte: View, Extra: View>: View {
                         HStack(spacing: 10) { extra() }.padding(.top, 12)
                     }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.tinta)
                 .padding(.horizontal, 20)
                 .padding(.top, -72)
             }

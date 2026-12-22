@@ -18,7 +18,7 @@ struct EstiloBloqueoVista: View {
                     Image(uiImage: previa).resizable().scaledToFill()
                 } else {
                     ZStack {
-                        Color.white.opacity(0.06)
+                        Color.tinta.opacity(0.06)
                         Text("Reproduce una canción para ver la vista previa").font(.caption).foregroundStyle(Tema.secundario)
                             .multilineTextAlignment(.center).padding()
                     }
@@ -70,7 +70,7 @@ struct EstiloBloqueoVista: View {
                             ForEach(EstiloBloqueo.ColorLetra.allCases, id: \.self) { c in
                                 Button { e.color = c; e.colorLibre = nil } label: {
                                     Circle().fill(Color(uiColor: EstiloBloqueo.uiColor(c))).frame(width: 28, height: 28)
-                                        .overlay(Circle().strokeBorder(e.color == c && e.colorLibre == nil ? Tema.celeste : Color.white.opacity(0.2), lineWidth: e.color == c && e.colorLibre == nil ? 3 : 1))
+                                        .overlay(Circle().strokeBorder(e.color == c && e.colorLibre == nil ? Tema.celeste : Color.tinta.opacity(0.2), lineWidth: e.color == c && e.colorLibre == nil ? 3 : 1))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(EstiloBloqueo.nombre(c))

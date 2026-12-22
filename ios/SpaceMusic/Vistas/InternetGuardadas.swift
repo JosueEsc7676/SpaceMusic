@@ -105,7 +105,7 @@ struct PanelEscuchadas: View {
                 }
                 Spacer(minLength: 4)
                 Button { Reproductor.compartido.reproducir(descargas.automaticas, contexto: "historial") } label: {
-                    Image(systemName: "play.fill").font(.headline).foregroundStyle(.black).frame(width: 40, height: 40).background(.white, in: Circle())
+                    Image(systemName: "play.fill").font(.headline).foregroundStyle(Tema.sobreTinta).frame(width: 40, height: 40).background(Color.tinta, in: Circle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Reproducir todo")
                 Button { confirmar = true } label: {

@@ -22,8 +22,8 @@ struct FilaDispositivoRemoto: View {
             Image(systemName: IconoDispositivo.de(d.plataforma))
                 .font(.title3)
                 .frame(width: 40, height: 40)
-                .foregroundStyle(elegido ? Color.black : Color.white)
-                .background(RoundedRectangle(cornerRadius: 12).fill(elegido ? Color.white : Color.white.opacity(0.1)))
+                .foregroundStyle(elegido ? Tema.sobreTinta : Color.tinta)
+                .background(RoundedRectangle(cornerRadius: 12).fill(elegido ? Color.tinta : Color.tinta.opacity(0.1)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(d.nombre).font(.headline).lineLimit(1)
                 Text(d.cancion.map { "\(d.sonando ? "Sonando" : "En pausa"): \($0.nombre) · \($0.artista)" } ?? "Sin música")

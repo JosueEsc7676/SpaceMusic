@@ -25,8 +25,8 @@ struct DispositivosVista: View {
                         HStack(spacing: 12) {
                             Image(systemName: "iphone")
                                 .font(.title3).frame(width: 40, height: 40)
-                                .foregroundStyle(enEste ? Color.black : Color.white)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(enEste ? Color.white : Color.white.opacity(0.1)))
+                                .foregroundStyle(enEste ? Tema.sobreTinta : Color.tinta)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(enEste ? Color.tinta : Color.tinta.opacity(0.1)))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Este iPhone").font(.headline)
                                 Text(salidas.first?.portName ?? control.nombre).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
@@ -78,7 +78,7 @@ struct DispositivosVista: View {
                         Button { Task { await aprobarTv(tv.codigo, nombre: tv.nombre) } } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "tv").font(.title3).frame(width: 40, height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.tinta.opacity(0.1)))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(tv.nombre).font(.headline)
                                     Text("En tu wifi · toca para iniciar sesión").font(.caption).foregroundStyle(Tema.secundario)

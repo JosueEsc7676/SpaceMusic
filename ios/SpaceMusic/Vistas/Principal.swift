@@ -164,7 +164,7 @@ struct Principal: View {
                         }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Capsule().fill(Color(white: 0.18)))
+                    .background(Capsule().fill(Tema.superficie))
                     .contentShape(Capsule())
                     .onTapGesture { avisos.ejecutarAccion() }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -178,8 +178,8 @@ struct Principal: View {
             // Fondo hasta la barra de pestañas: las filas ya no asoman entre el mini reproductor y las pestañas.
             .background(alignment: .bottom) {
                 if reproductor.actual != nil, eventos.chatAbierto == nil, !Cristal.activo {
-                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.92), location: 0.35),
-                                           .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: [.init(color: Tema.fondo.opacity(0), location: 0), .init(color: Tema.fondo.opacity(0.92), location: 0.35),
+                                           .init(color: Tema.fondo, location: 1)], startPoint: .top, endPoint: .bottom)
                         .allowsHitTesting(false)
                 }
             }
@@ -213,7 +213,7 @@ struct MiniReproductor: View {
                                 if let d = r.remoto {
                                     // Como Spotify Connect: la música suena en otro dispositivo y se controla desde aquí
                                     Label("En \(d.nombre)", systemImage: "hifispeaker.fill")
-                                        .font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                                        .font(.caption.weight(.semibold)).foregroundStyle(Color.tinta).lineLimit(1)
                                 } else {
                                     Text(c.artista).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
                                 }
@@ -256,7 +256,7 @@ struct MiniReproductor: View {
                 .padding(.vertical, 8)
                 ProgressView(value: r.duracion > 0 ? min(r.tiempo / r.duracion, 1) : 0)
                     .progressViewStyle(.linear)
-                    .tint(.white)
+                    .tint(Color.tinta)
                     .scaleEffect(x: 1, y: 0.6)
                     .modifier(Parpadeo(activo: r.mezclando != nil && !reducirMovimiento))
                     .padding(.horizontal, 12)
@@ -264,7 +264,7 @@ struct MiniReproductor: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(white: 0.13))
+                    .fill(Tema.superficie)
                     .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
             )
             .padding(.horizontal, 8)

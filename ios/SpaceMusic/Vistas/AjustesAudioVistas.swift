@@ -17,7 +17,7 @@ struct Visualizador: View {
                         // Cada barra oscila a su ritmo y crece con el nivel real de la música.
                         let vaiven = 0.55 + 0.45 * abs(sin(t * (3.1 + Double(i) * 1.7) + Double(i)))
                         Capsule()
-                            .fill(.white.opacity(0.85))
+                            .fill(Color.tinta.opacity(0.85))
                             .frame(width: 3, height: max(3, alto * min(1, nivel * vaiven * 1.4)))
                     }
                 }
@@ -48,8 +48,8 @@ struct EcualizadorVista: View {
                             Button(p.nombre) { audio.aplicarPreset(p.ganancias); if !audio.ecualizador { audio.ecualizador = true } }
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(activo ? Color.black : Tema.texto)
-                                .background(Capsule().fill(activo ? Color.white : Tema.tarjeta))
+                                .foregroundStyle(activo ? Tema.sobreTinta : Tema.texto)
+                                .background(Capsule().fill(activo ? Color.tinta : Tema.tarjeta))
                                 .buttonStyle(.plain)
                         }
                     }

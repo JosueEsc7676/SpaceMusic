@@ -154,8 +154,8 @@ struct ImagenRemota: View {
                     .frame(width: espacio.size.width, height: espacio.size.height)
                     .offset(y: (espacio.size.height - imagen.size.height * escala) * (min(max(posicionVertical, 0), 1) - 0.5))
             } else {
-                LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: icono).font(.title2).foregroundStyle(.white.opacity(0.35))
+                LinearGradient(colors: [Tema.superficie, Tema.superficie], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: icono).font(.title2).foregroundStyle(Color.tinta.opacity(0.35))
             }
         }
           .frame(width: espacio.size.width, height: espacio.size.height)
@@ -191,8 +191,8 @@ struct ImagenSuave: View {
         GeometryReader { g in
             ZStack {
                 if imagen == nil {
-                    LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "music.note").font(.title2).foregroundStyle(.white.opacity(0.35))
+                    LinearGradient(colors: [Tema.superficie, Tema.superficie], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note").font(.title2).foregroundStyle(Color.tinta.opacity(0.35))
                 }
                 if let anterior { capa(anterior, g.size).opacity(imagen == nil ? 1 - nivel : 1) }
                 if let imagen { capa(imagen, g.size).opacity(nivel) }
@@ -447,7 +447,7 @@ struct AdornoDiseno: ViewModifier {
             content.shadow(color: Tema.celeste.opacity(0.55), radius: 12)
                 .overlay(RoundedRectangle(cornerRadius: P.radioPortadas ?? 8, style: .continuous).stroke(Tema.celeste.opacity(0.7), lineWidth: 1))
         case "brutal":
-            content.overlay(Rectangle().stroke(Color.white, lineWidth: 3))
+            content.overlay(Rectangle().stroke(Color.tinta, lineWidth: 3))
                 .background(Rectangle().fill(Tema.celeste).offset(x: 5, y: 5))
         case "retro":
             content.padding(5).padding(.bottom, 12).background(Color(red: 0.94, green: 0.89, blue: 0.78))

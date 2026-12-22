@@ -91,8 +91,8 @@ struct ParteCancionHoja: View {
         GeometryReader { g in
             let w = g.size.width, d = max(duracion, 1)
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.15))
-                Capsule().fill(.white)
+                Capsule().fill(Color.tinta.opacity(0.15))
+                Capsule().fill(Color.tinta)
                     .frame(width: max(4, w * (fin - inicio) / d))
                     .offset(x: w * inicio / d)
                 if esActual {
@@ -114,7 +114,7 @@ struct ParteCancionHoja: View {
             }
             Slider(value: Binding(get: { valor.wrappedValue }, set: { v in valor.wrappedValue = v.rounded(); ajustar(v.rounded()) }),
                    in: 0...max(duracion, 1), step: 1)
-                .tint(.white)
+                .tint(Color.tinta)
                 .accessibilityLabel(titulo)
                 .accessibilityValue(Formato.duracion(Int(valor.wrappedValue)))
         }
@@ -125,7 +125,7 @@ struct ParteCancionHoja: View {
             Label(titulo, systemImage: icono).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity).frame(height: 40)
         }
-        .buttonStyle(.bordered).tint(.white)
+        .buttonStyle(.bordered).tint(Color.tinta)
     }
 
     private func guardar() async {

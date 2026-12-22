@@ -123,8 +123,8 @@ struct SeccionImportadas: View {
         Section {
             Button { abrir = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "square.and.arrow.down.on.square").font(.title3.weight(.semibold)).foregroundStyle(.black)
-                        .frame(width: 56, height: 56).background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white))
+                    Image(systemName: "square.and.arrow.down.on.square").font(.title3.weight(.semibold)).foregroundStyle(Tema.sobreTinta)
+                        .frame(width: 56, height: 56).background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.tinta))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Importar música").font(.body.weight(.semibold))
                         Text("Spotify, YouTube Music, Deezer, Apple Music o un archivo").font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
@@ -302,7 +302,7 @@ struct CentroImportar: View {
                 Divider().overlay(Tema.linea).padding(.vertical, 10)
                 Toggle(isOn: $descargar) { opcion("arrow.down.circle", "Descargar en el iPhone", "Para escucharlas sin conexión") }
             }
-            .tint(.white)
+            .tint(Color.tinta)
             .padding(14).background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.tarjeta))
 
             if !error.isEmpty {
@@ -319,16 +319,16 @@ struct CentroImportar: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: p.icono).font(.title3.weight(.semibold))
-                    .foregroundStyle(sel ? .black : .white)
+                    .foregroundStyle(sel ? Tema.sobreTinta : Color.tinta)
                     .frame(width: 38, height: 38)
-                    .background(Circle().fill(sel ? Color.white : Color.white.opacity(0.1)))
+                    .background(Circle().fill(sel ? Color.tinta : Color.tinta.opacity(0.1)))
                 Text(p.nombre).font(.subheadline.weight(.semibold)).foregroundStyle(Tema.texto)
                 Text(p.detalle).font(.caption2).foregroundStyle(Tema.secundario).lineLimit(2).multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.tarjeta))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(sel ? Color.white : Tema.linea, lineWidth: sel ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(sel ? Color.tinta : Tema.linea, lineWidth: sel ? 2 : 1))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(sel ? .isSelected : [])
@@ -345,7 +345,7 @@ struct CentroImportar: View {
                     if let t = UIPasteboard.general.string { enlace = t.trimmingCharacters(in: .whitespacesAndNewlines) }
                 }
                 .font(.footnote.weight(.semibold)).padding(.horizontal, 10).frame(height: 30)
-                .background(Capsule().fill(Color.white.opacity(0.12))).buttonStyle(.plain)
+                .background(Capsule().fill(Color.tinta.opacity(0.12))).buttonStyle(.plain)
             }
             .padding(.horizontal, 14).frame(height: 52)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.tarjeta))
@@ -388,8 +388,8 @@ struct CentroImportar: View {
 
     private func botonPrincipal(_ t: String, activo: Bool, _ accion: @escaping () -> Void) -> some View {
         Button(action: accion) {
-            Text(t).font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 50)
-                .background(Capsule().fill(Color.white.opacity(activo ? 1 : 0.35)))
+            Text(t).font(.headline).foregroundStyle(Tema.sobreTinta).frame(maxWidth: .infinity).frame(height: 50)
+                .background(Capsule().fill(Color.tinta.opacity(activo ? 1 : 0.35)))
         }
         .buttonStyle(.plain).disabled(!activo)
     }
@@ -480,7 +480,7 @@ struct CentroImportar: View {
 
     private func chip(_ icono: String, _ t: String) -> some View {
         Label(t, systemImage: icono).font(.caption.weight(.semibold)).padding(.horizontal, 10).frame(height: 28)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .background(Capsule().fill(Color.tinta.opacity(0.08)))
     }
 
     // MARK: Paso 3: revisar y guardar
@@ -530,7 +530,7 @@ struct CentroImportar: View {
             if sel { elegidas.remove(c.id) } else { elegidas.insert(c.id) }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: sel ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(sel ? Color.white : Tema.secundario)
+                Image(systemName: sel ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(sel ? Color.tinta : Tema.secundario)
                 Portada(ruta: c.portadaUrl, tamano: 46, radio: 6)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(c.nombre).font(.subheadline).lineLimit(1)
@@ -560,7 +560,7 @@ struct CentroImportar: View {
             if reintentando.contains(t.texto) { ProgressView() } else {
                 Button("Buscar") { Task { await reintentar(t) } }
                     .font(.caption.weight(.semibold)).padding(.horizontal, 12).frame(height: 30)
-                    .background(Capsule().fill(Color.white.opacity(0.12))).buttonStyle(.plain)
+                    .background(Capsule().fill(Color.tinta.opacity(0.12))).buttonStyle(.plain)
             }
         }
         .padding(.vertical, 6)
@@ -569,10 +569,10 @@ struct CentroImportar: View {
     private var barraGuardar: some View {
         VStack(spacing: 6) {
             Button { Task { await guardar() } } label: {
-                HStack { if guardando { ProgressView().tint(.black) }
+                HStack { if guardando { ProgressView().tint(Tema.sobreTinta) }
                     Text(elegidas.isEmpty ? "Elige canciones para guardar" : "Guardar \(Formato.canciones(elegidas.count))") }
-                    .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 52)
-                    .background(Capsule().fill(Color.white.opacity(elegidas.isEmpty ? 0.35 : 1)))
+                    .font(.headline).foregroundStyle(Tema.sobreTinta).frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Capsule().fill(Color.tinta.opacity(elegidas.isEmpty ? 0.35 : 1)))
             }
             .buttonStyle(.plain).disabled(elegidas.isEmpty || guardando)
             if aMeGusta || descargar {
@@ -666,8 +666,8 @@ struct BarraImportar: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
-                Capsule().fill(Color.white).frame(width: max(6, g.size.width * min(1, max(0, valor))))
+                Capsule().fill(Color.tinta.opacity(0.12))
+                Capsule().fill(Color.tinta).frame(width: max(6, g.size.width * min(1, max(0, valor))))
             }
         }
         .frame(height: 6)

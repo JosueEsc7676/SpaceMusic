@@ -76,7 +76,7 @@ struct TarjetasInicio: View {
                 HStack(spacing: 6) {
                     let actual = ((pos - 1) % n + n) % n
                     ForEach(0..<n, id: \.self) { i in
-                        Capsule().fill(.white.opacity(i == actual ? 0.85 : 0.25)).frame(width: i == actual ? 18 : 7, height: 7)
+                        Capsule().fill(Color.tinta.opacity(i == actual ? 0.85 : 0.25)).frame(width: i == actual ? 18 : 7, height: 7)
                     }
                 }
                 .animation(.easeInOut(duration: 0.3), value: pos)

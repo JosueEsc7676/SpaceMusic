@@ -283,7 +283,7 @@ struct PortadaEnLineaHoja: View {
     private func tarjeta(_ o: OpcionPortada) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                AsyncImage(url: URL(string: o.miniatura)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) }
+                AsyncImage(url: URL(string: o.miniatura)) { img in img.resizable().scaledToFill() } placeholder: { Color.tinta.opacity(0.06) }
                 if poniendo == o.url { Color.black.opacity(0.5); ProgressView().tint(.white) }
             }
             .aspectRatio(1, contentMode: .fit)

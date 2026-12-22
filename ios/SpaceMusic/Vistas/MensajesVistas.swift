@@ -45,7 +45,7 @@ struct MensajesVista: View {
                 }
                 ForEach(visibles) { c in
                     NavigationLink(value: Destino.chat(c.usuario.username)) { fila(c) }
-                        .listRowBackground(fijados.contains(c.id) ? Color.white.opacity(0.04) : Color.clear)
+                        .listRowBackground(fijados.contains(c.id) ? Color.tinta.opacity(0.04) : Color.clear)
                         .swipeActions(edge: .leading) {
                             Button { alternar(c.id, en: &fijadosTexto) } label: {
                                 Label(fijados.contains(c.id) ? "Desfijar" : "Fijar", systemImage: fijados.contains(c.id) ? "pin.slash.fill" : "pin.fill")
@@ -105,10 +105,10 @@ struct MensajesVista: View {
                             Avatar(ruta: u.fotoPerfil, nombre: u.nombre, tamano: 58)
                                 .padding(3)
                                 .overlay(Circle().strokeBorder(a.ahora ? AnyShapeStyle(AngularGradient(colors: [Tema.celeste, Tema.lila, .pink, Tema.celeste], center: .center))
-                                                                       : AnyShapeStyle(Color.white.opacity(0.15)), lineWidth: 2.5))
+                                                                       : AnyShapeStyle(Color.tinta.opacity(0.15)), lineWidth: 2.5))
                                 .overlay(alignment: .bottomTrailing) {
                                     if a.ahora {
-                                        Image(systemName: "waveform").font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+                                        Image(systemName: "waveform").font(.system(size: 9, weight: .bold)).foregroundStyle(Tema.sobreTinta)
                                             .frame(width: 20, height: 20).background(Circle().fill(Tema.celeste))
                                             .overlay(Circle().stroke(Tema.fondo, lineWidth: 2))
                                     }
@@ -161,7 +161,7 @@ struct MensajesVista: View {
                     }
                     Spacer()
                     if c.noLeidos > 0 {
-                        Text("\(c.noLeidos)").font(.caption2.weight(.bold)).foregroundStyle(.black)
+                        Text("\(c.noLeidos)").font(.caption2.weight(.bold)).foregroundStyle(Tema.sobreTinta)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(silenciados.contains(c.id) ? Color.gray : Tema.celeste))
                     }
@@ -243,6 +243,9 @@ struct ChatVista: View {
     @State private var respondiendo: Mensaje?
     @State private var escuchaAhora: Actividad?
     @State private var verInfo = false
+    /// «escribiendo…»: se apaga solo si no vuelve a avisar en unos segundos.
+    @State private var otroEscribe = false
+    @State private var ultimoAvisoEscribiendo = Date.distantPast
 
     var body: some View {
         VStack(spacing: 0) {
@@ -288,7 +291,9 @@ struct ChatVista: View {
                             }
                         VStack(alignment: .leading, spacing: 0) {
                             Text(chat?.usuario?.nombre ?? username).font(.subheadline.weight(.semibold)).foregroundStyle(Tema.texto).lineLimit(1)
-                            if escuchaAhora?.ahora == true, let c = escuchaAhora?.cancion {
+                            if otroEscribe {
+                                Text("escribiendo…").font(.caption2).foregroundStyle(Tema.celeste).lineLimit(1)
+                            } else if escuchaAhora?.ahora == true, let c = escuchaAhora?.cancion {
                                 Label("\(c.nombre) · \(c.artista)", systemImage: "waveform").font(.caption2).foregroundStyle(.green).lineLimit(1)
                             } else if let hace = escuchaAhora?.hace {
                                 Text("Activo \(hace)").font(.caption2).foregroundStyle(Tema.secundario).lineLimit(1)
@@ -328,8 +333,8 @@ struct ChatVista: View {
                 .accessibilityLabel("Más opciones")
                 }
                 .padding(3)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                .background(Capsule().fill(Color.tinta.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(Color.tinta.opacity(0.14), lineWidth: 0.5))
             }
         }
         // Halo suave del color de la app detrás de la cabecera
@@ -360,13 +365,24 @@ struct ChatVista: View {
             guard let id, let i = mensajes.firstIndex(where: { $0.id == id }) else { return }
             withAnimation { marcarBorrado(i) }
         }
+        .task(id: eventos.ultimoEscribiendo?.cuando) {
+            guard let e = eventos.ultimoEscribiendo, e.por.lowercased() == username.lowercased(), Date().timeIntervalSince(e.cuando) < 5 else { return }
+            withAnimation { otroEscribe = true }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { withAnimation { otroEscribe = false } }
+        }
+        .onChange(of: texto) { _, t in
+            guard !t.isEmpty, Date().timeIntervalSince(ultimoAvisoEscribiendo) > 3 else { return }
+            ultimoAvisoEscribiendo = Date()
+            Task { try? await API.hacer("POST", "/api/mensajes/\(API.segmento(username))/escribiendo") }
+        }
         .task { await cargar() }
         .onAppear { eventos.chatAbierto = username }
         .onDisappear { if eventos.chatAbierto == username { eventos.chatAbierto = nil } }
         .onChange(of: eventos.ultimoMensaje?.mensaje.id) { _, _ in
             guard let ev = eventos.ultimoMensaje, ev.con.lowercased() == username.lowercased() else { return }
             if !mensajes.contains(where: { $0.id == ev.mensaje.id }) {
-                withAnimation { mensajes.append(ev.mensaje) }
+                withAnimation { mensajes.append(ev.mensaje); if !ev.mensaje.mio { otroEscribe = false } }
             }
             if !ev.mensaje.mio { Task { try? await API.hacer("POST", "/api/mensajes/\(API.segmento(username))/leidos") } }
         }
@@ -391,7 +407,7 @@ struct ChatVista: View {
                         if diaDe(m) != antes.map(diaDe) {
                             Text(diaDe(m)).font(.caption.weight(.semibold)).foregroundStyle(Tema.secundario)
                                 .padding(.horizontal, 12).padding(.vertical, 4)
-                                .background(Capsule().fill(Color.white.opacity(0.07)))
+                                .background(Capsule().fill(Color.tinta.opacity(0.07)))
                                 .padding(.vertical, 10)
                         }
                         Burbuja(mensaje: m,
@@ -405,6 +421,17 @@ struct ChatVista: View {
                     if let ultimo = mensajes.last, ultimo.mio, ultimo.leido {
                         Text("Visto").font(.caption2).foregroundStyle(Tema.secundario)
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 4)
+                    }
+                    if otroEscribe {
+                        HStack(spacing: 5) {
+                            Image(systemName: "ellipsis").font(.title3.weight(.bold)).foregroundStyle(Tema.secundario)
+                                .symbolEffect(.variableColor.iterative, options: .repeating)
+                        }
+                        .padding(.horizontal, 14).frame(height: 36)
+                        .background(Capsule().fill(Color.tinta.opacity(0.10)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                        .accessibilityLabel("\(chat?.usuario?.nombre ?? username) está escribiendo")
                     }
                     Color.clear.frame(height: 1).id("fin")
                 }
@@ -435,8 +462,8 @@ struct ChatVista: View {
                 Text("Grabando · \(Formato.duracion(Int(grabadora.segundos)))").font(.subheadline.monospacedDigit())
                 Spacer()
                 Button { vozPendiente = grabadora.terminar() } label: {
-                    Image(systemName: "stop.fill").font(.body.weight(.bold)).foregroundStyle(.black)
-                        .frame(width: 38, height: 38).background(Circle().fill(Color.white))
+                    Image(systemName: "stop.fill").font(.body.weight(.bold)).foregroundStyle(Tema.sobreTinta)
+                        .frame(width: 38, height: 38).background(Circle().fill(Color.tinta))
                 }
                 .accessibilityLabel("Terminar de grabar")
             }
@@ -456,7 +483,7 @@ struct ChatVista: View {
                     .fondoCristal(Capsule())
                 Spacer(minLength: 0)
                 Button { Task { await enviarVoz() } } label: {
-                    Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.black)
+                    Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(Tema.sobreTinta)
                         .frame(width: 38, height: 38).background(Circle().fill(Tema.celeste))
                 }
                 .disabled(enviando)
@@ -496,7 +523,7 @@ struct ChatVista: View {
                     .accessibilityLabel("Grabar mensaje de voz")
                 } else {
                     Button { Task { await enviar(cancion: nil) } } label: {
-                        Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.black)
+                        Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(Tema.sobreTinta)
                             .frame(width: 38, height: 38).background(Circle().fill(Tema.celeste))
                     }
                     .disabled(enviando)
@@ -665,7 +692,7 @@ struct Burbuja: View {
     private var estiloMio: AnyShapeStyle {
         switch P.txt("burbujas", "degradado") {
         case "acento": AnyShapeStyle(Tema.celeste)
-        case "gris": AnyShapeStyle(Color(white: 0.23))
+        case "gris": AnyShapeStyle(Tema.superficie)
         default: AnyShapeStyle(LinearGradient(colors: [Tema.celeste, Tema.celeste, Tema.lila.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
         }
     }
@@ -687,7 +714,7 @@ struct Burbuja: View {
                         .font(.subheadline.italic())
                         .foregroundStyle(Tema.secundario)
                         .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.15)))
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.tinta.opacity(0.15)))
                 } else {
                 if let cita = mensaje.respuesta {
                     // Cita del mensaje al que responde
@@ -699,15 +726,15 @@ struct Burbuja: View {
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.tinta.opacity(0.07)))
                     .frame(maxWidth: 260, alignment: .leading)
                 }
                 if mensaje.tipo == "IMAGEN" { FotoMensaje(url: mensaje.urlArchivo) }
                 if mensaje.tipo == "AUDIO" {
                     AudioMensaje(clave: "m\(mensaje.id)", url: mensaje.urlArchivo, duracion: mensaje.duracion, mio: mensaje.mio)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(mensaje.mio ? AnyShapeStyle(Tema.celeste.opacity(0.85)) : AnyShapeStyle(Color(white: 0.17))))
-                        .foregroundStyle(mensaje.mio ? Color.black : Tema.texto)
+                            .fill(mensaje.mio ? AnyShapeStyle(Tema.celeste.opacity(0.85)) : AnyShapeStyle(Tema.superficie)))
+                        .foregroundStyle(mensaje.mio ? Tema.sobreTinta : Tema.texto)
                 }
                 if let c = mensaje.cancion {
                     Button { Reproductor.compartido.reproducirSuelta(c, contexto: "mensajes") } label: {
@@ -720,7 +747,7 @@ struct Burbuja: View {
                             Image(systemName: "play.circle.fill").font(.title2)
                         }
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.tinta.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .contextMenu { OpcionesCancion(cancion: c) }
@@ -746,9 +773,9 @@ struct Burbuja: View {
                         .background(
                             UnevenRoundedRectangle(topLeadingRadius: esquina, bottomLeadingRadius: mensaje.mio ? esquina : 6,
                                                    bottomTrailingRadius: mensaje.mio ? 6 : esquina, topTrailingRadius: esquina, style: .continuous)
-                                .fill(mensaje.mio ? estiloMio : AnyShapeStyle(Color.white.opacity(0.10)))
+                                .fill(mensaje.mio ? estiloMio : AnyShapeStyle(Color.tinta.opacity(0.10)))
                         )
-                        .foregroundStyle(mensaje.mio && P.txt("burbujas", "degradado") != "gris" ? Color.black : Tema.texto)
+                        .foregroundStyle(mensaje.mio && P.txt("burbujas", "degradado") != "gris" ? Tema.sobreTinta : Tema.texto)
                         .textSelection(.enabled)
                 }
                 }
@@ -758,7 +785,7 @@ struct Burbuja: View {
                         ForEach(mensaje.reacciones, id: \.self) { x in Text(x.emoji).font(.system(size: 13)) }
                     }
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Color(white: 0.17)))
+                    .background(Capsule().fill(Tema.superficie))
                     .overlay(Capsule().stroke(Tema.fondo, lineWidth: 2))
                     .padding(.top, -12)
                     .padding(.horizontal, 10)
@@ -882,7 +909,7 @@ struct NotificacionesVista: View {
             if let de = n.de {
                 Avatar(ruta: de.fotoPerfil, nombre: de.nombre, tamano: 42)
             } else {
-                Image(systemName: icono(n.tipo)).font(.title3).foregroundStyle(.black)
+                Image(systemName: icono(n.tipo)).font(.title3).foregroundStyle(Tema.sobreTinta)
                     .frame(width: 42, height: 42).background(Circle().fill(Tema.aurora))
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -986,7 +1013,7 @@ struct InfoChatVista: View {
                                     Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Tema.celeste)
                                 }
                                 .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.tinta.opacity(0.06)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1045,6 +1072,6 @@ struct InfoChatVista: View {
         }
         .foregroundStyle(Tema.celeste)
         .frame(width: 80, height: 58)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.tinta.opacity(0.07)))
     }
 }

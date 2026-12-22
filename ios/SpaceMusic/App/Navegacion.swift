@@ -46,6 +46,7 @@ enum Destino: Hashable {
     case dedicatoria(Int)
     case preparar
     case resumen
+    case personalizar
 }
 
 /// Pestaña elegida y pantallas abiertas en cada pestaña.
@@ -119,6 +120,7 @@ final class Navegacion {
                 verActualizacion = true
             }
         case "novedades": ir(.novedades)
+        case "personalizar": ir(.personalizar)
         case "perfil": pestana = .perfil
         case "estadisticas": ir(.estadisticas)
         case "favoritos": ir(.favoritos)
@@ -164,12 +166,12 @@ struct VistaDestino: View {
     var body: some View {
         Group {
             switch destino {
-            case .album(let n): AlbumVista(nombre: n)
-            case .artista(let n): ArtistaVista(nombre: n)
+            case .album(let n): AlbumVista(nombre: n).pantallaOscura()
+            case .artista(let n): ArtistaVista(nombre: n).pantallaOscura()
             case .playlist(let id): PlaylistVista(id: id)
             // Internet: las mismas pantallas de la biblioteca, con sus datos de internet
-            case .artistaInternet(let id): ArtistaVista(nombre: "", internet: id)
-            case .albumInternet(let id): AlbumVista(nombre: "", internet: id)
+            case .artistaInternet(let id): ArtistaVista(nombre: "", internet: id).pantallaOscura()
+            case .albumInternet(let id): AlbumVista(nombre: "", internet: id).pantallaOscura()
             case .playlistInternet(let id): PlaylistVista(id: 0, internet: id)
             case .genero(let n): GeneroVista(nombre: n)
             case .mix(let id, let t): MixVista(id: id, titulo: t)
@@ -198,13 +200,14 @@ struct VistaDestino: View {
             case .salaJuntos(let id): JuntosVista(id: id)
             case .rutas: RutasVista()
             case .descubrir: DescubrirVista()
-            case .radioIA: RadioIAVista()
+            case .radioIA: RadioIAVista().pantallaOscura()
             case .coincidimos: CoincidimosVista()
             case .sesionCoincidimos(let id): SesionCoincidimosVista(id: id)
             case .dedicatorias: DedicatoriasVista()
             case .dedicatoria(let id): DedicatoriaVista(id: id)
             case .preparar: PrepararVista()
             case .resumen: ResumenVista()
+            case .personalizar: PersonalizarVista()
             }
         }
     }

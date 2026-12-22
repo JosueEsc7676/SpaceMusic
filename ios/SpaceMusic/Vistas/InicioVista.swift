@@ -22,6 +22,10 @@ struct InicioVista: View {
     @AppStorage("p.tarjetas") private var tarjetasOn = true
     @AppStorage("p.accesos") private var nAccesos = "6"
     @AppStorage("p.version") private var pVersion = 0
+    @AppStorage("p.diseno") private var diseno = "clasico"
+
+    /// Diseño con su propio Inicio (nil: el de siempre).
+    private var propio: String? { InicioDiseno.propios.contains(diseno) ? diseno : nil }
 
     var body: some View {
         ScrollView {
@@ -35,7 +39,10 @@ struct InicioVista: View {
             }
         }
         .refreshable { await cargar(); await cargarParaTi() }
-        .navigationTitle(saludo)
+        .background { if let propio, let f = InicioDiseno.fondo(propio) { f.ignoresSafeArea() } }
+        .navigationTitle(propio == nil ? saludo : "")
+        .navigationBarTitleDisplayMode(propio == nil ? .automatic : .inline)
+        .toolbarColorScheme(propio.flatMap(InicioDiseno.fondo) == nil ? nil : .dark, for: .navigationBar)
         .toolbar {
             if campana {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -126,7 +133,7 @@ struct InicioVista: View {
             }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icono).font(.headline).foregroundStyle(.black)
+                Image(systemName: icono).font(.headline).foregroundStyle(Tema.sobreTinta)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(LinearGradient(colors: colores, startPoint: .topLeading, endPoint: .bottomTrailing)))
                 Text(titulo).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.85)
@@ -142,7 +149,7 @@ struct InicioVista: View {
     @ViewBuilder
     private func contenido(_ i: Inicio) -> some View {
         LazyVStack(alignment: .leading, spacing: 30) {
-            if conFecha {
+            if conFecha, propio == nil {
                 Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalized)
                     .font(.caption.weight(.bold)).foregroundStyle(Tema.secundario).textCase(.uppercase)
                     .padding(.horizontal).padding(.bottom, -18)
@@ -173,15 +180,77 @@ struct InicioVista: View {
             }
             // Las secciones en el orden elegido (Personalizar → Secciones de Inicio), cada cosa una sola vez
             let a = armar(i)
-            ForEach(a.orden, id: \.self) { id in seccion(id, a) }
-                .environment(\.vistaFilas, P.txt("inicioVista", "carrusel"))
-            if !(net.disponible && net.soloInternet) {
+            if let propio { InicioDiseno(id: propio, datos: datosDiseno(i, a)) }
+            else {
+                ForEach(a.orden, id: \.self) { id in seccion(id, a) }
+                    .environment(\.vistaFilas, P.txt("inicioVista", "carrusel"))
+            }
+            if propio == nil, !(net.disponible && net.soloInternet) {
                 Text("\(i.totalCanciones) canciones en el servidor")
                     .font(.caption).foregroundStyle(Tema.secundario)
                     .frame(maxWidth: .infinity)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, propio == "brutal" ? 0 : 12)
+    }
+
+    /// Las mismas secciones, en el mismo orden, como fichas para el Inicio propio del diseño.
+    private func datosDiseno(_ i: Inicio, _ a: Armado) -> DatosDiseno {
+        var d = DatosDiseno(saludo: saludo, total: i.totalCanciones)
+        if a.orden.contains("destacado") {
+            if let c = i.recientes.first { d.destacadas.append(Ficha(c, etiqueta: "Sigue escuchando")) }
+            d.destacadas += i.mixes.prefix(2).map { Ficha($0, etiqueta: "Hecho para ti") }
+            if let c = i.recienAgregadas.first(where: { $0.id != i.recientes.first?.id }) { d.destacadas.append(Ficha(c, etiqueta: "Recién llegada")) }
+        }
+        let arriba = Set(d.destacadas.map(\.id))
+        func poner(_ id: String, _ titulo: String, _ clase: Bloque.Clase = .musica, _ f: [Ficha]) {
+            let nuevas = f.filter { !arriba.contains($0.id) }
+            if !nuevas.isEmpty { d.bloques.append(Bloque(id: id, titulo: titulo, clase: clase, fichas: nuevas)) }
+        }
+        for id in a.orden {
+            switch id {
+            case "accesos":
+                var f = [Ficha(titulo: "Me gusta", sub: "Tus favoritas", simbolo: "heart.fill", accion: .destino(.favoritos))]
+                if djVisible, !a.orden.contains("dj") { f.append(Ficha(titulo: "DJ Nova", sub: "Tu DJ con IA", simbolo: "waveform", accion: .destino(.radioIA))) }
+                poner(id, "Accesos rápidos", .accesos, f + a.accesos.map { Ficha($0) })
+            case "recientes": poner(id, "Continúa escuchando", .musica, a.recientes.map { Ficha($0) })
+            case "paraTi":
+                for (n, x) in a.paraTi.enumerated() {
+                    if !x.canciones.isEmpty { poner("\(id)c\(n)", x.titulo, .musica, x.canciones.map { Ficha($0) }) }
+                    else if !x.albumes.isEmpty { poner("\(id)a\(n)", x.titulo, .musica, x.albumes.map { Ficha($0, artista: false) }) }
+                    else { poner("\(id)r\(n)", x.titulo, .nombres, x.artistas.map { Ficha($0, artista: true) }) }
+                }
+            case "mezclas":
+                poner(id, "Hecho para ti", .musica, a.mixes.map { Ficha($0) } + [
+                    Ficha(titulo: "Mezcla del día", sub: "40 canciones para hoy", simbolo: "sun.max.fill", accion: .mezcla(ruta: "/api/shuffle/diario?cantidad=40", contexto: "mix")),
+                    Ficha(titulo: "Aleatorio de todo", sub: "Toda la biblioteca", simbolo: "shuffle", accion: .mezcla(ruta: "/api/shuffle/cola?cantidad=50", contexto: "otro"))])
+            case "favoritas": poner(id, "Lo que más escuchas", .musica, a.favoritas.map { Ficha($0) })
+            case "dj": if djVisible { poner(id, "Tu DJ", .accesos, [Ficha(titulo: "DJ Nova", sub: "Pon música y platica con tu DJ", simbolo: "waveform", accion: .destino(.radioIA))]) }
+            case "amigos":
+                poner(id, "Tus amigos escuchan", .musica, amigos.compactMap { x in
+                    guard let c = x.cancion else { return nil }
+                    var f = Ficha(c)
+                    f.sub = "\(x.usuario?.nombre ?? "") · \(c.artista)"
+                    return f
+                })
+            case "nuevas": poner(id, "Recién llegadas", .musica, a.nuevas.map { Ficha($0) })
+            case "tendencias": poner(id, "Tendencias de la semana", .ranking, a.tendencias.map { Ficha($0) })
+            case "resumen":
+                if !i.recientes.isEmpty { poner(id, "Tu resumen", .accesos, [Ficha(titulo: "Tu semana y tu mes", sub: "Minutos, artistas y canciones", simbolo: "chart.bar.fill", accion: .destino(.resumen))]) }
+            case "albumes": poner(id, "Álbumes", .musica, a.albumes.map { Ficha($0) })
+            case "artistas": poner(id, "Artistas", .nombres, a.artistas.map { Ficha($0) })
+            case "comunidad": poner(id, "De la comunidad", .musica, a.comunidad.map { Ficha($0) })
+            case "generos": poner(id, "Explora por género", .nombres, i.generos.prefix(12).map { Ficha($0) })
+            case "experiencias":
+                poner(id, "Experiencias", .accesos, [
+                    Ficha(titulo: "Rutas musicales", sub: "De tranquilo a con energía", simbolo: "safari", accion: .destino(.rutas)),
+                    Ficha(titulo: "Descubrir", sub: "Algo nuevo para ti", simbolo: "sparkles", accion: .destino(.descubrir)),
+                    Ficha(titulo: "Coincidimos", sub: "Con alguien más", simbolo: "person.2.fill", accion: .destino(.coincidimos)),
+                    Ficha(titulo: "Sin internet", sub: "Para el camino", simbolo: "arrow.down.circle.fill", accion: .destino(.preparar))])
+            default: break
+            }
+        }
+        return d
     }
 
     /// Lo que va en cada sección, repartido en el orden elegido para que nada salga dos veces.
@@ -349,7 +418,7 @@ struct TarjetaAmigo: View {
                         Avatar(ruta: u.fotoPerfil, nombre: u.nombre, tamano: 46)
                         if actividad.ahora {
                             Circle().fill(Color.green).frame(width: 12, height: 12)
-                                .overlay(Circle().stroke(Color.black, lineWidth: 2))
+                                .overlay(Circle().stroke(Tema.fondo, lineWidth: 2))
                         }
                     }
                 }
@@ -423,6 +492,8 @@ struct Destacado: View {
         .frame(minHeight: 220)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .foregroundStyle(.white)
+        .siempreOscuro()
         .padding(.horizontal)
     }
 
@@ -448,7 +519,7 @@ struct Ranking: View {
                     HStack(spacing: 12) {
                         Text("\(i + 1)")
                             .font(.system(.title2, design: .rounded).weight(.heavy))
-                            .foregroundStyle(i < 3 ? AnyShapeStyle(Tema.aurora) : AnyShapeStyle(Color.white.opacity(0.45)))
+                            .foregroundStyle(i < 3 ? AnyShapeStyle(Tema.aurora) : AnyShapeStyle(Color.tinta.opacity(0.45)))
                             .frame(width: 30)
                         Portada(ruta: c.portadaUrl, tamano: 46, radio: 8)
                         VStack(alignment: .leading, spacing: 2) {

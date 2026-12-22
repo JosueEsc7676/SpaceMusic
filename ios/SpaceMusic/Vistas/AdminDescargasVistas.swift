@@ -472,7 +472,7 @@ struct ImagenExterna: View {
     let redonda: Bool
     var body: some View {
         AsyncImage(url: url.flatMap(URL.init(string:))) { fase in
-            if let img = fase.image { img.resizable().scaledToFill() } else { Color.white.opacity(0.08).overlay(Image(systemName: "music.note").foregroundStyle(Tema.secundario)) }
+            if let img = fase.image { img.resizable().scaledToFill() } else { Color.tinta.opacity(0.08).overlay(Image(systemName: "music.note").foregroundStyle(Tema.secundario)) }
         }
         .clipShape(redonda ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 6)))
     }

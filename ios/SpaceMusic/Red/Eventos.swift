@@ -28,6 +28,8 @@ final class Eventos {
     private(set) var ultimaReaccion: Mensaje?
     /// Usuario que vio los mensajes por última vez.
     private(set) var ultimoVisto: (por: String, cuando: Date)?
+    /// Quien está escribiendo ahora en su chat contigo, y cuándo lo dijo el servidor.
+    private(set) var ultimoEscribiendo: (por: String, cuando: Date)?
     /// Conversación abierta en pantalla (para no avisar de sus mensajes).
     var chatAbierto: String?
     var appActiva = true
@@ -177,6 +179,10 @@ final class Eventos {
             if let json = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let por = json["por"] as? String {
                 ultimoVisto = (por, Date())
             }
+        case "escribiendo":
+            if let json = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let por = json["por"] as? String {
+                ultimoEscribiendo = (por, Date())
+            }
         case "juntos", "juntos-fin", "juntos-reaccion":
             EscuchaJuntos.compartida.evento(evento, datos: d)
         case "control-orden", "control-dispositivos", "control-ack":
@@ -259,6 +265,9 @@ final class Eventos {
     }
 
     static func pedirPermiso() {
+        #if targetEnvironment(simulator)
+        if Capturas.sesion != nil { return }
+        #endif
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 }

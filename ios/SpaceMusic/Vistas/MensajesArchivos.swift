@@ -220,19 +220,19 @@ struct AudioMensaje: View {
         HStack(spacing: 10) {
             Button { Task { await voz.alternar(clave: clave, url: url, datos: datos) } } label: {
                 Group {
-                    if esta && voz.cargando { ProgressView().tint(mio ? .white : .black) }
+                    if esta && voz.cargando { ProgressView().tint(mio ? Color.tinta : Tema.sobreTinta) }
                     else { Image(systemName: esta && voz.sonando ? "pause.fill" : "play.fill").font(.body.weight(.bold)) }
                 }
-                .foregroundStyle(mio ? .white : .black)
+                .foregroundStyle(mio ? Color.tinta : Tema.sobreTinta)
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(mio ? Color.black : Color.white))
+                .background(Circle().fill(mio ? Tema.sobreTinta : Color.tinta))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(esta && voz.sonando ? "Pausar mensaje de voz" : "Reproducir mensaje de voz")
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill((mio ? Color.black : Color.white).opacity(0.22)).frame(height: 4)
-                    Capsule().fill(mio ? Color.black : Color.white).frame(width: g.size.width * avance, height: 4)
+                    Capsule().fill((mio ? Tema.sobreTinta : Color.tinta).opacity(0.22)).frame(height: 4)
+                    Capsule().fill(mio ? Tema.sobreTinta : Color.tinta).frame(width: g.size.width * avance, height: 4)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())

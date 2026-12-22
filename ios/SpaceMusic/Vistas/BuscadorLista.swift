@@ -85,26 +85,26 @@ private struct BuscadorOculto: ViewModifier {
     private var campo: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.75))
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.tinta.opacity(0.75))
                 TextField("Buscar", text: $buscador.texto)
                     .focused($foco).autocorrectionDisabled().submitLabel(.search)
                 if !buscador.texto.isEmpty {
-                    Button { buscador.texto = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.6)) }
+                    Button { buscador.texto = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.tinta.opacity(0.6)) }
                         .accessibilityLabel("Borrar búsqueda")
                 }
             }
             .padding(.horizontal, 14).frame(height: 42)
-            .fondoCristal(Capsule(), relleno: Color(white: 0.26))
+            .fondoCristal(Capsule(), relleno: Tema.superficie)
             if buscador.buscando {
                 Button { foco = false; buscador.cerrar() } label: {
                     Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 42, height: 42)
-                        .fondoCristal(Circle(), relleno: Color(white: 0.26))
+                        .fondoCristal(Circle(), relleno: Tema.superficie)
                 }
                 .accessibilityLabel("Cerrar búsqueda")
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.tinta)
         .padding(.horizontal, 18).padding(.top, 6)
     }
 }

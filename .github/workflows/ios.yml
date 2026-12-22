@@ -4,6 +4,8 @@ name: App iPhone
 
 on:
   push:
+    # Las capturas de las pantallas se sacan aparte (capturas.yml)
+    branches-ignore: [capturas-ios]
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"

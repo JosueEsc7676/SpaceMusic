@@ -1060,8 +1060,8 @@ struct DescargasVista: View {
                                 .background(Circle().fill(Tema.tarjeta))
                         }
                         Button { Reproductor.compartido.reproducir(descargas.canciones, contexto: "descargas") } label: {
-                            Image(systemName: "play.fill").font(.title2).foregroundStyle(.black).frame(width: 54, height: 54)
-                                .background(Circle().fill(Color.white))
+                            Image(systemName: "play.fill").font(.title2).foregroundStyle(Tema.sobreTinta).frame(width: 54, height: 54)
+                                .background(Circle().fill(Color.tinta))
                         }
                     }
                 }

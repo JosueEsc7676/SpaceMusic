@@ -32,8 +32,6 @@
 	<string>Para guardar en Fotos las imágenes de versos y dedicatorias.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Para elegir tu foto de perfil, tu portada o la imagen de una playlist.</string>
-	<key>UIUserInterfaceStyle</key>
-	<string>Dark</string>
 	<!-- Ícono como imágenes sueltas (el catálogo de imágenes exige el simulador instalado) -->
 	<key>CFBundleIcons</key>
 	<dict>

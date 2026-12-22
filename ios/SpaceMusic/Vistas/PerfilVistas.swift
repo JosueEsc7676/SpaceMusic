@@ -35,7 +35,7 @@ struct MiPerfilVista: View {
                         if eventos.notificacionesSinLeer > 0 {
                             Text("\(eventos.notificacionesSinLeer)").font(.caption.weight(.bold))
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Capsule().fill(Tema.rosa)).foregroundStyle(.black)
+                                .background(Capsule().fill(Tema.rosa)).foregroundStyle(Tema.sobreTinta)
                         }
                     }
                 }
@@ -203,15 +203,15 @@ struct PerfilVista: View {
                         HStack(spacing: 12) {
                             ImagenRemota(ruta: c.portadaUrl, icono: "music.note").frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
                             VStack(alignment: .leading, spacing: 2) {
-                                Label("Canción del momento · \(p.momentoDuracion) s", systemImage: "heart.fill").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.75))
+                                Label("Canción del momento · \(p.momentoDuracion) s", systemImage: "heart.fill").font(.caption.weight(.bold)).foregroundStyle(Color.tinta.opacity(0.75))
                                 Text(c.nombre).font(.headline).lineLimit(1)
-                                Text(c.artista).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                                Text(c.artista).font(.subheadline).foregroundStyle(Color.tinta.opacity(0.7)).lineLimit(1)
                             }
                             Spacer()
                             Image(systemName: "play.circle.fill").font(.title)
                         }
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.09)))
+                        .background(RoundedRectangle(cornerRadius: 18).fill(Color.tinta.opacity(0.09)))
                         .contentShape(RoundedRectangle(cornerRadius: 18))
                     }
                     .buttonStyle(.plain)
@@ -256,7 +256,7 @@ struct PerfilVista: View {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             ForEach(p.insignias, id: \.id) { i in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Image(systemName: Insignias.simbolo(i.icono)).font(.headline).foregroundStyle(.black)
+                                    Image(systemName: Insignias.simbolo(i.icono)).font(.headline).foregroundStyle(Tema.sobreTinta)
                                         .frame(width: 38, height: 38).background(Circle().fill(Color(hexCadena: i.color)))
                                     Text(i.nombre).font(.subheadline.weight(.bold))
                                     Text(i.descripcion).font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
@@ -374,7 +374,7 @@ struct PerfilVista: View {
                         if p.esYo {
                             Button { paraPortada = false; eligiendo = true } label: {
                                 Image(systemName: "camera.fill").font(.caption).padding(7)
-                                    .background(Circle().fill(Color.white)).foregroundStyle(.black)
+                                    .background(Circle().fill(Color.tinta)).foregroundStyle(Tema.sobreTinta)
                             }
                         }
                     }
@@ -398,7 +398,7 @@ struct PerfilVista: View {
                     Text([e.emoji, e.texto].compactMap { $0 }.joined(separator: " "))
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(.white.opacity(0.1)))
+                        .background(Capsule().fill(Color.tinta.opacity(0.1)))
                 }
                 if let b = p.biografia, !b.isEmpty { Text(b).font(.subheadline) }
                 HStack(spacing: 18) {
@@ -599,7 +599,7 @@ struct GraficaGeneros: View {
                     }
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule().fill(Color.tinta.opacity(0.08))
                             Capsule().fill(LinearGradient(colors: [color(g.nombre), color(g.nombre).opacity(0.65)], startPoint: .leading, endPoint: .trailing))
                                 .frame(width: max(8, geo.size.width * g.porcentaje / 100))
                         }

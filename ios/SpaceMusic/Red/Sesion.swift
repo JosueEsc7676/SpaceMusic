@@ -33,6 +33,14 @@ final class Sesion {
             usuario = try? JSONDecoder().decode(Usuario.self, from: datos)
         }
         if token != nil, !tokenVigente() { token = nil }
+        #if targetEnvironment(simulator)
+        // Capturas automáticas: servidor de demostración con datos inventados (nunca en el iPhone)
+        if let c = Capturas.sesion {
+            servidor = c.servidor
+            token = c.token
+            usuario = try? JSONDecoder().decode(Usuario.self, from: c.usuario)
+        }
+        #endif
     }
 
     func guardar(token nuevo: String?, usuario u: Usuario?) {

@@ -176,11 +176,11 @@ struct BotonMix: View {
         Button { Task { await mix.alternar(canciones) } } label: {
             Label("Mix", systemImage: "slider.vertical.3")
                 .font(.subheadline.weight(.bold)).lineLimit(1).fixedSize()
-                .foregroundStyle(mix.activo ? .white : Tema.texto)
+                .foregroundStyle(mix.activo ? Color.tinta : Tema.texto)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background {
                     if mix.activo { Capsule().fill(LinearGradient(colors: [.mint, .teal], startPoint: .leading, endPoint: .trailing)) }
-                    else { Capsule().stroke(.white.opacity(0.3)) }
+                    else { Capsule().stroke(Color.tinta.opacity(0.3)) }
                 }
         }
         .buttonStyle(.plain)
@@ -230,7 +230,7 @@ struct EtiquetaTono: View {
         return Color(hue: n / 12, saturation: camelot.hasSuffix("A") ? 0.42 : 0.55, brightness: 0.95)
     }
     var body: some View {
-        Text(camelot).font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(.black)
+        Text(camelot).font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Tema.sobreTinta)
             .padding(.horizontal, 6).padding(.vertical, 1.5)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(color))
             .fixedSize()
@@ -269,14 +269,14 @@ struct TransicionMixFila: View {
         let sonando = Reproductor.compartido.mezclando?.cancion.id == b.id
         HStack(spacing: 0) {
             // El hilo que une las dos canciones
-            Rectangle().fill(Color.white.opacity(0.14)).frame(width: 2, height: 44).padding(.leading, 23).padding(.trailing, 10)
+            Rectangle().fill(Color.tinta.opacity(0.14)).frame(width: 2, height: 44).padding(.leading, 23).padding(.trailing, 10)
                 .allowsHitTesting(false)
             Button(action: abrir) {
                 HStack(spacing: 8) {
                     if let p {
                         Image(systemName: p.auto ? "sparkles" : p.estilo == TransicionDJ.personalizada ? "slider.vertical.3" : "waveform")
                             .font(.footnote.weight(.bold))
-                            .foregroundStyle(p.auto ? .black : .mint)
+                            .foregroundStyle(p.auto ? Tema.sobreTinta : .mint)
                             .frame(width: 24, height: 24)
                             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.auto ? Color.mint : Color.mint.opacity(0.18)))
                             .symbolEffect(.pulse, options: .repeating, isActive: !reducirMovimiento && sonando)
@@ -294,7 +294,7 @@ struct TransicionMixFila: View {
                 .lineLimit(1).fixedSize()
                 .padding(.leading, 8).padding(.trailing, 12)
                 .frame(minHeight: 40)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.11)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Tema.superficie))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(sonando ? Color.mint : Tema.linea))
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }

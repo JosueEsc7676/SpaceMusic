@@ -383,7 +383,7 @@ struct ImagenPropuesta: View {
     @State private var imagen: UIImage?
     var body: some View {
         Group {
-            if let imagen { Image(uiImage: imagen).resizable().scaledToFit() } else { Color.white.opacity(0.06) }
+            if let imagen { Image(uiImage: imagen).resizable().scaledToFit() } else { Color.tinta.opacity(0.06) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .task {

@@ -34,7 +34,7 @@ enum P {
     }
 }
 
-/// Diseños completos (los mismos de la web, menos «Claro»): cada uno cambia de una vez colores, letra, formas,
+/// Diseños completos (los mismos de la web): cada uno cambia de una vez colores, letra, formas,
 /// filas de Inicio, reproductor y detalles de las portadas (`AdornoDiseno`) y los títulos (`titulo()`).
 enum Disenos {
     struct Diseno { let id: String; let nombre: String; let detalle: String; let colores: [Color]; let valores: [String: Any] }
@@ -54,6 +54,8 @@ enum Disenos {
                valores: ["tema": "neon", "acento": "Fucsia", "p.brillo": 45.0, "iconosColor": true, "p.radioPortadas": 12.0, "p.npEstilo": "vinilo"]),
         Diseno(id: "brutal", nombre: "Brutalista", detalle: "Sin curvas y bordes gruesos", colores: [.black, Color(hex: "#161616"), Color(hex: "#b6f06a")],
                valores: ["tema": "carbon", "acento": "Lima", "p.radioPortadas": 0.0, "p.inicioVista": "cuadricula", "p.burbujas": "acento", "p.chatEsquinas": 4.0, "p.brillo": 0.0]),
+        Diseno(id: "claro", nombre: "Claro", detalle: "Blanco natural, con tarjetas suaves", colores: [Color(hex: "#f5f5f7"), .white, Color(hex: "#2f7bf0")],
+               valores: ["p.modo": "claro", "tema": "noche", "acento": "Azul", "p.brillo": 0.0, "p.radioPortadas": 12.0]),
     ]
     /// Claves de aspecto que vuelven a lo de fábrica al elegir un diseño (lo de Inicio y la barra se respeta).
     static let aspecto = ["tema", "acento", "iconosColor", "p.acentoPersonal", "p.brillo", "p.oled", "p.fuente", "p.tamTexto", "p.radioPortadas", "p.tamPortadas",
@@ -62,6 +64,8 @@ enum Disenos {
     static func aplicar(_ id: String) {
         guard let d = todos.first(where: { $0.id == id }) else { return }
         let u = UserDefaults.standard
+        // El modo claro que puso «Claro» se quita al salir de él; el que elegiste tú se respeta
+        if u.string(forKey: "p.diseno") == "claro" { u.removeObject(forKey: "p.modo") }
         aspecto.forEach { u.removeObject(forKey: $0) }
         for (k, v) in d.valores { u.set(v, forKey: k) }
         u.set(id, forKey: "p.diseno")
@@ -139,6 +143,7 @@ struct PersonalizarVista: View {
     @AppStorage("iconosColor") private var iconosColor = false
     @AppStorage("p.brillo") private var brillo = 22.0
     @AppStorage("p.oled") private var oled = false
+    @AppStorage("p.modo") private var modo = "oscuro"
     // Letra
     @AppStorage("p.fuente") private var fuente = "sistema"
     @AppStorage("p.tamTexto") private var tamTexto = "m"
@@ -205,7 +210,7 @@ struct PersonalizarVista: View {
                                     .padding(8)
                                 }
                                 .frame(height: 64)
-                                .overlay(RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 10).stroke(diseno == d.id ? Tema.celeste : .white.opacity(0.12), lineWidth: diseno == d.id ? 2.5 : 1))
+                                .overlay(RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 10).stroke(diseno == d.id ? Tema.celeste : Color.tinta.opacity(0.12), lineWidth: diseno == d.id ? 2.5 : 1))
                                 Text(d.nombre).font(.subheadline.weight(.semibold))
                                 Text(d.detalle).font(.caption2).foregroundStyle(Tema.secundario).lineLimit(2)
                             }
@@ -214,6 +219,11 @@ struct PersonalizarVista: View {
                     }
                 }
             } header: { Text("Diseño") }
+
+            Section {
+                Picker("Modo", selection: $modo) { Text("Oscuro").tag("oscuro"); Text("Claro").tag("claro"); Text("Automático").tag("auto") }
+                    .pickerStyle(.segmented)
+            } header: { Text("Modo") } footer: { Text("Automático usa el modo claro u oscuro del iPhone. Retro, Neón y Brutalista tienen su propio fondo en Inicio.") }
 
             Section("Posiciones") {
                 Picker("Filas de Inicio", selection: $inicioVista) { Text("Carrusel").tag("carrusel"); Text("Cuadrícula").tag("cuadricula"); Text("Tarjetas grandes").tag("grandes") }
@@ -227,7 +237,7 @@ struct PersonalizarVista: View {
                             VStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 10).fill(t.fondo)
                                     .overlay(alignment: .top) { RoundedRectangle(cornerRadius: 10).fill(RadialGradient(colors: [t.halo.opacity(0.5), .clear], center: .top, startRadius: 0, endRadius: 50)) }
-                                    .overlay { RoundedRectangle(cornerRadius: 10).stroke(tema == t.id ? Tema.celeste : .white.opacity(0.15), lineWidth: tema == t.id ? 2.5 : 1) }
+                                    .overlay { RoundedRectangle(cornerRadius: 10).stroke(tema == t.id ? Tema.celeste : Color.tinta.opacity(0.15), lineWidth: tema == t.id ? 2.5 : 1) }
                                     .frame(height: 46)
                                 Text(t.nombre).font(.caption2).lineLimit(1)
                             }
@@ -239,7 +249,7 @@ struct PersonalizarVista: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 10) {
                         ForEach(Tema.acentos, id: \.nombre) { a in
                             Circle().fill(a.color).frame(width: 30, height: 30)
-                                .overlay { if acento == a.nombre { Circle().stroke(.white, lineWidth: 2.5).padding(-4) } }
+                                .overlay { if acento == a.nombre { Circle().stroke(Color.tinta, lineWidth: 2.5).padding(-4) } }
                                 .onTapGesture { acento = a.nombre }
                                 .accessibilityLabel(a.nombre)
                         }

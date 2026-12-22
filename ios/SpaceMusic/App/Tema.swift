@@ -1,7 +1,23 @@
 import SwiftUI
 
 /// Colores de SpaceMusic (los mismos de la web: fondo negro y aurora lila/celeste/rosa).
+extension Color {
+    /// Blanco en oscuro y casi negro en claro: para textos, líneas y rellenos sobre el fondo de la app.
+    static let tinta = Tema.dinamico(.white, Color(red: 0.05, green: 0.05, blue: 0.07))
+}
+
 extension View {
+    /// Pantallas y tarjetas que van sobre una portada o un fondo propio oscuro: se quedan oscuras también en modo claro.
+    func siempreOscuro() -> some View {
+        environment(\.colorScheme, .dark)
+    }
+    /// Lo mismo para una pantalla entera (con su barra de arriba).
+    func pantallaOscura() -> some View {
+        foregroundStyle(Color.white).environment(\.colorScheme, .dark)
+            .background(Color(red: 0.043, green: 0.043, blue: 0.055).ignoresSafeArea())
+            .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+
     /// Fondo del tema elegido detrás de cada pantalla (iOS 18+; en iOS 17 queda el negro de siempre).
     @ViewBuilder
     func fondoTema() -> some View {
@@ -21,12 +37,44 @@ extension View {
 
 enum Tema {
     /// Fondo del tema elegido (Ajustes → Apariencia → Tema). «Noche» es el negro de siempre.
-    static var fondo: Color { P.si("oled", false) ? .black : temaActual.fondo }
-    static var elevado: Color { P.si("oled", false) ? Color(white: 0.03) : temaActual.elevado }
+    static var fondo: Color { dinamico(P.si("oled", false) ? .black : temaActual.fondo, temaActual.claro) }
+    static var elevado: Color { dinamico(P.si("oled", false) ? Color(white: 0.03) : temaActual.elevado, .white) }
+    /// Modo claro, oscuro o el del iPhone (Personalizar → Modo). Los colores de aquí se adaptan solos: en claro,
+    /// tinta oscura sobre blanco (no son los colores oscuros invertidos).
+    static var esquema: ColorScheme? {
+        switch P.txt("modo", "oscuro") { case "claro": .light; case "auto": nil; default: .dark }
+    }
+    static func dinamico(_ oscuro: Color, _ claro: Color) -> Color {
+        let o = UIColor(oscuro), c = UIColor(claro)
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? c : o })
+    }
+    /// El mismo color con contraste suficiente sobre blanco: más profundo y saturado, sin cambiar de tono.
+    static func legible(_ color: Color) -> Color {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        if s < 0.12 { return Color(red: 0.11, green: 0.11, blue: 0.12) }
+        // Amarillos y verdes se ven más claros que azules y morados con el mismo brillo
+        let amarillo = h > 0.09 && h < 0.5
+        return Color(hue: Double(h), saturation: Double(min(1, s * 1.35 + 0.18)), brightness: Double(min(b, amarillo ? 0.60 : 0.86)))
+    }
+    static func adaptado(_ color: Color) -> Color { dinamico(color, legible(color)) }
+    /// Texto o icono encima de un relleno de tinta o del color de la app.
+    static let sobreTinta = dinamico(.black, .white)
+    /// Relleno sólido de tarjetas, burbujas recibidas y avisos.
+    static let superficie = dinamico(Color(white: 0.17), Color(red: 0.91, green: 0.91, blue: 0.93))
     /// Intensidad del brillo de color de arriba (Personalizar → Tema y color).
     static var brillo: Double { P.num("brillo", 22) / 100 }
     /// Los cinco temas (los mismos de la web): fondo, superficie y el brillo de color de arriba.
-    struct Estilo { let id: String; let nombre: String; let fondo: Color; let elevado: Color; let halo: Color }
+    struct Estilo {
+        let id: String; let nombre: String; let fondo: Color; let elevado: Color; let halo: Color
+        /// Fondo en modo claro: casi blanco con una pizca del color del tema.
+        var claro: Color {
+            var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+            UIColor(halo).getRed(&r, green: &g, blue: &b, alpha: &a)
+            let k = 0.05
+            return Color(red: 1 - k + Double(r) * k, green: 1 - k + Double(g) * k, blue: 1 - k + Double(b) * k)
+        }
+    }
     static let temas: [Estilo] = [
         Estilo(id: "noche", nombre: "Noche", fondo: .black, elevado: Color(red: 0.043, green: 0.043, blue: 0.055), halo: .white),
         Estilo(id: "oceano", nombre: "Océano", fondo: Color(red: 0.012, green: 0.031, blue: 0.059), elevado: Color(red: 0.055, green: 0.102, blue: 0.165), halo: Color(red: 0.25, green: 0.61, blue: 1.0)),
@@ -45,17 +93,18 @@ enum Tema {
     static var temaActual: Estilo { temas.first { $0.id == temaGuardado } ?? temas[0] }
     /// Iconos de la barra de pestañas con el color de la app (en vez de blanco).
     static var iconosColor: Bool { UserDefaults.standard.bool(forKey: "iconosColor") }
-    static let tarjeta = Color.white.opacity(0.06)
-    static let linea = Color.white.opacity(0.08)
-    static let texto = Color(red: 0.98, green: 0.98, blue: 0.98)
-    static let secundario = Color.white.opacity(0.6)
-    static let lila = Color(red: 0.706, green: 0.647, blue: 1.0)
+    static let tarjeta = Color.tinta.opacity(0.06)
+    static let linea = Color.tinta.opacity(0.08)
+    static let texto = dinamico(Color(red: 0.98, green: 0.98, blue: 0.98), Color(red: 0.07, green: 0.07, blue: 0.08))
+    static let secundario = Color.tinta.opacity(0.6)
+    static let lila = adaptado(Color(red: 0.706, green: 0.647, blue: 1.0))
     /// Nova (el DJ): un solo color de acento, verde agua, sobre superficies oscuras lisas.
     static let nova = Color(red: 0.176, green: 0.831, blue: 0.749)
     static let novaOscuro = Color(red: 0.06, green: 0.18, blue: 0.17)
     static let superficieNova = Color(red: 0.086, green: 0.086, blue: 0.094)
     /// Color de acento elegido en «Color de la app» (los mismos de la web). Por defecto Cielo, el celeste de siempre.
-    static var celeste: Color {
+    static var celeste: Color { adaptado(acentoOriginal) }
+    static var acentoOriginal: Color {
         if acentoGuardado == "Personal" { return Color(hex: P.txt("acentoPersonal", "#7cc8ff")) }
         return acentos.first { $0.nombre == acentoGuardado }?.color ?? acentos[2].color
     }
@@ -68,7 +117,7 @@ enum Tema {
         ("Lima", Color(hex: "#b6f06a")), ("Menta", Color(hex: "#5ee6c2")), ("Turquesa", Color(hex: "#3fd3e8")), ("Azul", Color(hex: "#5b8cff")),
         ("Violeta", Color(hex: "#9b6bff")), ("Fucsia", Color(hex: "#ff4fb4")), ("Rojo", Color(hex: "#ff5a5f")), ("Oro", Color(hex: "#e8c25a")),
     ]
-    static let rosa = Color(red: 1.0, green: 0.639, blue: 0.784)
+    static let rosa = adaptado(Color(red: 1.0, green: 0.639, blue: 0.784))
     static let peligro = Color(red: 1.0, green: 0.42, blue: 0.42)
 
     static let aurora = LinearGradient(colors: [lila, celeste, rosa], startPoint: .leading, endPoint: .trailing)
@@ -115,8 +164,8 @@ struct BotonPrincipal: ButtonStyle {
             .font(.headline)
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
-            .background(Capsule().fill(Color.white))
-            .foregroundStyle(.black)
+            .background(Capsule().fill(Color.tinta))
+            .foregroundStyle(Tema.sobreTinta)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
@@ -140,7 +189,7 @@ private struct BordeSecundario: ViewModifier {
         if #available(iOS 26, *), Cristal.activo {
             content.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            content.background(Capsule().strokeBorder(Color.white.opacity(0.25)))
+            content.background(Capsule().strokeBorder(Color.tinta.opacity(0.25)))
         }
     }
 }

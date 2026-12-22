@@ -11,11 +11,16 @@ struct SpaceMusicApp: App {
     @AppStorage("buscador") private var buscador = "barra"
     /// Personalizar: al salir de esa pantalla sube la versión y la app se redibuja con lo elegido.
     @AppStorage("p.version") private var pVersion = 0
+    @AppStorage("p.modo") private var modo = "oscuro"
     @AppStorage("p.fuente") private var fuente = "sistema"
     @AppStorage("p.tamTexto") private var tamTexto = "m"
     @AppStorage("p.animaciones") private var animaciones = "completas"
     /// Animación del logo al abrir la app (solo al arrancar, no al volver de segundo plano).
     @State private var bienvenida = true
+
+    #if targetEnvironment(simulator)
+    init() { Capturas.preparar() }
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -27,6 +32,9 @@ struct SpaceMusicApp: App {
                         .ignoresSafeArea().allowsHitTesting(false)
                 }
                 Raiz()
+                    #if targetEnvironment(simulator)
+                    .task { await Capturas.colocar(); bienvenida = false }
+                    #endif
                     .tint(Tema.celeste)
                     // Al cambiar el color, el tema o el buscador se redibuja todo con lo nuevo.
                     .id("\(acento)|\(tema)|\(iconosColor)|\(buscador)|\(pVersion)")
@@ -38,7 +46,7 @@ struct SpaceMusicApp: App {
                         .zIndex(1)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(modo == "claro" ? .light : modo == "auto" ? nil : .dark)
         }
         .onChange(of: fase) { _, nueva in
             if nueva != .active { Reproductor.compartido.guardarEstado() }
@@ -76,8 +84,8 @@ final class Delegado: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         if !Cristal.activo {
             let barra = UITabBarAppearance()
             barra.configureWithDefaultBackground()
-            barra.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
-            barra.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+            barra.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+            barra.backgroundColor = UIColor { $0.userInterfaceStyle == .light ? UIColor.white.withAlphaComponent(0.7) : UIColor.black.withAlphaComponent(0.55) }
             UITabBar.appearance().standardAppearance = barra
             UITabBar.appearance().scrollEdgeAppearance = barra
         }
@@ -109,7 +117,7 @@ struct Raiz: View {
                 Principal()
                     .transition(.opacity)
             } else {
-                Entrada()
+                Entrada().siempreOscuro().background(Color.black.ignoresSafeArea())
                     .transition(.opacity)
             }
         }

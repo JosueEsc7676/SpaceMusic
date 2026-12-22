@@ -43,8 +43,8 @@ struct UsuariosAdminVista: View {
                                 Text("\(f.rawValue) \(cuenta(f))")
                                     .font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .foregroundStyle(filtro == f ? Color.black : Tema.texto)
-                                    .background(Capsule().fill(filtro == f ? Color.white : Tema.tarjeta))
+                                    .foregroundStyle(filtro == f ? Tema.sobreTinta : Tema.texto)
+                                    .background(Capsule().fill(filtro == f ? Color.tinta : Tema.tarjeta))
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(filtro == f ? .isSelected : [])

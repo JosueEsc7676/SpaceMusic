@@ -208,8 +208,8 @@ struct BuscarVista: View {
                         Button { withAnimation(.snappy) { pestana = p } } label: {
                             Text(p.rawValue).font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14).padding(.vertical, 8)
-                                .foregroundStyle(pestana == p ? Color.black : Tema.texto)
-                                .background { if pestana == p { Capsule().fill(Color.white) } }
+                                .foregroundStyle(pestana == p ? Tema.sobreTinta : Tema.texto)
+                                .background { if pestana == p { Capsule().fill(Color.tinta) } }
                                 .fondoCristal(Capsule(), relleno: pestana == p ? .clear : Tema.tarjeta, interactivo: true)
                         }
                         .buttonStyle(.plain)
@@ -405,7 +405,7 @@ struct BuscarVista: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(LinearGradient(
                         colors: [Tema.lila.opacity(0.18), Tema.celeste.opacity(0.08), Tema.rosa.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.tinta.opacity(0.08)))
                     .padding(.horizontal)
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
@@ -432,7 +432,7 @@ struct BuscarVista: View {
                             Button("Mostrar todo") { withAnimation(.snappy) { pestana = .canciones } }
                                 .font(.caption.weight(.bold))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.25)))
+                                .overlay(Capsule().strokeBorder(Color.tinta.opacity(0.25)))
                                 .buttonStyle(.plain)
                         }
                     }
@@ -576,9 +576,9 @@ struct TarjetaResultado: View {
                 }
             }
             Button(action: reproducir) {
-                Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
+                Image(systemName: "play.fill").font(.title3).foregroundStyle(Tema.sobreTinta)
                     .frame(width: 52, height: 52)
-                    .background(Circle().fill(Color.white))
+                    .background(Circle().fill(Color.tinta))
                     .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
             }
             .buttonStyle(.plain)
@@ -598,7 +598,7 @@ struct TarjetaResultado: View {
             HStack(spacing: 8) {
                 Text(etiqueta).font(.caption.weight(.bold))
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                    .background(Capsule().fill(Color.tinta.opacity(0.1)))
                 if let detalle { Text(detalle).font(.subheadline).foregroundStyle(Tema.secundario).lineLimit(1) }
             }
         }

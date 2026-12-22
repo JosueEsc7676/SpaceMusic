@@ -174,17 +174,17 @@ struct FilaDedicatoria: View {
                     HStack(spacing: 6) {
                         Text(d.cancion?.nombre ?? "Canción eliminada").font(.body.weight(.semibold)).lineLimit(1)
                         if d.recibida && !d.vista && d.programadaPara == nil {
-                            Circle().fill(Color.white).frame(width: 7, height: 7).accessibilityLabel("Nueva")
+                            Circle().fill(Color.tinta).frame(width: 7, height: 7).accessibilityLabel("Nueva")
                         }
                     }
                     Text("\(d.recibida ? "De" : "Para") \(d.persona?.nombre ?? "") · \(Formato.hace(d.fecha))")
                         .font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
                     if let primera = d.lineas.first {
-                        Text("“\(primera)”").font(.footnote.italic()).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        Text("“\(primera)”").font(.footnote.italic()).foregroundStyle(Color.tinta.opacity(0.8)).lineLimit(1)
                     } else if d.completa {
-                        Text("La canción completa").font(.footnote.italic()).foregroundStyle(.white.opacity(0.8))
+                        Text("La canción completa").font(.footnote.italic()).foregroundStyle(Color.tinta.opacity(0.8))
                     } else if let m = d.mensaje, !m.isEmpty {
-                        Text("“\(m)”").font(.footnote.italic()).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                        Text("“\(m)”").font(.footnote.italic()).foregroundStyle(Color.tinta.opacity(0.8)).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)

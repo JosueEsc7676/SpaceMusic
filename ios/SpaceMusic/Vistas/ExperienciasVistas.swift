@@ -10,7 +10,7 @@ struct CabeceraExperiencia: View {
     let texto: String
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icono).font(.title2.weight(.semibold)).foregroundStyle(.black)
+            Image(systemName: icono).font(.title2.weight(.semibold)).foregroundStyle(Tema.sobreTinta)
                 .frame(width: 48, height: 48)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.aurora))
             VStack(alignment: .leading, spacing: 4) {
@@ -378,8 +378,8 @@ struct SesionCoincidimosVista: View {
                                 Button(r.1) { Task { await reaccionar(c.id, r.0) } }
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 9).padding(.vertical, 5)
-                                    .foregroundStyle(activo ? Color.black : Tema.texto)
-                                    .background(Capsule().fill(activo ? Color.white : Tema.tarjeta))
+                                    .foregroundStyle(activo ? Tema.sobreTinta : Tema.texto)
+                                    .background(Capsule().fill(activo ? Color.tinta : Tema.tarjeta))
                                     .buttonStyle(.plain)
                                     .accessibilityAddTraits(activo ? .isSelected : [])
                             }
