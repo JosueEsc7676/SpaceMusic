@@ -37,7 +37,7 @@ extension View {
 
 enum Tema {
     /// Fondo del tema elegido (Ajustes → Apariencia → Tema). «Noche» es el negro de siempre.
-    static var fondo: Color { dinamico(P.si("oled", false) ? .black : temaActual.fondo, P.txt("diseno") == "claro" ? Color(hex: "#f5f5f7") : temaActual.claro) }
+    static var fondo: Color { dinamico(P.si("oled", false) ? .black : temaActual.fondo, P.txt("diseno", "clasico") == "claro" ? Color(hex: "#f5f5f7") : temaActual.claro) }
     static var elevado: Color { dinamico(P.si("oled", false) ? Color(white: 0.03) : temaActual.elevado, .white) }
     /// Modo claro, oscuro o el del iPhone (Personalizar → Modo). Los colores de aquí se adaptan solos: en claro,
     /// tinta oscura sobre blanco (no son los colores oscuros invertidos).
