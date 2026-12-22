@@ -250,7 +250,8 @@ struct Portada: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay { ImagenRemota(ruta: ruta, icono: icono, pixeles: (tamano ?? 300) <= 60 ? 160 : 640) }
             .frame(width: tamano, height: tamano)
-            .clipShape(RoundedRectangle(cornerRadius: radio, style: .continuous))
+            // Personalizar → Esquinas de las portadas (las que van sin esquinas se quedan así)
+            .clipShape(RoundedRectangle(cornerRadius: radio == 0 ? 0 : (P.radioPortadas ?? radio), style: .continuous))
     }
 }
 

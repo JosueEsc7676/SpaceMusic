@@ -11,6 +11,9 @@ struct Principal: View {
     @State private var barra = EstadoBarra.compartido
     /// Dónde va la lupa (Ajustes → Apariencia): en la barra, siempre separada o arriba de las pantallas.
     private let buscador = UserDefaults.standard.string(forKey: "buscador") ?? "barra"
+    /// Personalizar → Barra de navegación.
+    private let ocultarMensajes = P.si("ocultarMensajes", false)
+    private let globos = P.si("globos")
 
     init() {
         // Iconos de la barra en color (diseño clásico; en el de vidrio el sistema usa el color de la app al elegir)
@@ -37,7 +40,7 @@ struct Principal: View {
     private var conCristal: some View {
         if #available(iOS 26, *), Cristal.activo {
             pestanasConLupa.modifier(AccesorioReproductor(hayCancion: reproductor.actual != nil, visible: eventos.chatAbierto == nil))
-                .tabBarMinimizeBehavior(.onScrollDown)
+                .tabBarMinimizeBehavior(P.si("barraMinimizar") ? .onScrollDown : .never)
         } else {
             pestanas
         }
@@ -56,14 +59,16 @@ struct Principal: View {
             pila(.biblioteca) { BibliotecaVista() }
                 .tabItem { Label("Biblioteca", systemImage: "square.stack.fill") }
                 .tag(Pestana.biblioteca)
-            pila(.mensajes) { MensajesVista() }
-                .tabItem { Label("Mensajes", systemImage: "bubble.left.and.bubble.right.fill") }
-                .tag(Pestana.mensajes)
-                .badge(eventos.mensajesSinLeer)
+            if !ocultarMensajes {
+                pila(.mensajes) { MensajesVista() }
+                    .tabItem { Label("Mensajes", systemImage: "bubble.left.and.bubble.right.fill") }
+                    .tag(Pestana.mensajes)
+                    .badge(globos ? eventos.mensajesSinLeer : 0)
+            }
             pila(.perfil) { MiPerfilVista() }
                 .tabItem { Label("Tú", systemImage: "person.crop.circle.fill") }
                 .tag(Pestana.perfil)
-                .badge(eventos.notificacionesSinLeer)
+                .badge(globos ? eventos.notificacionesSinLeer : 0)
         }
     }
 
@@ -75,10 +80,12 @@ struct Principal: View {
         TabView(selection: $nav.pestana) {
             Tab("Inicio", systemImage: "house.fill", value: Pestana.inicio) { pila(.inicio) { InicioVista() } }
             Tab("Biblioteca", systemImage: "square.stack.fill", value: Pestana.biblioteca) { pila(.biblioteca) { BibliotecaVista() } }
-            Tab("Mensajes", systemImage: "bubble.left.and.bubble.right.fill", value: Pestana.mensajes) { pila(.mensajes) { MensajesVista() } }
-                .badge(eventos.mensajesSinLeer)
+            if !ocultarMensajes {
+                Tab("Mensajes", systemImage: "bubble.left.and.bubble.right.fill", value: Pestana.mensajes) { pila(.mensajes) { MensajesVista() } }
+                    .badge(globos ? eventos.mensajesSinLeer : 0)
+            }
             Tab("Tú", systemImage: "person.crop.circle.fill", value: Pestana.perfil) { pila(.perfil) { MiPerfilVista() } }
-                .badge(eventos.notificacionesSinLeer)
+                .badge(globos ? eventos.notificacionesSinLeer : 0)
             if buscador != "arriba" {
                 Tab("Buscar", systemImage: "magnifyingglass", value: Pestana.buscar,
                     role: buscador == "separado" || barra.minimizada ? .search : nil) { pila(.buscar) { BuscarVista() } }
@@ -90,6 +97,14 @@ struct Principal: View {
             Descargas.compartido.cargar()
             Reproductor.compartido.restaurar()
             Despertador.compartido.vigilar()
+            // Personalizar → Pestaña al abrir la app
+            switch P.txt("pestanaInicial", "inicio") {
+            case "biblioteca": nav.pestana = .biblioteca
+            case "mensajes" where !ocultarMensajes: nav.pestana = .mensajes
+            case "perfil": nav.pestana = .perfil
+            case "buscar" where buscador != "arriba": nav.pestana = .buscar
+            default: break
+            }
             if !conexion.disponible { nav.pestana = .biblioteca }
             await Biblioteca.compartida.renovarSesionSiHaceFalta()
             guard !Task.isCancelled, Sesion.compartida.conectado else { return }
@@ -208,7 +223,7 @@ struct MiniReproductor: View {
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Abrir reproductor: \(c.nombre)")
-                    Button { dispositivos = true } label: {
+                    if P.si("miniDispositivos") { Button { dispositivos = true } label: {
                         Image(systemName: r.remoto != nil ? "hifispeaker.fill" : "airplayaudio").frame(width: 36, height: 40)
                             // Punto: está sonando música en otro de tus dispositivos (se puede controlar desde aquí)
                             .overlay(alignment: .topTrailing) {
@@ -217,12 +232,12 @@ struct MiniReproductor: View {
                                 }
                             }
                     }
-                    .accessibilityLabel(ControlRemoto.compartido.sonandoEnOtro.map { "Dispositivos y SyncPlay. Sonando en \($0.nombre)" } ?? "Dispositivos y SyncPlay")
-                    Button { biblioteca.alternarFavorito(c) } label: {
+                    .accessibilityLabel(ControlRemoto.compartido.sonandoEnOtro.map { "Dispositivos y SyncPlay. Sonando en \($0.nombre)" } ?? "Dispositivos y SyncPlay") }
+                    if P.si("miniCorazon") { Button { biblioteca.alternarFavorito(c) } label: {
                         Image(systemName: biblioteca.esFavorita(c.id) ? "heart.fill" : "heart")
                             .foregroundStyle(biblioteca.esFavorita(c.id) ? Tema.rosa : Tema.texto)
                             .frame(width: 36, height: 40)
-                    }
+                    } }
                     Button { r.alternar() } label: {
                         Group {
                             if r.esperaVisible && !r.sonando { ProgressView() } else {
@@ -232,9 +247,9 @@ struct MiniReproductor: View {
                         .font(.title3)
                         .frame(width: 40, height: 40)
                     }
-                    Button { r.siguiente() } label: {
+                    if P.si("miniSiguiente") { Button { r.siguiente() } label: {
                         Image(systemName: "forward.fill").font(.body).frame(width: 36, height: 40)
-                    }
+                    } }
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 10)

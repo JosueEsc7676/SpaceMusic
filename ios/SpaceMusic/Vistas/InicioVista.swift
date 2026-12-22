@@ -14,6 +14,14 @@ struct InicioVista: View {
     @State private var paraTiTermino = false
     /// El administrador puede ocultar al DJ Nova: el inicio se arma sin su tarjeta ni su acceso.
     @AppStorage("dj.visible") private var djVisible = true
+    // Personalizar → Inicio
+    @AppStorage("p.saludo") private var modoSaludo = "normal"
+    @AppStorage("p.saludoTexto") private var saludoTexto = "¿Qué escuchamos hoy?"
+    @AppStorage("p.fecha") private var conFecha = false
+    @AppStorage("p.campana") private var campana = true
+    @AppStorage("p.tarjetas") private var tarjetasOn = true
+    @AppStorage("p.accesos") private var nAccesos = "6"
+    @AppStorage("p.version") private var pVersion = 0
 
     var body: some View {
         ScrollView {
@@ -29,10 +37,12 @@ struct InicioVista: View {
         .refreshable { await cargar(); await cargarParaTi() }
         .navigationTitle(saludo)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Destino.notificaciones) {
-                    Image(systemName: eventos.notificacionesSinLeer > 0 ? "bell.badge.fill" : "bell")
-                        .symbolRenderingMode(.multicolor)
+            if campana {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: Destino.notificaciones) {
+                        Image(systemName: eventos.notificacionesSinLeer > 0 ? "bell.badge.fill" : "bell")
+                            .symbolRenderingMode(.multicolor)
+                    }
                 }
             }
         }
@@ -49,7 +59,14 @@ struct InicioVista: View {
     private var saludo: String {
         let h = Calendar.current.component(.hour, from: Date())
         let base = h < 12 ? "Buenos días" : (h < 19 ? "Buenas tardes" : "Buenas noches")
-        return base
+        switch modoSaludo {
+        case "personal": return saludoTexto.trimmingCharacters(in: .whitespaces).isEmpty ? "Inicio" : saludoTexto
+        case "no": return "Inicio"
+        case "nombre":
+            let n = (sesion.usuario?.nombreDisplay ?? "").split(separator: " ").first.map(String.init) ?? ""
+            return n.isEmpty ? base : "\(base), \(n)"
+        default: return base
+        }
     }
 
     private func cargar() async {
@@ -125,6 +142,11 @@ struct InicioVista: View {
     @ViewBuilder
     private func contenido(_ i: Inicio) -> some View {
         LazyVStack(alignment: .leading, spacing: 30) {
+            if conFecha {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalized)
+                    .font(.caption.weight(.bold)).foregroundStyle(Tema.secundario).textCase(.uppercase)
+                    .padding(.horizontal).padding(.bottom, -18)
+            }
             if let v = actualizaciones.disponible {
                 Button { Navegacion.compartida.verActualizacion = true } label: {
                     HStack(spacing: 12) {
@@ -149,71 +171,9 @@ struct InicioVista: View {
                     ForEach(l) { TarjetaCancion(cancion: $0, lista: l) }
                 }
             }
-            // Arriba, en el lugar del Mix destacado: las tarjetas que pasan solas (sin suficientes, el Mix destacado)
-            if TarjetasInicio.suficientes(i) { TarjetasInicio(inicio: i) }
-            else if let m = i.mixes.first { Destacado(mix: m) }
-            accesosRapidos(Array(i.recientes.prefix(5)))
-            if djVisible { TarjetaDJInicio() }
-            if !i.recientes.isEmpty { BannerResumen() }
-            AccesosExperiencias()
-            mezclasRapidas
-            if let f = paraTi?.filas, !f.isEmpty { FilasParaTi(filas: f) }
-
-            if !amigos.isEmpty {
-                Carrusel(titulo: "Lo que escuchan tus amigos") {
-                    ForEach(Array(amigos.enumerated()), id: \.offset) { _, a in TarjetaAmigo(actividad: a) }
-                }
-            }
-            if !i.mixes.isEmpty {
-                Carrusel(titulo: "Hecho para ti") { ForEach(i.mixes) { TarjetaMix(mix: $0) } }
-            }
-            if !i.tusFavoritas.isEmpty {
-                Carrusel(titulo: "Lo que más escuchas") {
-                    ForEach(i.tusFavoritas) { TarjetaCancion(cancion: $0, lista: i.tusFavoritas) }
-                }
-            }
-            if !i.tendencias.isEmpty {
-                // Lista numerada como la web («Lo más escuchado por todos»).
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Lo más escuchado por todos").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario).textCase(.uppercase)
-                        Text("Tendencias de la semana").titulo()
-                    }
-                    .padding(.horizontal)
-                    Ranking(canciones: Array(i.tendencias.prefix(8)))
-                }
-            }
-            if !i.recienAgregadas.isEmpty {
-                Carrusel(titulo: "Recién agregadas") {
-                    ForEach(i.recienAgregadas) { TarjetaCancion(cancion: $0, lista: i.recienAgregadas) }
-                }
-            }
-            if !i.albumesRecientes.isEmpty {
-                Carrusel(titulo: "Álbumes", destino: .albumes) { ForEach(i.albumesRecientes) { TarjetaAlbum(album: $0) } }
-            }
-            if !i.artistas.isEmpty {
-                Carrusel(titulo: "Artistas", destino: .artistas) { ForEach(i.artistas) { TarjetaArtista(artista: $0) } }
-            }
-            if !i.playlistsPublicas.isEmpty {
-                Carrusel(titulo: "Playlists de la comunidad") {
-                    ForEach(i.playlistsPublicas) { TarjetaPlaylist(playlist: $0) }
-                }
-            }
-            if !i.top.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Lo más escuchado").titulo().padding(.horizontal)
-                    ListaCanciones(canciones: Array(i.top.prefix(10)), contexto: "inicio", numerada: false, enOrden: false)
-                }
-            }
-            if !i.generos.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Géneros").titulo().padding(.horizontal)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(i.generos.prefix(8)) { TarjetaGenero(genero: $0) }
-                    }
-                    .padding(.horizontal)
-                }
-            }
+            // Las secciones en el orden elegido (Personalizar → Secciones de Inicio), cada cosa una sola vez
+            let a = armar(i)
+            ForEach(a.orden, id: \.self) { id in seccion(id, a) }
             if !(net.disponible && net.soloInternet) {
                 Text("\(i.totalCanciones) canciones en el servidor")
                     .font(.caption).foregroundStyle(Tema.secundario)
@@ -221,6 +181,125 @@ struct InicioVista: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    /// Lo que va en cada sección, repartido en el orden elegido para que nada salga dos veces.
+    private struct Armado {
+        var orden: [String] = []
+        var tarjetas = false
+        var destacado: Mix?
+        var accesos: [Cancion] = []
+        var recientes: [Cancion] = []
+        var paraTi: [ParaTiInternet.Fila] = []
+        var mixes: [Mix] = []
+        var favoritas: [Cancion] = []
+        var nuevas: [Cancion] = []
+        var tendencias: [Cancion] = []
+        var albumes: [Album] = []
+        var artistas: [Artista] = []
+        var comunidad: [Playlist] = []
+    }
+
+    private func armar(_ i: Inicio) -> Armado {
+        _ = pVersion
+        let u = UsadosInicio()
+        var a = Armado()
+        a.orden = SeccionesInicio.orden.filter(SeccionesInicio.visible)
+        for id in a.orden {
+            switch id {
+            case "destacado":
+                if tarjetasOn, TarjetasInicio.suficientes(i) { a.tarjetas = true; TarjetasInicio.marcarUsados(i, en: u) }
+                else if let m = i.mixes.first { a.destacado = m; u.marcar(clave: "m:\(m.id)") }
+            case "accesos":
+                a.accesos = u.tomar(i.recientes, minimo: 0, limite: max(1, (Int(nAccesos) ?? 6) - (djVisible ? 1 : 0)))
+            case "recientes": a.recientes = u.tomar(i.recientes)
+            case "paraTi":
+                a.paraTi = (paraTi?.filas ?? []).compactMap { f in
+                    var f = f
+                    f.canciones = u.tomar(f.canciones)
+                    f.albumes = u.tomar(f.albumes, clave: { "al:" + $0.nombre.lowercased() })
+                    f.artistas = u.tomar(f.artistas, clave: { "ar:" + $0.nombre.lowercased() })
+                    return f.canciones.isEmpty && f.albumes.isEmpty && f.artistas.isEmpty ? nil : f
+                }
+            case "mezclas": a.mixes = u.tomar(i.mixes, clave: { "m:\($0.id)" }, minimo: 1)
+            case "favoritas": a.favoritas = u.tomar(i.tusFavoritas)
+            case "nuevas": a.nuevas = u.tomar(i.recienAgregadas)
+            case "tendencias": a.tendencias = u.tomar(i.tendencias.isEmpty ? i.top : i.tendencias, limite: 8)
+            case "albumes": a.albumes = u.tomar(i.albumesRecientes, clave: { "al:" + $0.nombre.lowercased() })
+            case "artistas": a.artistas = u.tomar(i.artistas, clave: { "ar:" + $0.nombre.lowercased() })
+            case "comunidad": a.comunidad = u.tomar(i.playlistsPublicas, clave: { "pl:\($0.id)" }, minimo: 1)
+            default: break
+            }
+        }
+        return a
+    }
+
+    @ViewBuilder
+    private func seccion(_ id: String, _ a: Armado) -> some View {
+        if let i = inicio {
+            switch id {
+            case "destacado":
+                if a.tarjetas { TarjetasInicio(inicio: i) } else if let m = a.destacado { Destacado(mix: m) }
+            case "accesos": accesosRapidos(a.accesos)
+            case "recientes":
+                if !a.recientes.isEmpty {
+                    Carrusel(titulo: "Continúa escuchando") { ForEach(a.recientes) { TarjetaCancion(cancion: $0, lista: a.recientes) } }
+                }
+            case "paraTi": if !a.paraTi.isEmpty { FilasParaTi(filas: a.paraTi) }
+            case "mezclas":
+                VStack(alignment: .leading, spacing: 18) {
+                    if !a.mixes.isEmpty { Carrusel(titulo: "Hecho para ti") { ForEach(a.mixes) { TarjetaMix(mix: $0) } } }
+                    mezclasRapidas
+                }
+            case "favoritas":
+                if !a.favoritas.isEmpty {
+                    Carrusel(titulo: "Lo que más escuchas") { ForEach(a.favoritas) { TarjetaCancion(cancion: $0, lista: a.favoritas) } }
+                }
+            case "dj": if djVisible { TarjetaDJInicio() }
+            case "amigos":
+                if !amigos.isEmpty {
+                    Carrusel(titulo: "Lo que escuchan tus amigos") {
+                        ForEach(Array(amigos.enumerated()), id: \.offset) { _, x in TarjetaAmigo(actividad: x) }
+                    }
+                }
+            case "nuevas":
+                if !a.nuevas.isEmpty {
+                    Carrusel(titulo: "Recién llegadas") { ForEach(a.nuevas) { TarjetaCancion(cancion: $0, lista: a.nuevas) } }
+                }
+            case "tendencias":
+                if !a.tendencias.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Lo más escuchado por todos").font(.caption.weight(.bold)).foregroundStyle(Tema.secundario).textCase(.uppercase)
+                            Text("Tendencias de la semana").titulo()
+                        }
+                        .padding(.horizontal)
+                        Ranking(canciones: a.tendencias)
+                    }
+                }
+            case "resumen": if !i.recientes.isEmpty { BannerResumen() }
+            case "albumes":
+                if !a.albumes.isEmpty { Carrusel(titulo: "Álbumes", destino: .albumes) { ForEach(a.albumes) { TarjetaAlbum(album: $0) } } }
+            case "artistas":
+                if !a.artistas.isEmpty { Carrusel(titulo: "Artistas", destino: .artistas) { ForEach(a.artistas) { TarjetaArtista(artista: $0) } } }
+            case "comunidad":
+                if !a.comunidad.isEmpty {
+                    Carrusel(titulo: "De la comunidad") { ForEach(a.comunidad) { TarjetaPlaylist(playlist: $0) } }
+                }
+            case "generos":
+                if !i.generos.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Explora por género").titulo().padding(.horizontal)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                            ForEach(i.generos.prefix(8)) { TarjetaGenero(genero: $0) }
+                        }
+                        .padding(.horizontal)
+                    }
+                }
+            case "experiencias": AccesosExperiencias()
+            default: EmptyView()
+            }
+        }
     }
 
     /// Cuadrícula de 2 columnas con lo último que sonó.

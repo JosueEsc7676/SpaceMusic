@@ -201,7 +201,7 @@ private struct HojasGlobales: ViewModifier {
 
 struct TarjetaAlbum: View {
     let album: Album
-    var ancho: CGFloat = 150
+    var ancho: CGFloat = P.ancho(150)
     var body: some View {
         NavigationLink(value: album.destino) {
             VStack(alignment: .leading, spacing: 6) {
@@ -218,12 +218,13 @@ struct TarjetaAlbum: View {
 
 struct TarjetaArtista: View {
     let artista: Artista
-    var ancho: CGFloat = 120
+    var ancho: CGFloat = P.ancho(120)
     var body: some View {
         NavigationLink(value: artista.destino) {
             VStack(spacing: 8) {
-                ImagenRemota(ruta: artista.portadaUrl, icono: "music.mic", redonda: true)
+                ImagenRemota(ruta: artista.portadaUrl, icono: "music.mic", redonda: !P.artistasCuadradas)
                     .frame(width: ancho, height: ancho)
+                    .clipShape(RoundedRectangle(cornerRadius: P.artistasCuadradas ? (P.radioPortadas ?? 10) : ancho / 2, style: .continuous))
                 Text(artista.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text("Artista").font(.caption).foregroundStyle(Tema.secundario)
             }
@@ -264,7 +265,7 @@ struct PortadaPlaylist: View {
 
 struct TarjetaMix: View {
     let mix: Mix
-    var ancho: CGFloat = 150
+    var ancho: CGFloat = P.ancho(150)
     var body: some View {
         NavigationLink(value: Destino.mix(id: mix.id, titulo: mix.titulo)) {
             VStack(alignment: .leading, spacing: 6) {
@@ -329,7 +330,7 @@ struct TarjetaCancion: View {
     let cancion: Cancion
     let lista: [Cancion]
     var contexto = "inicio"
-    var ancho: CGFloat = 150
+    var ancho: CGFloat = P.ancho(150)
 
     var body: some View {
         Button {

@@ -9,7 +9,7 @@ extension View {
             self.containerBackground(for: .navigation) {
                 ZStack {
                     Tema.fondo
-                    RadialGradient(colors: [Tema.temaActual.halo.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 520)
+                    RadialGradient(colors: [Tema.temaActual.halo.opacity(Tema.brillo), .clear], center: .top, startRadius: 0, endRadius: 520)
                 }
                 .ignoresSafeArea()
             }
@@ -21,8 +21,10 @@ extension View {
 
 enum Tema {
     /// Fondo del tema elegido (Ajustes → Apariencia → Tema). «Noche» es el negro de siempre.
-    static var fondo: Color { temaActual.fondo }
-    static var elevado: Color { temaActual.elevado }
+    static var fondo: Color { P.si("oled", false) ? .black : temaActual.fondo }
+    static var elevado: Color { P.si("oled", false) ? Color(white: 0.03) : temaActual.elevado }
+    /// Intensidad del brillo de color de arriba (Personalizar → Tema y color).
+    static var brillo: Double { P.num("brillo", 22) / 100 }
     /// Los cinco temas (los mismos de la web): fondo, superficie y el brillo de color de arriba.
     struct Estilo { let id: String; let nombre: String; let fondo: Color; let elevado: Color; let halo: Color }
     static let temas: [Estilo] = [
@@ -31,6 +33,13 @@ enum Tema {
         Estilo(id: "aurora", nombre: "Aurora", fondo: Color(red: 0.027, green: 0.016, blue: 0.059), elevado: Color(red: 0.090, green: 0.067, blue: 0.149), halo: Color(red: 0.63, green: 0.43, blue: 1.0)),
         Estilo(id: "bosque", nombre: "Bosque", fondo: Color(red: 0.012, green: 0.039, blue: 0.024), elevado: Color(red: 0.055, green: 0.114, blue: 0.082), halo: Color(red: 0.24, green: 0.78, blue: 0.51)),
         Estilo(id: "atardecer", nombre: "Atardecer", fondo: Color(red: 0.051, green: 0.020, blue: 0.016), elevado: Color(red: 0.133, green: 0.071, blue: 0.055), halo: Color(red: 1.0, green: 0.50, blue: 0.28)),
+        Estilo(id: "grafito", nombre: "Grafito", fondo: Color(hex: "#121214"), elevado: Color(hex: "#222226"), halo: Color(hex: "#c8c8d2")),
+        Estilo(id: "vino", nombre: "Vino", fondo: Color(hex: "#0e0307"), elevado: Color(hex: "#221018"), halo: Color(hex: "#e64678")),
+        Estilo(id: "medianoche", nombre: "Medianoche", fondo: Color(hex: "#02031a"), elevado: Color(hex: "#0d1030"), halo: Color(hex: "#5a6eff")),
+        Estilo(id: "menta", nombre: "Menta", fondo: Color(hex: "#020d0c"), elevado: Color(hex: "#0c1f1d"), halo: Color(hex: "#3ce6c8")),
+        Estilo(id: "arena", nombre: "Arena", fondo: Color(hex: "#0f0c07"), elevado: Color(hex: "#221d14"), halo: Color(hex: "#ebbe6e")),
+        Estilo(id: "neon", nombre: "Neón", fondo: Color(hex: "#050008"), elevado: Color(hex: "#150a1f"), halo: Color(hex: "#ff28c8")),
+        Estilo(id: "carbon", nombre: "Carbón", fondo: .black, elevado: Color(hex: "#0b0b0b"), halo: .white),
     ]
     static var temaGuardado: String { UserDefaults.standard.string(forKey: "tema") ?? "noche" }
     static var temaActual: Estilo { temas.first { $0.id == temaGuardado } ?? temas[0] }
@@ -46,13 +55,18 @@ enum Tema {
     static let novaOscuro = Color(red: 0.06, green: 0.18, blue: 0.17)
     static let superficieNova = Color(red: 0.086, green: 0.086, blue: 0.094)
     /// Color de acento elegido en «Color de la app» (los mismos de la web). Por defecto Cielo, el celeste de siempre.
-    static var celeste: Color { acentos.first { $0.nombre == acentoGuardado }?.color ?? acentos[2].color }
+    static var celeste: Color {
+        if acentoGuardado == "Personal" { return Color(hex: P.txt("acentoPersonal", "#7cc8ff")) }
+        return acentos.first { $0.nombre == acentoGuardado }?.color ?? acentos[2].color
+    }
     static let acentoPorDefecto = "Cielo"
     static var acentoGuardado: String { UserDefaults.standard.string(forKey: "acento") ?? acentoPorDefecto }
     static let acentos: [(nombre: String, color: Color)] = [
         ("Perla", Color(red: 0.961, green: 0.961, blue: 0.969)), ("Iris", Color(red: 0.706, green: 0.647, blue: 1.0)),
         ("Cielo", Color(red: 0.486, green: 0.784, blue: 1.0)), ("Rosa", Color(red: 1.0, green: 0.639, blue: 0.784)),
         ("Coral", Color(red: 1.0, green: 0.561, blue: 0.471)), ("Ámbar", Color(red: 0.957, green: 0.769, blue: 0.416)),
+        ("Lima", Color(hex: "#b6f06a")), ("Menta", Color(hex: "#5ee6c2")), ("Turquesa", Color(hex: "#3fd3e8")), ("Azul", Color(hex: "#5b8cff")),
+        ("Violeta", Color(hex: "#9b6bff")), ("Fucsia", Color(hex: "#ff4fb4")), ("Rojo", Color(hex: "#ff5a5f")), ("Oro", Color(hex: "#e8c25a")),
     ]
     static let rosa = Color(red: 1.0, green: 0.639, blue: 0.784)
     static let peligro = Color(red: 1.0, green: 0.42, blue: 0.42)

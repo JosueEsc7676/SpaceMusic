@@ -459,6 +459,15 @@ struct ChatVista: View {
 /// Burbuja de un mensaje; si trae canción se puede reproducir.
 struct Burbuja: View {
     let mensaje: Mensaje
+    /// Personalizar → Mensajes: color y esquinas de tus burbujas.
+    private var esquina: CGFloat { CGFloat(P.num("chatEsquinas", 20)) }
+    private var estiloMio: AnyShapeStyle {
+        switch P.txt("burbujas", "degradado") {
+        case "acento": AnyShapeStyle(Tema.celeste)
+        case "gris": AnyShapeStyle(Color(white: 0.23))
+        default: AnyShapeStyle(LinearGradient(colors: [Tema.celeste, Tema.celeste, Tema.lila.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+    }
     var alBorrar: (() -> Void)? = nil
     @State private var confirmar = false
 
@@ -511,20 +520,19 @@ struct Burbuja: View {
                     .accessibilityHint("Abre la invitación. El servidor comprueba si puedes unirte.")
                 } else if mensaje.textoVisible {
                     Text(mensaje.texto)
+                        .font(.system(size: 17 * P.num("chatTexto", 100) / 100))
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         // Las tuyas con degradado del color de la app; las del amigo, de cristal (con la «colita» hacia cada lado)
                         .background(
-                            UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mensaje.mio ? 20 : 6,
-                                                   bottomTrailingRadius: mensaje.mio ? 6 : 20, topTrailingRadius: 20, style: .continuous)
-                                .fill(mensaje.mio
-                                      ? AnyShapeStyle(LinearGradient(colors: [Tema.celeste, Tema.celeste, Tema.lila.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                      : AnyShapeStyle(Color.white.opacity(0.10)))
+                            UnevenRoundedRectangle(topLeadingRadius: esquina, bottomLeadingRadius: mensaje.mio ? esquina : 6,
+                                                   bottomTrailingRadius: mensaje.mio ? 6 : esquina, topTrailingRadius: esquina, style: .continuous)
+                                .fill(mensaje.mio ? estiloMio : AnyShapeStyle(Color.white.opacity(0.10)))
                         )
-                        .foregroundStyle(mensaje.mio ? Color.black : Tema.texto)
+                        .foregroundStyle(mensaje.mio && P.txt("burbujas", "degradado") != "gris" ? Color.black : Tema.texto)
                         .textSelection(.enabled)
                 }
                 }
-                Text(Formato.hora(mensaje.fecha)).font(.caption2).foregroundStyle(Tema.secundario)
+                if P.si("chatHora") { Text(Formato.hora(mensaje.fecha)).font(.caption2).foregroundStyle(Tema.secundario) }
             }
             .contextMenu {
                 if !mensaje.borrado, alBorrar != nil {

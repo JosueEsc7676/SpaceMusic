@@ -9,6 +9,11 @@ struct SpaceMusicApp: App {
     @AppStorage("tema") private var tema = "noche"
     @AppStorage("iconosColor") private var iconosColor = false
     @AppStorage("buscador") private var buscador = "barra"
+    /// Personalizar: al salir de esa pantalla sube la versión y la app se redibuja con lo elegido.
+    @AppStorage("p.version") private var pVersion = 0
+    @AppStorage("p.fuente") private var fuente = "sistema"
+    @AppStorage("p.tamTexto") private var tamTexto = "m"
+    @AppStorage("p.animaciones") private var animaciones = "completas"
     /// Animación del logo al abrir la app (solo al arrancar, no al volver de segundo plano).
     @State private var bienvenida = true
 
@@ -18,13 +23,16 @@ struct SpaceMusicApp: App {
                 // Fondo del tema con su brillo de color arriba
                 Tema.fondo.ignoresSafeArea()
                 if tema != "noche" {
-                    RadialGradient(colors: [Tema.temaActual.halo.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 520)
+                    RadialGradient(colors: [Tema.temaActual.halo.opacity(Tema.brillo), .clear], center: .top, startRadius: 0, endRadius: 520)
                         .ignoresSafeArea().allowsHitTesting(false)
                 }
                 Raiz()
                     .tint(Tema.celeste)
                     // Al cambiar el color, el tema o el buscador se redibuja todo con lo nuevo.
-                    .id("\(acento)|\(tema)|\(iconosColor)|\(buscador)")
+                    .id("\(acento)|\(tema)|\(iconosColor)|\(buscador)|\(pVersion)")
+                    .fontDesign(P.fuente(fuente))
+                    .dynamicTypeSize(P.tamTexto(tamTexto))
+                    .transaction { if animaciones == "ninguna" { $0.disablesAnimations = true; $0.animation = nil } }
                 if bienvenida {
                     Bienvenida { bienvenida = false }
                         .zIndex(1)

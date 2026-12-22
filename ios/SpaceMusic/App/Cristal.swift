@@ -87,11 +87,13 @@ struct MiniReproductorCristal: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Abrir reproductor: \(c.nombre)")
-                if !compacto {
+                if !compacto, P.si("miniDispositivos") {
                     Button { dispositivos = true } label: {
                         Image(systemName: r.remoto != nil ? "hifispeaker.fill" : "airplayaudio").frame(width: 34, height: 36)
                     }
                     .accessibilityLabel("Dispositivos y SyncPlay")
+                }
+                if !compacto, P.si("miniCorazon") {
                     Button { biblioteca.alternarFavorito(c) } label: {
                         Image(systemName: biblioteca.esFavorita(c.id) ? "heart.fill" : "heart")
                             .foregroundStyle(biblioteca.esFavorita(c.id) ? Tema.rosa : Tema.texto)
@@ -110,7 +112,7 @@ struct MiniReproductorCristal: View {
                 }
                 .accessibilityLabel(r.sonando ? "Pausar" : "Reproducir")
                 // Barra minimizada: solo reproducir, como en Apple Music (la lupa va en su propio círculo)
-                if !compacto {
+                if !compacto, P.si("miniSiguiente") {
                     Button { r.siguiente() } label: {
                         Image(systemName: "forward.fill").frame(width: 32, height: 36)
                     }

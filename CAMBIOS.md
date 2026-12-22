@@ -1,3 +1,9 @@
+## iPhone 1.151 · Inicio ordenado sin repetidos y Personalizar todo (21/12/2026, Claude)
+
+- **Inicio ordenado**: las 16 secciones (las mismas de la web) salen en un orden fijo que el usuario puede cambiar y ocultar (Personalizar → Secciones de Inicio). `UsadosInicio` reparte el contenido en ese orden: una canción, álbum, artista o mezcla sale una sola vez (lo de las tarjetas de arriba tampoco se repite abajo). Se quitó «Lo más escuchado» (repetía Tendencias). Código en `InicioVista.armar/seccion`.
+- **Personalizar todo** (`Vistas/PersonalizarVista.swift`, desde Ajustes → Reproducción, audio y diseño): 12 temas, 14 colores y uno propio, brillo del tema, negro OLED, tipo y tamaño de letra, esquinas y tamaño de portadas, artistas cuadradas, buscador, ocultar Mensajes, pestaña al abrir, minimizar la barra, contadores, saludo (normal, con nombre, propio o ninguno), fecha, campana, tarjetas y su velocidad, accesos, elementos por fila, evitar repetidos, botones del mini reproductor, animaciones, burbujas del chat (color, tamaño de texto, esquinas y hora), estilos rápidos y restablecer. Claves en UserDefaults con prefijo `p.` (enum `P`). Letra, tamaño y animaciones se aplican al momento; lo demás al salir de la pantalla (`p.version` redibuja la app).
+- No probado en un iPhone real todavía.
+
 ## iPhone 1.150 · SQLite, barra como la web, Mensajes nuevos y 5 temas (20/12/2026, Claude)
 
 - **SQLite** (`Red/BaseLocal.swift`): las copias de cada pantalla y lo guardado por la app (reproductor, letras, créditos, importaciones) viven en `spacemusic.db` con su fecha, en vez de cientos de archivos. Las copias viejas se pasan solas a la base la primera vez que se leen; máximo ~60 MB (se borran primero las más viejas). `CopiaLocal.leer/guardar/quitar` siguen siendo la única puerta.

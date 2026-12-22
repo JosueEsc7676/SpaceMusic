@@ -35,6 +35,16 @@ struct TarjetasInicio: View {
     @State private var cambioPropio = false
 
     static func suficientes(_ i: Inicio) -> Bool { armar(i).count > 1 }
+    /// Lo que sale en las tarjetas no se repite más abajo en Inicio.
+    static func marcarUsados(_ i: Inicio, en u: UsadosInicio) {
+        for t in armar(i) {
+            switch t {
+            case .cancion(let c, _, _): u.marcar(c)
+            case .mix(let m): u.marcar(clave: "m:\(m.id)")
+            default: break
+            }
+        }
+    }
     static let alto: CGFloat = 430
 
     var body: some View {
@@ -77,8 +87,12 @@ struct TarjetasInicio: View {
             ruleta.extras = inicio.tusFavoritas + inicio.olvidadas
         }
         .task {
+            // Personalizar → Inicio: velocidad de las tarjetas (o que no pasen solas)
+            let vel = P.txt("tarjetasVel", "normal")
+            guard vel != "quieta" else { return }
+            let espera: Double = vel == "lenta" ? 10 : vel == "rapida" ? 4 : 6.5
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(6.5))
+                try? await Task.sleep(for: .seconds(espera))
                 if Task.isCancelled { return }
                 if !quieta, !ruleta.girando, tipos.count > 1 { cambioPropio = true; withAnimation(.easeInOut(duration: 0.6)) { pos += 1 } }
             }

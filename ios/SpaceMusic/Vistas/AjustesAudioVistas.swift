@@ -96,6 +96,10 @@ struct AjustesReproduccion: View {
     @AppStorage(Cristal.clave) private var cristal = true
 
     var body: some View {
+        NavigationLink { PersonalizarVista() } label: {
+            Label { VStack(alignment: .leading, spacing: 2) { Text("Personalizar todo").font(.body.weight(.semibold)); Text("Temas, colores, letra, barra, Inicio, mensajes…").font(.caption).foregroundStyle(Tema.secundario) } }
+            icon: { Image(systemName: "paintpalette.fill").foregroundStyle(Tema.celeste) }
+        }
         if Cristal.disponible {
             Toggle(isOn: $cristal) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -138,7 +142,7 @@ struct AjustesReproduccion: View {
         }
         VStack(alignment: .leading, spacing: 10) {
             Text("Color de la app")
-            HStack(spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 7), spacing: 12) {
                 ForEach(Tema.acentos, id: \.nombre) { a in
                     Button { acento = a.nombre } label: {
                         Circle().fill(a.color).frame(width: 30, height: 30)
@@ -151,10 +155,10 @@ struct AjustesReproduccion: View {
             }
             .padding(.vertical, 4)
         }
-        // Tema: cinco estilos con una vista previa (fondo, brillo y tarjetas)
+        // Tema: doce estilos con una vista previa (fondo, brillo y tarjetas)
         VStack(alignment: .leading, spacing: 10) {
             Text("Tema")
-            HStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
                 ForEach(Tema.temas, id: \.id) { t in
                     Button { tema = t.id } label: {
                         VStack(spacing: 6) {
