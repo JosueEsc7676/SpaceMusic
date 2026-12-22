@@ -1,3 +1,12 @@
+## iPhone 1.152 · Diseños completos, Mensajes nuevos y Traducir como icono (22/12/2026, Claude)
+
+- **Personalizar en un solo sitio**: Ajustes → Reproducción, audio y diseño ya solo tiene la entrada «Personalizar» (se quitaron color, tema, iconos y buscador repetidos).
+- **8 diseños completos** (`Disenos` en `Vistas/PersonalizarVista.swift`): Clásico, Minimal, Moderno, Panel, Revista, Retro, Neón y Brutalista. Cada uno pone de una vez tema, color, letra, esquinas, filas de Inicio, reproductor y detalles: portadas con brillo (Neón), borde y sombra dura (Brutalista) o marco de foto (Retro) en `AdornoDiseno` (`Red/Imagenes.swift`), y títulos distintos en `titulo()` (`App/Tema.swift`).
+- **Posiciones**: filas de Inicio en carrusel, cuadrícula de 3 o tarjetas grandes (`Carrusel` con `vistaFilas` y `escalaTarjeta` en el entorno) y reproductor completo clásico, vinilo que gira, portada pequeña o portada de fondo (`estiloPortada` en `ReproductorVista`). Modo claro y mover el mini reproductor no se hicieron en el iPhone (la barra es la del sistema).
+- **Mensajes rediseñado**: lista con amigos activos con anillo (lo que escuchan ahora, `/api/amigos/actividad`), buscador, chats fijados y silenciados (en este iPhone; los silenciados no avisan), deslizar para fijar, silenciar u ocultar y vista previa de canción, foto o voz. Chat con cabecera compacta (estado y lo que escucha), separadores Hoy/Ayer/fecha, burbujas agrupadas (la hora solo en la última), deslizar para responder (cita dentro de la burbuja, `respuestaA`), reacciones con pulsación larga (`POST /api/mensajes/item/{id}/reaccion`, evento `mensaje-reaccion`) y pantalla de información (canciones y fotos compartidas, perfil, dedicar, bloquear). «Escribiendo…» no existe en el servidor y no se añadió.
+- **Traducir letra**: el chip con texto es ahora solo un icono redondo.
+- No probado en un iPhone real todavía.
+
 ## iPhone 1.151 · Inicio ordenado sin repetidos y Personalizar todo (21/12/2026, Claude)
 
 - **Inicio ordenado**: las 16 secciones (las mismas de la web) salen en un orden fijo que el usuario puede cambiar y ocultar (Personalizar → Secciones de Inicio). `UsadosInicio` reparte el contenido en ese orden: una canción, álbum, artista o mezcla sale una sola vez (lo de las tarjetas de arriba tampoco se repite abajo). Se quitó «Lo más escuchado» (repetía Tendencias). Código en `InicioVista.armar/seccion`.

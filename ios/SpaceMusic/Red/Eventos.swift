@@ -24,6 +24,8 @@ final class Eventos {
     private(set) var ultimoMensaje: EventoMensaje?
     /// Último mensaje eliminado (para quitarlo de la conversación abierta).
     private(set) var ultimoBorrado: Int?
+    /// Último mensaje con una reacción nueva (o quitada), ya visto desde esta cuenta.
+    private(set) var ultimaReaccion: Mensaje?
     /// Usuario que vio los mensajes por última vez.
     private(set) var ultimoVisto: (por: String, cuando: Date)?
     /// Conversación abierta en pantalla (para no avisar de sus mensajes).
@@ -157,11 +159,17 @@ final class Eventos {
                   let m = try? JSONDecoder().decode(Mensaje.self, from: md) else { return }
             let ev = EventoMensaje(con: con, nombre: json["nombre"] as? String ?? con, mensaje: m)
             ultimoMensaje = ev
-            if !m.mio && chatAbierto != con {
+            let silenciado = (UserDefaults.standard.string(forKey: "chats.silenciados") ?? "").split(separator: ",").contains { $0.lowercased() == con.lowercased() }
+            if !m.mio && chatAbierto != con && !silenciado {
                 mensajesSinLeer += 1
                 marcarMensajeAvisado(m.id)
                 avisar(titulo: ev.nombre, texto: m.cancion.map { "🎵 \($0.nombre) · \($0.artista)" } ?? m.texto, ruta: "#/mensajes/\(con)",
                        foto: json["foto"] as? String, usuario: con)
+            }
+        case "mensaje-reaccion":
+            if let json = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let mj = json["mensaje"],
+               let md = try? JSONSerialization.data(withJSONObject: mj), let m = try? JSONDecoder().decode(Mensaje.self, from: md) {
+                ultimaReaccion = m
             }
         case "mensaje-borrado":
             if let json = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let id = json["id"] as? Int { ultimoBorrado = id }

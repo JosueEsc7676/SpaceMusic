@@ -15,7 +15,10 @@ enum P {
         switch txt("tamPortadas", "mediano") { case "pequeno": base * 0.8; case "grande": base * 1.25; default: base }
     }
     static var artistasCuadradas: Bool { txt("artistasForma", "redonda") == "cuadrada" }
-    static var cantidad: Int { Int(txt("cantidad", "20")) ?? 20 }
+    static var cantidad: Int {
+        let n = Int(txt("cantidad", "20")) ?? 20
+        return txt("inicioVista", "carrusel") == "cuadricula" ? min(n, 9) : n
+    }
 
     static func fuente(_ id: String) -> Font.Design {
         switch id { case "redondeada": .rounded; case "serif": .serif; case "mono": .monospaced; default: .default }
@@ -28,6 +31,40 @@ enum P {
     static func borrarTodo() {
         for k in d.dictionaryRepresentation().keys where k.hasPrefix("p.") && k != "p.version" { d.removeObject(forKey: k) }
         for k in ["tema", "acento", "iconosColor", "buscador"] { d.removeObject(forKey: k) }
+    }
+}
+
+/// Diseños completos (los mismos de la web, menos «Claro»): cada uno cambia de una vez colores, letra, formas,
+/// filas de Inicio, reproductor y detalles de las portadas (`AdornoDiseno`) y los títulos (`titulo()`).
+enum Disenos {
+    struct Diseno { let id: String; let nombre: String; let detalle: String; let colores: [Color]; let valores: [String: Any] }
+    static let todos: [Diseno] = [
+        Diseno(id: "clasico", nombre: "Clásico", detalle: "El de siempre", colores: [.black, Color(hex: "#1c1c1e"), Color(hex: "#7cc8ff")], valores: [:]),
+        Diseno(id: "minimal", nombre: "Minimal", detalle: "Casi solo texto, sin brillos", colores: [.black, Color(hex: "#0b0b0b"), Color(hex: "#f5f5f7")],
+               valores: ["tema": "carbon", "acento": "Perla", "p.brillo": 0.0, "p.radioPortadas": 4.0, "p.npEstilo": "minimal", "p.miniCorazon": false, "p.miniDispositivos": false, "p.burbujas": "gris"]),
+        Diseno(id: "cristal", nombre: "Moderno", detalle: "Vidrio y todo redondeado", colores: [Color(hex: "#07040f"), Color(hex: "#241a3a"), Color(hex: "#b4a5ff")],
+               valores: ["tema": "aurora", "acento": "Iris", "p.brillo": 40.0, "p.radioPortadas": 18.0, "p.fuente": "redondeada", "p.npEstilo": "inmersivo", "p.inicioVista": "grandes"]),
+        Diseno(id: "panel", nombre: "Panel", detalle: "Mucha información junta", colores: [Color(hex: "#121214"), Color(hex: "#222226"), Color(hex: "#5b8cff")],
+               valores: ["tema": "grafito", "acento": "Azul", "p.tamPortadas": "pequeno", "p.cantidad": "30", "p.inicioVista": "cuadricula", "p.radioPortadas": 6.0, "p.tamTexto": "s"]),
+        Diseno(id: "editorial", nombre: "Revista", detalle: "Títulos enormes con letra clásica", colores: [Color(hex: "#0f0c07"), Color(hex: "#221d14"), Color(hex: "#f4c46a")],
+               valores: ["tema": "noche", "acento": "Oro", "p.fuente": "serif", "p.radioPortadas": 0.0, "p.inicioVista": "grandes", "p.npEstilo": "inmersivo", "p.brillo": 0.0]),
+        Diseno(id: "retro", nombre: "Retro", detalle: "Vinilos y fotos instantáneas", colores: [Color(hex: "#0f0c07"), Color(hex: "#342c1e"), Color(hex: "#f4c46a")],
+               valores: ["tema": "arena", "acento": "Ámbar", "p.fuente": "mono", "p.npEstilo": "vinilo", "p.radioPortadas": 2.0, "p.brillo": 14.0]),
+        Diseno(id: "neon", nombre: "Neón", detalle: "Bordes y textos que brillan", colores: [Color(hex: "#050008"), Color(hex: "#22102f"), Color(hex: "#ff4fb4")],
+               valores: ["tema": "neon", "acento": "Fucsia", "p.brillo": 45.0, "iconosColor": true, "p.radioPortadas": 12.0, "p.npEstilo": "vinilo"]),
+        Diseno(id: "brutal", nombre: "Brutalista", detalle: "Sin curvas y bordes gruesos", colores: [.black, Color(hex: "#161616"), Color(hex: "#b6f06a")],
+               valores: ["tema": "carbon", "acento": "Lima", "p.radioPortadas": 0.0, "p.inicioVista": "cuadricula", "p.burbujas": "acento", "p.chatEsquinas": 4.0, "p.brillo": 0.0]),
+    ]
+    /// Claves de aspecto que vuelven a lo de fábrica al elegir un diseño (lo de Inicio y la barra se respeta).
+    static let aspecto = ["tema", "acento", "iconosColor", "p.acentoPersonal", "p.brillo", "p.oled", "p.fuente", "p.tamTexto", "p.radioPortadas", "p.tamPortadas",
+                          "p.artistasForma", "p.inicioVista", "p.npEstilo", "p.miniSiguiente", "p.miniCorazon", "p.miniDispositivos", "p.animaciones",
+                          "p.burbujas", "p.chatTexto", "p.chatHora", "p.chatEsquinas", "p.cantidad"]
+    static func aplicar(_ id: String) {
+        guard let d = todos.first(where: { $0.id == id }) else { return }
+        let u = UserDefaults.standard
+        aspecto.forEach { u.removeObject(forKey: $0) }
+        for (k, v) in d.valores { u.set(v, forKey: k) }
+        u.set(id, forKey: "p.diseno")
     }
 }
 
@@ -139,6 +176,9 @@ struct PersonalizarVista: View {
     @AppStorage("p.chatHora") private var chatHora = true
     @AppStorage("p.chatEsquinas") private var chatEsquinas = 20.0
 
+    @AppStorage("p.diseno") private var diseno = "clasico"
+    @AppStorage("p.inicioVista") private var inicioVista = "carrusel"
+    @AppStorage("p.npEstilo") private var npEstilo = "clasico"
     @AppStorage("p.version") private var version = 0
     @State private var cambio = false
     @State private var confirmarReset = false
@@ -147,16 +187,38 @@ struct PersonalizarVista: View {
     var body: some View {
         Form {
             Section {
-                Text("Más de 50 formas de dejar SpaceMusic a tu gusto. La letra, el tamaño y las animaciones cambian al momento; lo demás, al salir de esta pantalla.")
+                Text("Elige un diseño completo y luego ajústalo como quieras. La letra, el tamaño y las animaciones cambian al momento; lo demás, al salir de esta pantalla.")
                     .font(.footnote).foregroundStyle(Tema.secundario)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(["Minimal", "Vibrante", "Clásico", "Compacto", "Retro", "Océano"], id: \.self) { e in
-                            Button(e) { aplicarEstilo(e) }.buttonStyle(.bordered).tint(Tema.celeste)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(Disenos.todos, id: \.id) { d in
+                        Button { Disenos.aplicar(d.id); cambio = true } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ZStack(alignment: .topLeading) {
+                                    RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 10).fill(d.colores[0])
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Capsule().fill(d.colores[2]).frame(width: 50, height: 6)
+                                        HStack(spacing: 5) {
+                                            RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 4).fill(d.colores[1]).frame(width: 30, height: 30)
+                                            RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 4).fill(d.colores[1]).frame(width: 30, height: 30)
+                                        }
+                                    }
+                                    .padding(8)
+                                }
+                                .frame(height: 64)
+                                .overlay(RoundedRectangle(cornerRadius: d.id == "brutal" ? 0 : 10).stroke(diseno == d.id ? Tema.celeste : .white.opacity(0.12), lineWidth: diseno == d.id ? 2.5 : 1))
+                                Text(d.nombre).font(.subheadline.weight(.semibold))
+                                Text(d.detalle).font(.caption2).foregroundStyle(Tema.secundario).lineLimit(2)
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-            } header: { Text("Estilos rápidos") }
+            } header: { Text("Diseño") }
+
+            Section("Posiciones") {
+                Picker("Filas de Inicio", selection: $inicioVista) { Text("Carrusel").tag("carrusel"); Text("Cuadrícula").tag("cuadricula"); Text("Tarjetas grandes").tag("grandes") }
+                Picker("Reproductor completo", selection: $npEstilo) { Text("Clásico").tag("clasico"); Text("Vinilo").tag("vinilo"); Text("Minimal").tag("minimal"); Text("Portada de fondo").tag("inmersivo") }
+            }
 
             Section("Tema y color") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
@@ -299,21 +361,9 @@ struct PersonalizarVista: View {
     }
 
     private var claveCambios: String {
-        "\(tema)\(acento)\(acentoPersonal)\(iconosColor)\(brillo)\(oled)\(radioPortadas)\(tamPortadas)\(artistasForma)\(buscador)\(ocultarMensajes)\(barraMinimizar)\(globos)\(miniSiguiente)\(miniCorazon)\(miniDispositivos)\(burbujas)\(chatTexto)\(chatHora)\(chatEsquinas)"
+        "\(diseno)\(inicioVista)\(npEstilo)\(tema)\(acento)\(acentoPersonal)\(iconosColor)\(brillo)\(oled)\(radioPortadas)\(tamPortadas)\(artistasForma)\(buscador)\(ocultarMensajes)\(barraMinimizar)\(globos)\(miniSiguiente)\(miniCorazon)\(miniDispositivos)\(burbujas)\(chatTexto)\(chatHora)\(chatEsquinas)"
     }
 
-    private func aplicarEstilo(_ e: String) {
-        switch e {
-        case "Minimal": tema = "carbon"; acento = "Perla"; radioPortadas = 4; brillo = 0; fuente = "sistema"; iconosColor = false
-        case "Vibrante": tema = "neon"; acento = "Fucsia"; radioPortadas = 14; brillo = 40; iconosColor = true; burbujas = "degradado"
-        case "Clásico": tema = "noche"; acento = "Cielo"; radioPortadas = 8; brillo = 22; fuente = "sistema"; iconosColor = false; tamPortadas = "mediano"
-        case "Compacto": tamPortadas = "pequeno"; cantidad = "30"; tamTexto = "s"; accesos = "8"
-        case "Retro": tema = "arena"; acento = "Ámbar"; fuente = "mono"; radioPortadas = 2
-        case "Océano": tema = "oceano"; acento = "Turquesa"; fuente = "redondeada"; radioPortadas = 16; brillo = 30
-        default: break
-        }
-        cambio = true
-    }
 }
 
 extension Color {

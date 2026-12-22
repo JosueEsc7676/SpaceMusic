@@ -174,6 +174,7 @@ struct InicioVista: View {
             // Las secciones en el orden elegido (Personalizar → Secciones de Inicio), cada cosa una sola vez
             let a = armar(i)
             ForEach(a.orden, id: \.self) { id in seccion(id, a) }
+                .environment(\.vistaFilas, P.txt("inicioVista", "carrusel"))
             if !(net.disponible && net.soloInternet) {
                 Text("\(i.totalCanciones) canciones en el servidor")
                     .font(.caption).foregroundStyle(Tema.secundario)

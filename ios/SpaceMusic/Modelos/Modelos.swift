@@ -683,6 +683,31 @@ struct Mensaje: Decodable, Identifiable, Equatable {
     var duracion: Int?
     /// Quien lo envió lo eliminó para todos.
     var borrado: Bool
+    /// Mensaje al que responde (la cita dentro de la burbuja).
+    var respuesta: Respuesta?
+    /// Reacciones (un emoji por persona).
+    var reacciones: [Reaccion]
+
+    struct Respuesta: Decodable, Equatable {
+        var id: Int
+        var mio: Bool
+        var texto: String
+        init(from decoder: Decoder) throws {
+            let c = try decoder.campos()
+            id = c.entero("id") ?? 0
+            mio = c.bool("mio") ?? false
+            texto = c.texto("texto") ?? ""
+        }
+    }
+    struct Reaccion: Decodable, Equatable, Hashable {
+        var emoji: String
+        var mia: Bool
+        init(from decoder: Decoder) throws {
+            let c = try decoder.campos()
+            emoji = c.texto("emoji") ?? ""
+            mia = c.bool("mia") ?? false
+        }
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.campos()
@@ -696,8 +721,10 @@ struct Mensaje: Decodable, Identifiable, Equatable {
         adjuntoUrl = c.texto("adjuntoUrl")
         duracion = c.entero("duracion")
         borrado = c.bool("borrado") ?? false
+        respuesta = c.v("respuesta")
+        reacciones = c.lista("reacciones")
     }
-    static func == (a: Mensaje, b: Mensaje) -> Bool { a.id == b.id && a.leido == b.leido && a.borrado == b.borrado }
+    static func == (a: Mensaje, b: Mensaje) -> Bool { a.id == b.id && a.leido == b.leido && a.borrado == b.borrado && a.reacciones == b.reacciones }
 }
 
 struct Conversacion: Decodable, Identifiable {

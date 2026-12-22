@@ -94,7 +94,17 @@ enum Tema {
 extension View {
     /// Título de sección.
     func titulo() -> some View {
-        font(.system(.title3, design: .rounded).weight(.bold)).foregroundStyle(Tema.texto)
+        // Revista: más grande; Panel: pequeño y en mayúsculas; Minimal: ligero; Neón: con brillo
+        let d = P.txt("diseno", "clasico")
+        let base: Font = d == "editorial" ? .system(.title, design: .serif).weight(.heavy).italic()
+            : d == "panel" ? .system(.footnote, design: .default).weight(.bold)
+            : d == "minimal" ? .system(.subheadline).weight(.regular)
+            : .system(.title3, design: .rounded).weight(d == "brutal" ? .black : .bold)
+        return font(base)
+            .textCase(d == "panel" || d == "minimal" || d == "brutal" ? .uppercase : nil)
+            .tracking(d == "minimal" ? 2 : 0)
+            .foregroundStyle(Tema.texto)
+            .shadow(color: d == "neon" ? Tema.celeste.opacity(0.8) : .clear, radius: 8)
     }
 }
 

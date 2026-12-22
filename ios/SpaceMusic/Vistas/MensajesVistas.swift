@@ -8,18 +8,65 @@ struct MensajesVista: View {
     @State private var error: String?
     @State private var nuevo = false
     @State private var eventos = Eventos.compartido
+    @State private var actividad: [Actividad] = []
+    @State private var busqueda = ""
+    /// Chats fijados y silenciados (solo en este iPhone).
+    @AppStorage("chats.fijados") private var fijadosTexto = ""
+    @AppStorage("chats.silenciados") private var silenciadosTexto = ""
+    @State private var porBorrar: Conversacion?
+
+    private var fijados: Set<String> { Set(fijadosTexto.split(separator: ",").map(String.init)) }
+    private var silenciados: Set<String> { Set(silenciadosTexto.split(separator: ",").map(String.init)) }
+    private func alternar(_ u: String, en texto: inout String) {
+        var s = Set(texto.split(separator: ",").map(String.init))
+        if s.contains(u) { s.remove(u) } else { s.insert(u) }
+        texto = s.sorted().joined(separator: ",")
+    }
+    /// Lo que escucha cada amigo (para el anillo y la vista previa de la fila).
+    private func escucha(_ u: String) -> Actividad? { actividad.first { $0.usuario?.username.lowercased() == u.lowercased() } }
+
+    private var visibles: [Conversacion] {
+        let q = busqueda.trimmingCharacters(in: .whitespaces).lowercased()
+        let lista = (conversaciones ?? []).filter { q.isEmpty || $0.usuario.nombre.lowercased().contains(q) || $0.usuario.username.lowercased().contains(q) }
+        return lista.filter { fijados.contains($0.id) } + lista.filter { !fijados.contains($0.id) }
+    }
 
     var body: some View {
         List {
             Section { AccesosSocialesMensajes().listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12)).listRowSeparator(.hidden) }
+            if !actividad.isEmpty && busqueda.isEmpty {
+                Section { activos.listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
+            }
             if let conversaciones {
                 if conversaciones.isEmpty {
                     EstadoVista(icono: "bubble.left.and.bubble.right", titulo: "Sin mensajes",
                                 texto: "Cuando tú y otra persona se sigan, podrán escribirse y compartir canciones.")
                         .listRowSeparator(.hidden)
                 }
-                ForEach(conversaciones) { c in
+                ForEach(visibles) { c in
                     NavigationLink(value: Destino.chat(c.usuario.username)) { fila(c) }
+                        .listRowBackground(fijados.contains(c.id) ? Color.white.opacity(0.04) : Color.clear)
+                        .swipeActions(edge: .leading) {
+                            Button { alternar(c.id, en: &fijadosTexto) } label: {
+                                Label(fijados.contains(c.id) ? "Desfijar" : "Fijar", systemImage: fijados.contains(c.id) ? "pin.slash.fill" : "pin.fill")
+                            }
+                            .tint(.orange)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { porBorrar = c } label: { Label("Eliminar", systemImage: "trash") }
+                            Button { alternar(c.id, en: &silenciadosTexto) } label: {
+                                Label(silenciados.contains(c.id) ? "Activar" : "Silenciar", systemImage: silenciados.contains(c.id) ? "bell.fill" : "bell.slash.fill")
+                            }
+                            .tint(.indigo)
+                        }
+                        .contextMenu {
+                            Button { alternar(c.id, en: &fijadosTexto) } label: { Label(fijados.contains(c.id) ? "Desfijar" : "Fijar arriba", systemImage: "pin") }
+                            Button { alternar(c.id, en: &silenciadosTexto) } label: { Label(silenciados.contains(c.id) ? "Activar avisos" : "Silenciar", systemImage: "bell.slash") }
+                            NavigationLink(value: Destino.perfil(c.usuario.username)) { Label("Ver perfil", systemImage: "person") }
+                        }
+                }
+                if !busqueda.isEmpty && visibles.isEmpty {
+                    Text("Nadie se llama así en tus chats").font(.footnote).foregroundStyle(Tema.secundario).listRowSeparator(.hidden)
                 }
             } else if let error {
                 EstadoVista(icono: "wifi.exclamationmark", titulo: "No se pudo cargar", texto: error) { Task { await cargar() } }
@@ -28,6 +75,13 @@ struct MensajesVista: View {
             }
         }
         .listStyle(.plain)
+        .searchable(text: $busqueda, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Buscar en tus chats")
+        .confirmationDialog("¿Eliminar el chat con \(porBorrar?.usuario.nombre ?? "")?", isPresented: Binding(get: { porBorrar != nil }, set: { if !$0 { porBorrar = nil } }), titleVisibility: .visible) {
+            Button("Ocultar de la lista", role: .destructive) {
+                if let c = porBorrar { withAnimation { conversaciones?.removeAll { $0.id == c.id } } }
+                porBorrar = nil
+            }
+        } message: { Text("Se quita de esta lista hasta que haya un mensaje nuevo. Los mensajes no se borran para la otra persona.") }
         .navigationTitle("Mensajes")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -40,33 +94,90 @@ struct MensajesVista: View {
         .sheet(isPresented: $nuevo) { nuevoMensaje }
     }
 
-    private func fila(_ c: Conversacion) -> some View {
-        HStack(spacing: 12) {
-            Avatar(ruta: c.usuario.fotoPerfil, nombre: c.usuario.nombre, tamano: 52)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(c.usuario.nombre).font(.body.weight(c.noLeidos > 0 ? .bold : .medium)).lineLimit(1)
-                    Spacer()
-                    Text(Formato.hace(c.ultimo?.fecha)).font(.caption).foregroundStyle(Tema.secundario)
+    /// Fila de amigos con anillo de color si están escuchando algo ahora mismo (como las historias).
+    private var activos: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(actividad.filter { $0.usuario != nil }.sorted { $0.ahora && !$1.ahora }, id: \.usuario!.username) { a in
+                    let u = a.usuario!
+                    NavigationLink(value: Destino.chat(u.username)) {
+                        VStack(spacing: 5) {
+                            Avatar(ruta: u.fotoPerfil, nombre: u.nombre, tamano: 58)
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(a.ahora ? AnyShapeStyle(AngularGradient(colors: [Tema.celeste, Tema.lila, .pink, Tema.celeste], center: .center))
+                                                                       : AnyShapeStyle(Color.white.opacity(0.15)), lineWidth: 2.5))
+                                .overlay(alignment: .bottomTrailing) {
+                                    if a.ahora {
+                                        Image(systemName: "waveform").font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+                                            .frame(width: 20, height: 20).background(Circle().fill(Tema.celeste))
+                                            .overlay(Circle().stroke(Tema.fondo, lineWidth: 2))
+                                    }
+                                }
+                            Text(u.nombre.split(separator: " ").first.map(String.init) ?? u.nombre).font(.caption2.weight(.medium)).lineLimit(1)
+                            if let c = a.cancion, a.ahora {
+                                Text(c.nombre).font(.system(size: 9)).foregroundStyle(Tema.secundario).lineLimit(1)
+                            }
+                        }
+                        .frame(width: 70)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(a.ahora ? "\(u.nombre), escuchando \(a.cancion?.nombre ?? "música")" : u.nombre)
                 }
-                HStack {
-                    Text(resumen(c.ultimo)).font(.subheadline)
-                        .foregroundStyle(c.noLeidos > 0 ? Tema.texto : Tema.secundario).lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func fila(_ c: Conversacion) -> some View {
+        let act = escucha(c.usuario.username)
+        return HStack(spacing: 12) {
+            Avatar(ruta: c.usuario.fotoPerfil, nombre: c.usuario.nombre, tamano: 54)
+                .overlay(alignment: .bottomTrailing) {
+                    if act?.ahora == true {
+                        Circle().fill(Color.green).frame(width: 14, height: 14).overlay(Circle().stroke(Tema.fondo, lineWidth: 2.5))
+                    }
+                }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(c.usuario.nombre).font(.body.weight(c.noLeidos > 0 ? .bold : .semibold)).lineLimit(1)
+                    if fijados.contains(c.id) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange) }
+                    if silenciados.contains(c.id) { Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(Tema.secundario) }
+                    Spacer()
+                    Text(Formato.hace(c.ultimo?.fecha)).font(.caption).foregroundStyle(c.noLeidos > 0 ? Tema.celeste : Tema.secundario)
+                }
+                HStack(spacing: 6) {
+                    if let can = c.ultimo?.cancion {
+                        // Vista previa de la canción compartida
+                        Portada(ruta: can.portadaUrl, tamano: 18, radio: 4)
+                        Text((c.ultimo?.mio == true ? "Tú: " : "") + can.nombre).font(.subheadline)
+                            .foregroundStyle(c.noLeidos > 0 ? Tema.texto : Tema.secundario).lineLimit(1)
+                    } else if act?.ahora == true, let can = act?.cancion, c.noLeidos == 0 {
+                        Image(systemName: "waveform").font(.caption).foregroundStyle(.green)
+                        Text("Escuchando \(can.nombre)").font(.subheadline).foregroundStyle(.green.opacity(0.9)).lineLimit(1)
+                    } else {
+                        Text(resumen(c.ultimo)).font(.subheadline)
+                            .foregroundStyle(c.noLeidos > 0 ? Tema.texto : Tema.secundario).lineLimit(1)
+                    }
                     Spacer()
                     if c.noLeidos > 0 {
                         Text("\(c.noLeidos)").font(.caption2.weight(.bold)).foregroundStyle(.black)
-                            .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Tema.celeste))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill(silenciados.contains(c.id) ? Color.gray : Tema.celeste))
                     }
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
     }
 
     private func resumen(_ m: Mensaje?) -> String {
         guard let m else { return "" }
         let prefijo = m.mio ? "Tú: " : ""
+        if m.borrado { return prefijo + "Mensaje eliminado" }
         if let c = m.cancion { return prefijo + "🎵 \(c.nombre)" }
+        if m.tipo == "IMAGEN" { return prefijo + "📷 Foto" }
+        if m.tipo == "AUDIO" { return prefijo + "🎤 Mensaje de voz" }
         return prefijo + m.texto
     }
 
@@ -74,6 +185,7 @@ struct MensajesVista: View {
         do {
             let c: [Conversacion] = try await API.get("/api/mensajes", tiempo: 20)
             conversaciones = c
+            if let a: [Actividad] = try? await API.get("/api/amigos/actividad") { actividad = a }
             error = nil
             await eventos.actualizarResumen()
         } catch is CancellationError {
@@ -127,6 +239,10 @@ struct ChatVista: View {
     /// Nota de voz grabada que todavía no se envía (se puede escuchar, descartar o enviar).
     @State private var vozPendiente: (datos: Data, duracion: Int)?
     @State private var confirmarBloqueo = false
+    /// Mensaje al que se está respondiendo (se muestra encima de la barra).
+    @State private var respondiendo: Mensaje?
+    @State private var escuchaAhora: Actividad?
+    @State private var verInfo = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -137,6 +253,21 @@ struct ChatVista: View {
                 Cargando().frame(maxHeight: .infinity)
             } else {
                 lista
+                if let m = respondiendo {
+                    HStack(spacing: 10) {
+                        Capsule().fill(Tema.celeste).frame(width: 3, height: 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(m.mio ? "Respondiéndote a ti" : "Respondiendo a \(chat?.usuario?.nombre ?? username)").font(.caption.weight(.bold)).foregroundStyle(Tema.celeste)
+                            Text(textoCorto(m)).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
+                        }
+                        Spacer()
+                        Button { withAnimation { respondiendo = nil } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Tema.secundario) }
+                            .accessibilityLabel("Cancelar respuesta")
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.ultraThinMaterial)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 barra
             }
         }
@@ -147,14 +278,29 @@ struct ChatVista: View {
         .toolbar {
             // La foto en el centro con el nombre debajo (como una tarjeta de contacto)
             ToolbarItem(placement: .principal) {
-                NavigationLink(value: Destino.perfil(username)) {
-                    VStack(spacing: 2) {
-                        Avatar(ruta: chat?.usuario?.fotoPerfil, nombre: chat?.usuario?.nombre ?? username, tamano: 34)
-                            .overlay(Circle().strokeBorder(Tema.celeste.opacity(0.9), lineWidth: 1.5).padding(-3))
-                        Text(chat?.usuario?.nombre ?? username).font(.caption.weight(.semibold)).foregroundStyle(Tema.texto).lineLimit(1)
+                Button { verInfo = true } label: {
+                    HStack(spacing: 8) {
+                        Avatar(ruta: chat?.usuario?.fotoPerfil, nombre: chat?.usuario?.nombre ?? username, tamano: 32)
+                            .overlay(alignment: .bottomTrailing) {
+                                if escuchaAhora?.ahora == true {
+                                    Circle().fill(Color.green).frame(width: 10, height: 10).overlay(Circle().stroke(Tema.fondo, lineWidth: 2))
+                                }
+                            }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(chat?.usuario?.nombre ?? username).font(.subheadline.weight(.semibold)).foregroundStyle(Tema.texto).lineLimit(1)
+                            if escuchaAhora?.ahora == true, let c = escuchaAhora?.cancion {
+                                Label("\(c.nombre) · \(c.artista)", systemImage: "waveform").font(.caption2).foregroundStyle(.green).lineLimit(1)
+                            } else if let hace = escuchaAhora?.hace {
+                                Text("Activo \(hace)").font(.caption2).foregroundStyle(Tema.secundario).lineLimit(1)
+                            } else {
+                                Text("@\(username)").font(.caption2).foregroundStyle(Tema.secundario).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: 190, alignment: .leading)
                     }
                 }
-                .accessibilityLabel("Ver perfil de \(chat?.usuario?.nombre ?? username)")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Información del chat con \(chat?.usuario?.nombre ?? username)")
             }
             // SyncPlay y las opciones juntos, en una cápsula
             ToolbarItem(placement: .topBarTrailing) {
@@ -171,6 +317,7 @@ struct ChatVista: View {
                 }
                 .accessibilityLabel("SyncPlay con este amigo")
                 Menu {
+                    Button { verInfo = true } label: { Label("Información del chat", systemImage: "info.circle") }
                     NavigationLink(value: Destino.perfil(username)) { Label("Ver perfil", systemImage: "person") }
                     if chat?.bloqueado == true {
                         Button { Task { await bloquear(false) } } label: { Label("Desbloquear", systemImage: "lock.open") }
@@ -199,6 +346,15 @@ struct ChatVista: View {
             guard let nueva else { return }
             foto = nil
             Task { await enviarFoto(nueva) }
+        }
+        .sheet(isPresented: $verInfo) { InfoChatVista(username: username, chat: chat, mensajes: mensajes, escucha: escuchaAhora) { verInfo = false; confirmarBloqueo = true } }
+        .onChange(of: eventos.ultimaReaccion) { _, m in
+            guard let m, let i = mensajes.firstIndex(where: { $0.id == m.id }) else { return }
+            withAnimation(.spring(duration: 0.3)) { mensajes[i].reacciones = m.reacciones }
+        }
+        .task {
+            let a: [Actividad]? = try? await API.get("/api/amigos/actividad")
+            escuchaAhora = a?.first { $0.usuario?.username.lowercased() == username.lowercased() }
         }
         .onChange(of: eventos.ultimoBorrado) { _, id in
             guard let id, let i = mensajes.firstIndex(where: { $0.id == id }) else { return }
@@ -229,8 +385,22 @@ struct ChatVista: View {
                             .font(.caption).padding(.vertical, 8)
                             .disabled(cargandoMas)
                     }
-                    ForEach(mensajes) { m in
-                        Burbuja(mensaje: m) { Task { await borrar(m) } }.id(m.id)
+                    ForEach(Array(mensajes.enumerated()), id: \.element.id) { i, m in
+                        let antes = i > 0 ? mensajes[i - 1] : nil
+                        let despues = i + 1 < mensajes.count ? mensajes[i + 1] : nil
+                        if diaDe(m) != antes.map(diaDe) {
+                            Text(diaDe(m)).font(.caption.weight(.semibold)).foregroundStyle(Tema.secundario)
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.white.opacity(0.07)))
+                                .padding(.vertical, 10)
+                        }
+                        Burbuja(mensaje: m,
+                                alBorrar: { Task { await borrar(m) } },
+                                alResponder: { withAnimation(.spring(duration: 0.3)) { respondiendo = m }; escribiendo = true },
+                                alReaccionar: { e in Task { await reaccionar(m, e) } },
+                                finDeGrupo: despues == nil || despues?.mio != m.mio || despues.map(diaDe) != diaDe(m))
+                            .padding(.top, antes != nil && antes?.mio != m.mio ? 8 : 0)
+                            .id(m.id)
                     }
                     if let ultimo = mensajes.last, ultimo.mio, ultimo.leido {
                         Text("Visto").font(.caption2).foregroundStyle(Tema.secundario)
@@ -439,6 +609,35 @@ struct ChatVista: View {
         } catch { Avisos.compartido.error(error) }
     }
 
+    private func textoCorto(_ m: Mensaje) -> String {
+        if let c = m.cancion { return "🎵 \(c.nombre)" }
+        if m.tipo == "IMAGEN" { return "📷 Foto" }
+        if m.tipo == "AUDIO" { return "🎤 Mensaje de voz" }
+        return m.texto
+    }
+
+    /// «Hoy», «Ayer» o la fecha, para los separadores entre días.
+    private func diaDe(_ m: Mensaje) -> String {
+        guard let f = Formato.fecha(m.fecha) else { return "" }
+        let cal = Calendar.current
+        if cal.isDateInToday(f) { return "Hoy" }
+        if cal.isDateInYesterday(f) { return "Ayer" }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "es")
+        fmt.dateFormat = cal.isDate(f, equalTo: Date(), toGranularity: .year) ? "EEEE d 'de' MMMM" : "d 'de' MMMM 'de' y"
+        return fmt.string(from: f).capitalized(with: Locale(identifier: "es"))
+    }
+
+    private func reaccionar(_ m: Mensaje, _ emoji: String) async {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        do {
+            let nuevo: Mensaje = try await API.enviar("POST", "/api/mensajes/item/\(m.id)/reaccion", ["emoji": emoji])
+            if let i = mensajes.firstIndex(where: { $0.id == m.id }) { withAnimation(.spring(duration: 0.3)) { mensajes[i].reacciones = nuevo.reacciones } }
+        } catch {
+            Avisos.compartido.error(error)
+        }
+    }
+
     private func enviar(cancion: Cancion?) async {
         let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !enviando, !t.isEmpty || cancion != nil else { return }
@@ -446,9 +645,11 @@ struct ChatVista: View {
         defer { enviando = false }
         var cuerpo: [String: Any] = ["texto": cancion == nil ? t : ""]
         if let cancion { cuerpo["cancionId"] = cancion.id }
+        if let r = respondiendo { cuerpo["respuestaA"] = r.id }
         do {
             let m: Mensaje = try await API.enviar("POST", "/api/mensajes/\(API.segmento(username))", cuerpo)
             if cancion == nil, texto.trimmingCharacters(in: .whitespacesAndNewlines) == t { texto = "" }
+            withAnimation { respondiendo = nil }
             if !mensajes.contains(where: { $0.id == m.id }) { withAnimation { mensajes.append(m) } }
         } catch {
             Avisos.compartido.error(error)
@@ -469,7 +670,13 @@ struct Burbuja: View {
         }
     }
     var alBorrar: (() -> Void)? = nil
+    var alResponder: (() -> Void)? = nil
+    var alReaccionar: ((String) -> Void)? = nil
+    /// Último mensaje seguido de la misma persona: solo ese lleva la hora.
+    var finDeGrupo = true
     @State private var confirmar = false
+    @State private var desliz: CGFloat = 0
+    static let emojis = ["❤️", "😂", "😮", "😢", "🔥", "👍", "🎵", "😍"]
 
     var body: some View {
         HStack {
@@ -482,6 +689,19 @@ struct Burbuja: View {
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.15)))
                 } else {
+                if let cita = mensaje.respuesta {
+                    // Cita del mensaje al que responde
+                    HStack(spacing: 8) {
+                        Capsule().fill(Tema.celeste).frame(width: 3)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(cita.mio ? "Tú" : "Respuesta").font(.caption2.weight(.bold)).foregroundStyle(Tema.celeste)
+                            Text(cita.texto).font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+                    .frame(maxWidth: 260, alignment: .leading)
+                }
                 if mensaje.tipo == "IMAGEN" { FotoMensaje(url: mensaje.urlArchivo) }
                 if mensaje.tipo == "AUDIO" {
                     AudioMensaje(clave: "m\(mensaje.id)", url: mensaje.urlArchivo, duracion: mensaje.duracion, mio: mensaje.mio)
@@ -532,9 +752,49 @@ struct Burbuja: View {
                         .textSelection(.enabled)
                 }
                 }
-                if P.si("chatHora") { Text(Formato.hora(mensaje.fecha)).font(.caption2).foregroundStyle(Tema.secundario) }
+                if !mensaje.reacciones.isEmpty {
+                    // Reacciones pegadas debajo de la burbuja
+                    HStack(spacing: 2) {
+                        ForEach(mensaje.reacciones, id: \.self) { x in Text(x.emoji).font(.system(size: 13)) }
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Capsule().fill(Color(white: 0.17)))
+                    .overlay(Capsule().stroke(Tema.fondo, lineWidth: 2))
+                    .padding(.top, -12)
+                    .padding(.horizontal, 10)
+                    .accessibilityLabel("Reacciones: \(mensaje.reacciones.map(\.emoji).joined(separator: " "))")
+                }
+                if P.si("chatHora") && finDeGrupo { Text(Formato.hora(mensaje.fecha)).font(.caption2).foregroundStyle(Tema.secundario) }
             }
+            .offset(x: desliz)
+            // Deslizar a la derecha para responder (como en las apps de mensajes)
+            .overlay(alignment: .leading) {
+                if desliz > 8 {
+                    Image(systemName: "arrowshape.turn.up.left.fill").font(.footnote).foregroundStyle(Tema.secundario)
+                        .opacity(Double(min(1, desliz / 60))).offset(x: -24 + desliz / 3)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18)
+                    .onChanged { g in
+                        guard !mensaje.borrado, alResponder != nil, abs(g.translation.width) > abs(g.translation.height) * 1.5 else { return }
+                        desliz = min(max(0, g.translation.width), 72)
+                    }
+                    .onEnded { _ in
+                        if desliz > 56 { UIImpactFeedbackGenerator(style: .light).impactOccurred(); alResponder?() }
+                        withAnimation(.spring(duration: 0.3)) { desliz = 0 }
+                    }
+            )
             .contextMenu {
+                if !mensaje.borrado, let alReaccionar {
+                    ControlGroup {
+                        ForEach(Self.emojis, id: \.self) { e in Button(e) { alReaccionar(e) } }
+                    }
+                    .controlGroupStyle(.compactMenu)
+                }
+                if !mensaje.borrado, let alResponder {
+                    Button { alResponder() } label: { Label("Responder", systemImage: "arrowshape.turn.up.left") }
+                }
                 if !mensaje.borrado, alBorrar != nil {
                     Button(role: .destructive) { if mensaje.mio { confirmar = true } else { alBorrar?() } } label: {
                         Label(mensaje.mio ? "Eliminar para todos" : "Eliminar para mí", systemImage: "trash")
@@ -686,5 +946,105 @@ struct AccesosSocialesMensajes: View {
         .frame(maxWidth: .infinity, minHeight: 76)
         .background(RoundedRectangle(cornerRadius: 16).fill(color.opacity(0.10)))
         .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+
+/// Información del chat: la persona, lo que escucha, las canciones y fotos que se han mandado y las opciones.
+struct InfoChatVista: View {
+    let username: String
+    let chat: Chat?
+    let mensajes: [Mensaje]
+    let escucha: Actividad?
+    var alBloquear: () -> Void
+    @Environment(\.dismiss) private var cerrar
+
+    private var canciones: [Cancion] {
+        var vistas = Set<Int>()
+        return mensajes.reversed().compactMap(\.cancion).filter { vistas.insert($0.id).inserted }
+    }
+    private var fotos: [Mensaje] { mensajes.filter { $0.tipo == "IMAGEN" && !$0.borrado }.reversed() }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(spacing: 8) {
+                        Avatar(ruta: chat?.usuario?.fotoPerfil, nombre: chat?.usuario?.nombre ?? username, tamano: 96)
+                        Text(chat?.usuario?.nombre ?? username).font(.title2.weight(.bold))
+                        Text("@\(username)").font(.subheadline).foregroundStyle(Tema.secundario)
+                        if escucha?.ahora == true, let c = escucha?.cancion {
+                            Button { Reproductor.compartido.reproducir([c], desde: 0) } label: {
+                                HStack(spacing: 10) {
+                                    Portada(ruta: c.portadaUrl, tamano: 40, radio: 6)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Label("Escuchando ahora", systemImage: "waveform").font(.caption2.weight(.bold)).foregroundStyle(.green)
+                                        Text(c.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        Text(c.artista).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Tema.celeste)
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        HStack(spacing: 12) {
+                            Button { cerrar(); Navegacion.compartida.ir(.perfil(username)) } label: { boton("person.fill", "Perfil") }
+                            Button { cerrar(); Hojas.compartidas.dedicar = Reproductor.compartido.actual } label: { boton("heart.text.square.fill", "Dedicar") }
+                                .disabled(Reproductor.compartido.actual == nil)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                if !canciones.isEmpty {
+                    Section("Canciones compartidas (\(canciones.count))") {
+                        ForEach(canciones.prefix(30)) { c in
+                            Button { Reproductor.compartido.reproducir(canciones, desde: canciones.firstIndex(of: c) ?? 0) } label: {
+                                HStack(spacing: 12) {
+                                    Portada(ruta: c.portadaUrl, tamano: 44, radio: 6)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(c.nombre).font(.subheadline.weight(.medium)).lineLimit(1)
+                                        Text(c.artista).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !fotos.isEmpty {
+                    Section("Fotos (\(fotos.count))") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                            ForEach(fotos.prefix(24)) { m in
+                                FotoMensaje(url: m.urlArchivo).frame(height: 100).clipped()
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button(role: .destructive) { alBloquear() } label: { Label(chat?.bloqueado == true ? "Bloqueado" : "Bloquear", systemImage: "hand.raised") }
+                        .disabled(chat?.bloqueado == true)
+                }
+            }
+            .navigationTitle("Información")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func boton(_ icono: String, _ texto: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icono).font(.title3)
+            Text(texto).font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(Tema.celeste)
+        .frame(width: 80, height: 58)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
     }
 }

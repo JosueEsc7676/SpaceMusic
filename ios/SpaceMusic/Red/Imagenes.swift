@@ -252,6 +252,7 @@ struct Portada: View {
             .frame(width: tamano, height: tamano)
             // Personalizar → Esquinas de las portadas (las que van sin esquinas se quedan así)
             .clipShape(RoundedRectangle(cornerRadius: radio == 0 ? 0 : (P.radioPortadas ?? radio), style: .continuous))
+            .modifier(AdornoDiseno(activo: (tamano ?? 300) > 60))
     }
 }
 
@@ -432,5 +433,27 @@ actor PortadaMusical {
         guard let url = u.url, let (d, r) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 5)),
               (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(T.self, from: d)
+    }
+}
+
+
+/// Detalles de las portadas según el diseño (Personalizar → Diseño): brillo en Neón, borde y sombra dura en
+/// Brutalista y marco de foto instantánea en Retro. Las portadas pequeñas (listas) se quedan como están.
+struct AdornoDiseno: ViewModifier {
+    let activo: Bool
+    func body(content: Content) -> some View {
+        switch activo ? P.txt("diseno", "clasico") : "" {
+        case "neon":
+            content.shadow(color: Tema.celeste.opacity(0.55), radius: 12)
+                .overlay(RoundedRectangle(cornerRadius: P.radioPortadas ?? 8, style: .continuous).stroke(Tema.celeste.opacity(0.7), lineWidth: 1))
+        case "brutal":
+            content.overlay(Rectangle().stroke(Color.white, lineWidth: 3))
+                .background(Rectangle().fill(Tema.celeste).offset(x: 5, y: 5))
+        case "retro":
+            content.padding(5).padding(.bottom, 12).background(Color(red: 0.94, green: 0.89, blue: 0.78))
+                .shadow(color: .black.opacity(0.45), radius: 6, y: 4)
+        default:
+            content
+        }
     }
 }

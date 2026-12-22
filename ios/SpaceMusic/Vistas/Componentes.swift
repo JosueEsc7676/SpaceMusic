@@ -202,15 +202,16 @@ private struct HojasGlobales: ViewModifier {
 struct TarjetaAlbum: View {
     let album: Album
     var ancho: CGFloat = P.ancho(150)
+    @Environment(\.escalaTarjeta) private var escalaTarjeta
     var body: some View {
         NavigationLink(value: album.destino) {
             VStack(alignment: .leading, spacing: 6) {
-                Portada(ruta: album.portadaUrl, tamano: ancho, radio: 10, icono: "square.stack")
+                Portada(ruta: album.portadaUrl, tamano: (ancho * escalaTarjeta), radio: 10, icono: "square.stack")
                 Text(album.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text([album.artista, album.anio.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
             }
-            .frame(width: ancho, alignment: .leading)
+            .frame(width: (ancho * escalaTarjeta), alignment: .leading)
         }
         .buttonStyle(.plain)
     }
@@ -219,16 +220,17 @@ struct TarjetaAlbum: View {
 struct TarjetaArtista: View {
     let artista: Artista
     var ancho: CGFloat = P.ancho(120)
+    @Environment(\.escalaTarjeta) private var escalaTarjeta
     var body: some View {
         NavigationLink(value: artista.destino) {
             VStack(spacing: 8) {
                 ImagenRemota(ruta: artista.portadaUrl, icono: "music.mic", redonda: !P.artistasCuadradas)
-                    .frame(width: ancho, height: ancho)
-                    .clipShape(RoundedRectangle(cornerRadius: P.artistasCuadradas ? (P.radioPortadas ?? 10) : ancho / 2, style: .continuous))
+                    .frame(width: (ancho * escalaTarjeta), height: (ancho * escalaTarjeta))
+                    .clipShape(RoundedRectangle(cornerRadius: P.artistasCuadradas ? (P.radioPortadas ?? 10) : (ancho * escalaTarjeta) / 2, style: .continuous))
                 Text(artista.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text("Artista").font(.caption).foregroundStyle(Tema.secundario)
             }
-            .frame(width: ancho)
+            .frame(width: (ancho * escalaTarjeta))
         }
         .buttonStyle(.plain)
     }
@@ -237,15 +239,16 @@ struct TarjetaArtista: View {
 struct TarjetaPlaylist: View {
     let playlist: Playlist
     var ancho: CGFloat = 150
+    @Environment(\.escalaTarjeta) private var escalaTarjeta
     var body: some View {
         NavigationLink(value: Destino.playlist(playlist.id)) {
             VStack(alignment: .leading, spacing: 6) {
-                PortadaPlaylist(playlist: playlist).frame(width: ancho, height: ancho)
+                PortadaPlaylist(playlist: playlist).frame(width: (ancho * escalaTarjeta), height: (ancho * escalaTarjeta))
                 Text(playlist.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(playlist.propia ? Formato.canciones(playlist.cancionesCount) : "De \(playlist.autor ?? "alguien")")
                     .font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
             }
-            .frame(width: ancho, alignment: .leading)
+            .frame(width: (ancho * escalaTarjeta), alignment: .leading)
         }
         .buttonStyle(.plain)
     }
@@ -266,6 +269,7 @@ struct PortadaPlaylist: View {
 struct TarjetaMix: View {
     let mix: Mix
     var ancho: CGFloat = P.ancho(150)
+    @Environment(\.escalaTarjeta) private var escalaTarjeta
     var body: some View {
         NavigationLink(value: Destino.mix(id: mix.id, titulo: mix.titulo)) {
             VStack(alignment: .leading, spacing: 6) {
@@ -275,11 +279,11 @@ struct TarjetaMix: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     Text(mix.titulo).font(.headline).foregroundStyle(.white).lineLimit(2).padding(10)
                 }
-                .frame(width: ancho, height: ancho)
+                .frame(width: (ancho * escalaTarjeta), height: (ancho * escalaTarjeta))
                 Text(mix.subtitulo ?? mix.artistas.joined(separator: ", "))
                     .font(.caption).foregroundStyle(Tema.secundario).lineLimit(2)
             }
-            .frame(width: ancho, alignment: .leading)
+            .frame(width: (ancho * escalaTarjeta), alignment: .leading)
         }
         .buttonStyle(.plain)
     }
@@ -331,21 +335,30 @@ struct TarjetaCancion: View {
     let lista: [Cancion]
     var contexto = "inicio"
     var ancho: CGFloat = P.ancho(150)
-
+    @Environment(\.escalaTarjeta) private var escalaTarjeta
     var body: some View {
         Button {
             Reproductor.compartido.reproducirSuelta(cancion, contexto: contexto)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Portada(ruta: cancion.portadaUrl, tamano: ancho, radio: 10)
+                Portada(ruta: cancion.portadaUrl, tamano: (ancho * escalaTarjeta), radio: 10)
                 Text(cancion.nombre).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(cancion.artista).font(.caption).foregroundStyle(Tema.secundario).lineLimit(1)
             }
-            .frame(width: ancho, alignment: .leading)
+            .frame(width: (ancho * escalaTarjeta), alignment: .leading)
         }
         .buttonStyle(.plain)
         .contextMenu { OpcionesCancion(cancion: cancion) }
     }
+}
+
+/// Tamaño de las tarjetas (1 = normal): lo cambian las filas en cuadrícula o en tarjetas grandes.
+private struct EscalaTarjetaClave: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+/// Cómo se ven las filas (Personalizar → Filas de Inicio): carrusel, cuadricula o grandes. Solo lo pone Inicio.
+private struct VistaFilasClave: EnvironmentKey { static let defaultValue = "carrusel" }
+extension EnvironmentValues {
+    var escalaTarjeta: CGFloat { get { self[EscalaTarjetaClave.self] } set { self[EscalaTarjetaClave.self] = newValue } }
+    var vistaFilas: String { get { self[VistaFilasClave.self] } set { self[VistaFilasClave.self] = newValue } }
 }
 
 /// Sección con título y fila horizontal.
@@ -353,6 +366,7 @@ struct Carrusel<Contenido: View>: View {
     let titulo: String
     var destino: Destino? = nil
     @ViewBuilder var contenido: () -> Contenido
+    @Environment(\.vistaFilas) private var vista
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -366,9 +380,18 @@ struct Carrusel<Contenido: View>: View {
                 }
             }
             .padding(.horizontal)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) { contenido() }
+            if vista == "cuadricula" {
+                // Tres por fila: cada tarjeta se achica para caber
+                let celda = (UIScreen.main.bounds.width - 32 - 20) / 3
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 14) { contenido() }
+                    .environment(\.escalaTarjeta, celda / P.ancho(150))
                     .padding(.horizontal)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) { contenido() }
+                        .padding(.horizontal)
+                }
+                .environment(\.escalaTarjeta, vista == "grandes" ? 1.65 : 1)
             }
         }
     }

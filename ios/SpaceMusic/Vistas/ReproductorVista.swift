@@ -222,6 +222,9 @@ struct ReproductorVista: View {
                     .opacity(0.5)
                     .scaleEffect(1.4)
                 LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+            } else if P.txt("npEstilo", "clasico") != "clasico" {
+                // Personalizar → Reproductor completo: vinilo que gira, portada pequeña o portada de fondo
+                estiloPortada(ancho: ancho, alto: alto, ocupadoAbajo: ocupadoAbajo)
             } else {
                 let altoArte = max(ancho, alto - ocupadoAbajo + 80)
                 ImagenSuave(ruta: r.actual?.portadaUrl, pixeles: 900)
@@ -236,6 +239,46 @@ struct ReproductorVista: View {
         .clipped()
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.35), value: panel)
+    }
+
+    @ViewBuilder
+    private func estiloPortada(ancho: CGFloat, alto: CGFloat, ocupadoAbajo: CGFloat) -> some View {
+        let libre = max(120, alto - ocupadoAbajo)
+        switch P.txt("npEstilo", "clasico") {
+        case "inmersivo":
+            ImagenSuave(ruta: r.actual?.portadaUrl, pixeles: 900)
+                .frame(width: ancho, height: alto)
+                .clipped()
+                .overlay(LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.2), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+                .accessibilityHidden(true)
+        case "vinilo":
+            let lado = min(ancho * 0.8, libre * 0.82)
+            TimelineView(.animation(paused: !r.sonando)) { t in
+                ZStack {
+                    Circle().fill(Color(white: 0.06))
+                    ForEach(1..<9) { i in Circle().stroke(Color.white.opacity(0.045), lineWidth: 1).padding(CGFloat(i) * lado / 22) }
+                    ImagenSuave(ruta: r.actual?.portadaUrl, pixeles: 640)
+                        .frame(width: lado * 0.6, height: lado * 0.6)
+                        .clipShape(Circle())
+                    Circle().fill(Color(white: 0.05)).frame(width: lado * 0.05, height: lado * 0.05)
+                }
+                .frame(width: lado, height: lado)
+                .rotationEffect(.degrees(t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7) / 7 * 360))
+                .shadow(color: .black.opacity(0.6), radius: 24, y: 14)
+            }
+            .frame(width: ancho, height: libre)
+            .padding(.top, 30)
+            .accessibilityHidden(true)
+        default:
+            let lado = min(ancho * 0.62, libre * 0.7)
+            ImagenSuave(ruta: r.actual?.portadaUrl, pixeles: 640)
+                .frame(width: lado, height: lado)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+                .frame(width: ancho, height: libre)
+                .padding(.top, 30)
+                .accessibilityHidden(true)
+        }
     }
 
     private var desvanecido: some View {
@@ -732,9 +775,16 @@ struct LetraCompleta: View {
             }
             Spacer(minLength: 0)
             if TraducirLetra.disponible && !letras.seleccionando {
-                chip(letras.traduciendo ? "Original" : "Traducir", icono: "character.bubble.fill", activo: letras.traduciendo) {
-                    letras.traduciendo.toggle()
+                // Solo el icono (activo: fondo blanco); el nombre queda para VoiceOver
+                Button { letras.traduciendo.toggle() } label: {
+                    Image(systemName: "translate")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(letras.traduciendo ? Color.white : Color.white.opacity(0.12)))
+                        .foregroundStyle(letras.traduciendo ? Color.black : Color.white)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(letras.traduciendo ? "Ver letra original" : "Traducir letra")
             }
         }
         .padding(.horizontal, 22)
